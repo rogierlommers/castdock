@@ -12,6 +12,10 @@ body {
   min-width: 20rem;
 }
 
+a {
+  color: var(--color-accent);
+}
+
 button,
 input,
 select,
@@ -43,8 +47,206 @@ p {
   color: var(--color-text-secondary);
 }
 
+.centered-state,
+.sign-in-page {
+  align-items: center;
+  display: flex;
+  justify-content: center;
+  min-height: 100vh;
+  padding: var(--space-4);
+}
+
+.state-card,
+.sign-in-card {
+  background: var(--color-surface);
+  border-radius: var(--radius-medium);
+  box-shadow: 0 12px 36px rgb(0 0 0 / 12%);
+  display: grid;
+  gap: var(--space-4);
+  max-width: 28rem;
+  padding: var(--space-5);
+  width: 100%;
+}
+
+.field {
+  display: grid;
+  font-weight: 600;
+  gap: var(--space-2);
+}
+
+.field input {
+  background: var(--color-background);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-small);
+  color: var(--color-text);
+  padding: var(--space-2) var(--space-3);
+  width: 100%;
+}
+
+.form-error {
+  color: var(--color-danger);
+  margin: 0;
+}
+
+.app-shell {
+  min-height: 100vh;
+  padding-inline-start: 15rem;
+}
+
+.sidebar {
+  background: var(--color-surface);
+  border-inline-end: 1px solid var(--color-border);
+  display: flex;
+  flex-direction: column;
+  inset: 0 auto 0 0;
+  padding: var(--space-5) var(--space-3);
+  position: fixed;
+  width: 15rem;
+  z-index: 10;
+}
+
+.brand {
+  color: var(--color-text);
+  font-size: 1.35rem;
+  font-weight: 800;
+  min-height: var(--control-min-size);
+  padding: var(--space-2);
+  text-decoration: none;
+}
+
+.primary-nav {
+  display: grid;
+  gap: var(--space-1);
+  margin-block-start: var(--space-5);
+}
+
+.nav-link {
+  align-items: center;
+  border-radius: var(--radius-small);
+  color: var(--color-text-secondary);
+  display: flex;
+  font-weight: 600;
+  min-height: var(--control-min-size);
+  padding: var(--space-2) var(--space-3);
+  text-decoration: none;
+}
+
+.nav-link:hover,
+.nav-link.active {
+  background: var(--color-surface-muted);
+  color: var(--color-accent);
+}
+
+.sidebar-footer {
+  display: grid;
+  gap: var(--space-2);
+  margin-block-start: auto;
+}
+
+.secondary-button {
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.shell-main {
+  width: 100%;
+}
+
+.route-section {
+  min-height: min(32rem, calc(100vh - 4rem));
+}
+
+.empty-state {
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-small);
+  color: var(--color-text-secondary);
+  margin-block-start: var(--space-5);
+  padding: var(--space-5);
+  text-align: center;
+}
+
+.mobile-tabs {
+  display: none;
+}
+
+.skip-link {
+  align-items: center;
+  background: var(--color-text);
+  border-radius: var(--radius-small);
+  color: var(--color-surface);
+  display: flex;
+  left: var(--space-3);
+  min-block-size: var(--control-min-size);
+  min-inline-size: var(--control-min-size);
+  padding: var(--space-3);
+  position: fixed;
+  top: var(--space-3);
+  transform: translateY(calc(-100% - var(--space-5)));
+  z-index: 100;
+}
+
+.skip-link:focus {
+  transform: translateY(0);
+}
+
+.link-button {
+  text-decoration: none;
+}
+
 @media (max-width: 48rem) {
+  .app-shell {
+    padding-block-end: calc(var(--control-min-size) + var(--space-4));
+    padding-inline-start: 0;
+    padding-block-start: calc(var(--control-min-size) + var(--space-3));
+  }
+
+  .sidebar {
+    align-items: center;
+    border-block-end: 1px solid var(--color-border);
+    border-inline-end: 0;
+    flex-direction: row;
+    inset: 0 0 auto;
+    padding: var(--space-2) var(--space-3);
+    width: 100%;
+  }
+
+  .primary-nav {
+    display: none;
+  }
+
+  .sidebar-footer {
+    align-items: center;
+    display: flex;
+    margin-block-start: 0;
+    margin-inline-start: auto;
+  }
+
   .app-main {
     padding: var(--space-3);
+  }
+
+  .mobile-tabs {
+    background: var(--color-surface);
+    border-block-start: 1px solid var(--color-border);
+    bottom: 0;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    left: 0;
+    position: fixed;
+    right: 0;
+    z-index: 10;
+  }
+
+  .mobile-tabs .nav-link {
+    border-radius: 0;
+    font-size: 0.75rem;
+    justify-content: center;
+    padding-inline: var(--space-1);
+    text-align: center;
+  }
+
+  .state-card,
+  .sign-in-card {
+    box-shadow: none;
   }
 }

@@ -4,6 +4,8 @@ import { BrowserRouter } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { App } from "./app/App";
+import { AuthProvider } from "./auth/AuthProvider";
+import { SignInPage } from "./features/auth/SignInPage";
 import "./styles/index.css";
 
 const queryClient = new QueryClient({
@@ -24,7 +26,16 @@ createRoot(rootElement).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
-        <App />
+        <AuthProvider
+          loadingFallback={(
+            <main className="centered-state" id="main-content">
+              <p role="status">Checking session…</p>
+            </main>
+          )}
+          signedOutFallback={<SignInPage />}
+        >
+          <App />
+        </AuthProvider>
       </BrowserRouter>
     </QueryClientProvider>
   </StrictMode>,
