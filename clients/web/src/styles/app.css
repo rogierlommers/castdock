@@ -1,0 +1,50 @@
+* {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--color-background);
+  color: var(--color-text);
+}
+
+body {
+  margin: 0;
+  min-width: 20rem;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+h1,
+p {
+  margin-block-start: 0;
+}
+
+.app-main {
+  margin: 0 auto;
+  max-width: var(--content-max-width);
+  padding: var(--space-6);
+}
+
+.eyebrow {
+  color: var(--color-accent);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  margin-block-end: var(--space-1);
+  text-transform: uppercase;
+}
+
+.secondary-text {
+  color: var(--color-text-secondary);
+}
+
+@media (max-width: 48rem) {
+  .app-main {
+    padding: var(--space-3);
+  }
+}

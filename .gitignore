@@ -38,3 +38,10 @@ go.work.sum
 # MacOS
 .DS_Store
 clients/ios/CastDock.xcodeproj/project.xcworkspace/xcuserdata/rlommers.xcuserdatad/UserInterfaceState.xcuserstate
+
+# Web client dependencies, generated bundles, and test artifacts
+/clients/web/node_modules/
+/clients/web/coverage/
+/clients/web/test-results/
+/clients/web/playwright-report/
+/web/dist/
