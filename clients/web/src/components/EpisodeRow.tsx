@@ -1,7 +1,7 @@
 import { useState, type DragEvent, type ReactNode } from "react";
 
 import type { Episode } from "../player/PlayerProvider";
-import { formatPlayTimeLeft } from "../lib/formatters";
+import { formatDate, formatPlayTimeLeft } from "../lib/formatters";
 import { ShowNotes } from "./ShowNotes";
 
 export interface EpisodeAction {
@@ -16,12 +16,14 @@ export function EpisodeRow({
   movement,
   drag,
   testId,
+  showStatus = false,
 }: {
   episode: Episode;
   actions: EpisodeAction[];
   movement?: ReactNode;
   drag?: { onDragStart: (event: DragEvent) => void; onDragOver: (event: DragEvent) => void; onDrop: (event: DragEvent) => void };
   testId?: string;
+  showStatus?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [notesVisible, setNotesVisible] = useState(false);
@@ -42,6 +44,7 @@ export function EpisodeRow({
         <span className="episode-copy">
           <strong>{episode.title}</strong>
           <span className="secondary-text">{episode.podcastTitle}</span>
+          {showStatus && <span className="episode-statuses"><span className="state-badge">{episode.state}</span><span className={`state-badge${episode.completed ? " played" : ""}`}>{episode.completed ? "Played" : "Unplayed"}</span>{episode.publishedAt && <span className="secondary-text">{formatDate(episode.publishedAt)}</span>}</span>}
           {timeLeft && <span className="episode-time">Play time left: {timeLeft}</span>}
           {episode.positionSeconds > 0 && !episode.completed && <progress aria-label={`${episode.title} progress`} max="100" value={progress} />}
         </span>

@@ -3,6 +3,7 @@ import { Route, Routes } from "react-router";
 import { AppShell } from "./AppShell";
 import { NotFoundPage, RoutePlaceholder } from "./router";
 import { ListenPage } from "../features/listen/ListenPage";
+import { LibraryRoutes } from "../features/library/LibraryRoutes";
 import { PlayerProvider } from "../player/PlayerProvider";
 
 export function App() {
@@ -15,7 +16,7 @@ export function App() {
         />
         <Route
           path="library/*"
-          element={<RoutePlaceholder headingId="library-heading" title="Library">Library content will appear here.</RoutePlaceholder>}
+          element={<LibraryRoutes />}
         />
         <Route
           path="history"
