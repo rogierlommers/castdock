@@ -164,6 +164,9 @@ func New(repository Repository, service *syndication.Service, logger *slog.Logge
 	mux.HandleFunc("POST /api/feeds/{id}/playback-options", server.apiUpdateFeedPlaybackOptions)
 	mux.HandleFunc("POST /api/library/import", server.apiImportOPML)
 	mux.HandleFunc("GET /api/library/export.opml", server.apiExportOPML)
+	mux.HandleFunc("GET /api/history", server.apiHistory)
+	mux.HandleFunc("GET /api/system", server.apiSystem)
+	mux.HandleFunc("GET /api/system/network-events/stream", server.apiNetworkEventsStream)
 	mux.HandleFunc("GET /library", server.library)
 	mux.HandleFunc("POST /feeds", server.addFeed)
 	mux.HandleFunc("GET /feeds/{id}", server.feed)
@@ -339,7 +342,7 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 					"origin_host", requestOriginHost(r),
 					"sec_fetch_site", strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))),
 				)
-				if isLibraryAPIPath(r.URL.Path) {
+				if isStructuredAPIPath(r.URL.Path) {
 					s.writeAPIError(response, http.StatusForbidden, "cross_origin_rejected", "Cross-origin writes are not allowed.")
 				} else {
 					http.Error(response, "cross-origin request rejected", http.StatusForbidden)
@@ -350,12 +353,17 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 		if s.authentication.Enabled() && !publicAuthPath(r.URL.Path) {
 			authenticated, err := s.authenticated(r)
 			if err != nil {
-				s.internalError(response, r, fmt.Errorf("validate session: %w", err))
+				validationErr := fmt.Errorf("validate session: %w", err)
+				if isStructuredAPIPath(r.URL.Path) {
+					s.apiInternalError(response, r, validationErr)
+				} else {
+					s.internalError(response, r, validationErr)
+				}
 				return
 			}
 			if !authenticated {
 				if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/queue/reorder" {
-					if isLibraryAPIPath(r.URL.Path) {
+					if isStructuredAPIPath(r.URL.Path) {
 						s.writeAPIError(response, http.StatusUnauthorized, "authentication_required", "Authentication is required.")
 					} else {
 						http.Error(response, "authentication required", http.StatusUnauthorized)
@@ -1019,7 +1027,7 @@ func (s *Server) networkEventsStream(w http.ResponseWriter, r *http.Request) {
 
 	updates, unsubscribe := s.networkEvents.subscribe()
 	defer unsubscribe()
-	keepalive := time.NewTicker(15 * time.Second)
+	keepalive := time.NewTicker(networkEventKeepaliveInterval)
 	defer keepalive.Stop()
 	writeSnapshot := func() bool {
 		payload, err := json.Marshal(s.networkEvents.recent())
@@ -1041,16 +1049,38 @@ func (s *Server) networkEventsStream(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case <-updates:
+			if !s.networkEventStreamSessionValid(r) {
+				return
+			}
 			if !writeSnapshot() {
 				return
 			}
 		case <-keepalive.C:
+			if !s.networkEventStreamSessionValid(r) {
+				return
+			}
 			if _, err := io.WriteString(w, ": keepalive\n\n"); err != nil {
 				return
 			}
 			flusher.Flush()
 		}
 	}
+}
+
+func (s *Server) networkEventStreamSessionValid(r *http.Request) bool {
+	if !s.authentication.Enabled() {
+		return true
+	}
+	authenticated, err := s.authenticated(r)
+	if err != nil {
+		s.logger.Error("revalidate network event stream session", "error", err)
+		return false
+	}
+	return authenticated
+}
+
+func isStructuredAPIPath(path string) bool {
+	return isLibraryAPIPath(path) || path == "/api/history" || path == "/api/system" || path == "/api/system/network-events/stream"
 }
 
 func applicationVersion() string {

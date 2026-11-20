@@ -16,6 +16,7 @@ tags:
   - name: Queue
   - name: Subscriptions
   - name: Library
+  - name: History
 paths:
   /healthz:
     get:
@@ -47,6 +48,66 @@ paths:
                 type: string
         "303":
           description: Authentication required; redirects to login
+  /api/history:
+    get:
+      tags: [History]
+      summary: Get the latest played episodes
+      description: Returns at most the 20 most recently played episodes using the shared sanitized episode representation.
+      operationId: getPlayHistory
+      responses:
+        "200":
+          description: Latest played episodes, newest first
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/History"
+        "401":
+          $ref: "#/components/responses/UnauthorizedAPIError"
+        "500":
+          $ref: "#/components/responses/InternalAPIError"
+  /api/system:
+    get:
+      tags: [System]
+      summary: Get read-only runtime and library diagnostics
+      description: Returns runtime details, library and database statistics, recent bounded network events, and only the explicit configuration allow-list.
+      operationId: getSystem
+      responses:
+        "200":
+          description: Current read-only system information
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/System"
+        "401":
+          $ref: "#/components/responses/UnauthorizedAPIError"
+        "500":
+          $ref: "#/components/responses/InternalAPIError"
+  /api/system/network-events/stream:
+    get:
+      tags: [System]
+      summary: Stream recent bounded network event snapshots
+      description: Sends an initial newest-first snapshot and replacement snapshots after updates. Each `network-events` event's data is JSON matching `NetworkEventSnapshot`. Authentication-enabled streams close when their session expires or is revoked.
+      operationId: streamAPINetworkEvents
+      responses:
+        "200":
+          description: Server-Sent Events stream containing newest-first NetworkEventSnapshot payloads
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                format: event-stream
+                description: SSE records whose `network-events` data fields decode as NetworkEventSnapshot
+        "401":
+          $ref: "#/components/responses/UnauthorizedAPIError"
+        "500":
+          description: Streaming is unsupported or session validation failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+            text/plain:
+              schema:
+                type: string
   /login:
     get:
       security: []
@@ -776,6 +837,89 @@ components:
         completed: {type: boolean}
         playbackUpdatedAt: {type: string, format: date-time}
         playbackSpeed: {type: number, format: double, minimum: 0.5, maximum: 3.0}
+    History:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          maxItems: 20
+          items:
+            $ref: "#/components/schemas/Episode"
+    System:
+      type: object
+      required: [runtime, statistics, networkEvents, configuration]
+      additionalProperties: false
+      properties:
+        runtime:
+          $ref: "#/components/schemas/SystemRuntime"
+        statistics:
+          $ref: "#/components/schemas/SystemStatistics"
+        networkEvents:
+          $ref: "#/components/schemas/NetworkEventSnapshot"
+        configuration:
+          $ref: "#/components/schemas/SystemConfiguration"
+    SystemRuntime:
+      type: object
+      required: [applicationVersion, goVersion, startedAt, uptime]
+      additionalProperties: false
+      properties:
+        applicationVersion: {type: string}
+        goVersion: {type: string}
+        startedAt: {type: string, format: date-time}
+        uptime: {type: string, description: Human-readable process uptime}
+    SystemStatistics:
+      type: object
+      required: [feedCount, episodeCount, inboxCount, queuedCount, archivedCount, completedCount, inProgressCount, databaseBytes]
+      additionalProperties: false
+      properties:
+        feedCount: {type: integer, minimum: 0}
+        episodeCount: {type: integer, minimum: 0}
+        inboxCount: {type: integer, minimum: 0}
+        queuedCount: {type: integer, minimum: 0}
+        archivedCount: {type: integer, minimum: 0}
+        completedCount: {type: integer, minimum: 0}
+        inProgressCount: {type: integer, minimum: 0}
+        databaseBytes: {type: integer, format: int64, minimum: 0}
+        latestFeedScan: {type: string, format: date-time}
+    SystemConfiguration:
+      type: object
+      required: [listenAddress, databasePath, refreshInterval, refreshConcurrency, httpTimeout, maxFeedBytes, maxOPMLBytes, maxOPMLFeeds, allowPrivateFeeds, logLevel, accessLogEnabled, authenticationEnabled, sessionTTL]
+      additionalProperties: false
+      properties:
+        listenAddress: {type: string}
+        databasePath: {type: string}
+        refreshInterval: {type: string, description: Go duration string}
+        refreshConcurrency: {type: integer, minimum: 0}
+        httpTimeout: {type: string, description: Go duration string}
+        maxFeedBytes: {type: integer, format: int64, minimum: 0}
+        maxOPMLBytes: {type: integer, format: int64, minimum: 0}
+        maxOPMLFeeds: {type: integer, minimum: 0}
+        allowPrivateFeeds: {type: boolean}
+        logLevel: {type: string}
+        accessLogEnabled: {type: boolean}
+        authenticationEnabled: {type: boolean}
+        sessionTTL: {type: string, description: Go duration string}
+    NetworkEvent:
+      type: object
+      required: [occurredAt, client, description, method, path, status]
+      additionalProperties: false
+      properties:
+        occurredAt: {type: string, format: date-time}
+        client: {type: string, maxLength: 64}
+        description: {type: string, maxLength: 128}
+        method: {type: string, maxLength: 16}
+        path:
+          type: string
+          maxLength: 256
+          description: Request path without query string
+        status: {type: integer, minimum: 100, maximum: 599}
+    NetworkEventSnapshot:
+      type: array
+      maxItems: 50
+      items:
+        $ref: "#/components/schemas/NetworkEvent"
     Feed:
       type: object
       required: [id, url, title, description, episodeCount, playbackSpeed, createdAt, updatedAt]
