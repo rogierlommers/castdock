@@ -2,14 +2,16 @@ import { Route, Routes } from "react-router";
 
 import { AppShell } from "./AppShell";
 import { NotFoundPage, RoutePlaceholder } from "./router";
+import { ListenPage } from "../features/listen/ListenPage";
+import { PlayerProvider } from "../player/PlayerProvider";
 
 export function App() {
   return (
-    <Routes>
+    <PlayerProvider><Routes>
       <Route element={<AppShell />}>
         <Route
           index
-          element={<RoutePlaceholder headingId="listen-heading" title="Listen">Listening content will appear here.</RoutePlaceholder>}
+          element={<ListenPage />}
         />
         <Route
           path="library/*"
@@ -25,6 +27,6 @@ export function App() {
         />
         <Route path="*" element={<NotFoundPage />} />
       </Route>
-    </Routes>
+    </Routes></PlayerProvider>
   );
 }

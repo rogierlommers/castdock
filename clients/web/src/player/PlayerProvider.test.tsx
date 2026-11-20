@@ -1,0 +1,709 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { components } from "../api/generated";
+import { PlayerProvider, usePlayer } from "./PlayerProvider";
+import { PlayerChrome } from "./PlayerSurface";
+
+type Episode = components["schemas"]["Episode"];
+
+const episode: Episode = {
+  id: 7,
+  feedId: 3,
+  podcastTitle: "Syntax",
+  title: "Persistent players",
+  description: "Notes",
+  durationSeconds: 120,
+  enclosureUrl: "https://media.example/7.mp3",
+  enclosureType: "audio/mpeg",
+  state: "queued",
+  positionSeconds: 35,
+  playedDuration: 35,
+  completed: false,
+  playbackSpeed: 1.5,
+};
+const nextEpisode: Episode = {
+  ...episode,
+  id: 8,
+  title: "The next episode",
+  enclosureUrl: "https://media.example/8.mp3",
+  positionSeconds: 4,
+};
+const newestEpisode: Episode = {
+  ...episode,
+  id: 9,
+  title: "The newest episode",
+  enclosureUrl: "https://media.example/9.mp3",
+  positionSeconds: 0,
+};
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+}
+
+function Harness() {
+  const player = usePlayer();
+  return (
+    <>
+      <button onClick={() => void player.loadEpisode(episode.id)}>Load</button>
+      <button onClick={() => void player.loadEpisode(nextEpisode.id)}>Load next</button>
+      <button onClick={() => void player.loadEpisode(nextEpisode.id, true)}>Play next</button>
+      <button onClick={() => void player.loadEpisode(newestEpisode.id, true)}>Play newest</button>
+      <button onClick={() => void player.togglePlayback()}>Toggle</button>
+      <button onClick={() => player.seekBy(15)}>Seek</button>
+      <button onClick={() => void player.setPlaybackRate(2)}>Speed</button>
+      <button onClick={() => void player.setPlaybackRate(2.5)}>Speed 2.5</button>
+      <button onClick={() => void player.markPlayed()}>Mark current played</button>
+      <button onClick={player.stop}>Stop</button>
+      <output>{player.episode?.title ?? "none"}</output>
+      <output aria-label="player error">{player.rateError || player.error}</output>
+      <output aria-label="rate">{player.playbackRate}</output>
+    </>
+  );
+}
+
+function renderPlayer() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  queryClient.setQueryData(["home"], { inbox: [], upNext: [] });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <PlayerProvider><Harness /></PlayerProvider>
+    </QueryClientProvider>,
+  );
+}
+
+function renderUnseededPlayer() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={queryClient}><PlayerProvider><Harness /></PlayerProvider></QueryClientProvider>);
+}
+
+function renderPlayerChrome() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  queryClient.setQueryData(["home"], { inbox: [], upNext: [] });
+  return render(<QueryClientProvider client={queryClient}><PlayerProvider><LoadWithoutEpisode /></PlayerProvider></QueryClientProvider>);
+}
+
+function LoadWithoutEpisode() {
+  const player = usePlayer();
+  return <><button onClick={() => void player.loadEpisode(99)}>Load unavailable episode</button><PlayerChrome /></>;
+}
+
+function deferredResponse() {
+  let resolve!: (response: Response) => void;
+  const promise = new Promise<Response>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+describe("PlayerProvider", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    Object.defineProperty(HTMLMediaElement.prototype, "duration", { configurable: true, writable: true, value: 120 });
+    Object.defineProperty(HTMLMediaElement.prototype, "paused", { configurable: true, writable: true, value: true });
+    Object.defineProperty(HTMLMediaElement.prototype, "ended", { configurable: true, writable: true, value: false });
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(function (this: HTMLMediaElement) {
+      Object.defineProperty(this, "paused", { configurable: true, value: false });
+      this.dispatchEvent(new Event("play"));
+      return Promise.resolve();
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(function (this: HTMLMediaElement) {
+      Object.defineProperty(this, "paused", { configurable: true, value: true });
+      this.dispatchEvent(new Event("pause"));
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    Reflect.deleteProperty(navigator, "mediaSession");
+  });
+
+  it("loads canonical detail and resumes saved position, feed speed, without autoplay", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(episode)));
+    renderPlayer();
+    await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(screen.getByRole("button", { name: "Load" }));
+
+    const audio = screen.getByTestId("castdock-audio") as HTMLAudioElement;
+    act(() => audio.dispatchEvent(new Event("loadedmetadata")));
+
+    expect(await screen.findByText(episode.title)).toBeInTheDocument();
+    expect(audio.src).toBe(episode.enclosureUrl);
+    expect(audio.currentTime).toBe(35);
+    expect(audio.playbackRate).toBe(1.5);
+    expect(audio.play).not.toHaveBeenCalled();
+  });
+
+  it("restores current-playing from Home through canonical detail without autoplay", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(json({ inbox: [], upNext: [episode], currentPlaying: episode }))
+      .mockResolvedValueOnce(json(episode));
+    vi.stubGlobal("fetch", fetchMock);
+    renderUnseededPlayer();
+
+    expect(await screen.findByText(episode.title)).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith("/api/episodes/7", expect.anything());
+    expect(HTMLMediaElement.prototype.play).not.toHaveBeenCalled();
+  });
+
+  it("installs idempotent Media Session play and pause setters", async () => {
+    const handlers = new Map<MediaSessionAction, MediaSessionActionHandler>();
+    const setActionHandler = vi.fn((action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
+      if (handler) handlers.set(action, handler);
+    });
+    const mediaSession = { metadata: null, setActionHandler };
+    Object.defineProperty(navigator, "mediaSession", { configurable: true, value: mediaSession });
+    vi.stubGlobal("MediaMetadata", class { constructor(readonly init: unknown) {} });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(episode)));
+    renderPlayer();
+    await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(screen.getByRole("button", { name: "Load" }));
+
+    expect(setActionHandler.mock.calls.map(([name]) => name)).toEqual(expect.arrayContaining(["play", "pause", "seekbackward", "seekforward"]));
+    expect(mediaSession.metadata).not.toBeNull();
+    const audio = screen.getByTestId("castdock-audio") as HTMLAudioElement;
+    vi.mocked(audio.play).mockClear();
+    vi.mocked(audio.pause).mockClear();
+    Object.defineProperty(audio, "paused", { configurable: true, value: true });
+
+    handlers.get("play")?.({ action: "play" } as MediaSessionActionDetails);
+    handlers.get("play")?.({ action: "play" } as MediaSessionActionDetails);
+    expect(audio.play).toHaveBeenCalledTimes(1);
+    expect(audio.pause).not.toHaveBeenCalled();
+
+    handlers.get("pause")?.({ action: "pause" } as MediaSessionActionDetails);
+    handlers.get("pause")?.({ action: "pause" } as MediaSessionActionDetails);
+    expect(audio.pause).toHaveBeenCalledTimes(1);
+    expect(audio.play).toHaveBeenCalledTimes(1);
+  });
+
+  it("syncs current ISO payload on playback events, every five seconds, seek, and pagehide", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(json(episode)).mockResolvedValue(json({}));
+    vi.stubGlobal("fetch", fetchMock);
+    renderPlayer();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    const audio = screen.getByTestId("castdock-audio") as HTMLAudioElement;
+    act(() => audio.dispatchEvent(new Event("loadedmetadata")));
+
+    await user.click(screen.getByRole("button", { name: "Toggle" }));
+    await act(async () => vi.advanceTimersByTime(5_000));
+    await user.click(screen.getByRole("button", { name: "Seek" }));
+    act(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(5));
+    for (const [, options] of fetchMock.mock.calls.slice(1)) {
+      const update = JSON.parse(String((options as RequestInit).body)) as { clientUpdatedAt: string };
+      expect(Number.isNaN(Date.parse(update.clientUpdatedAt))).toBe(false);
+    }
+  });
+
+  it("keeps the five-second save cadence while frequent time updates rerender playback state", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(json(episode)).mockResolvedValue(json({}));
+    vi.stubGlobal("fetch", fetchMock);
+    renderPlayer();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    const audio = screen.getByTestId("castdock-audio") as HTMLAudioElement;
+    act(() => audio.dispatchEvent(new Event("loadedmetadata")));
+    await user.click(screen.getByRole("button", { name: "Toggle" }));
+    const savesAfterPlay = fetchMock.mock.calls.length;
+
+    for (let second = 1; second <= 6; second += 1) {
+      audio.currentTime = 35 + second;
+      act(() => audio.dispatchEvent(new Event("timeupdate")));
+      await act(async () => vi.advanceTimersByTime(1_000));
+    }
+
+    expect(fetchMock.mock.calls.length).toBeGreaterThan(savesAfterPlay);
+    expect(fetchMock.mock.calls.filter(([path]) => path === "/api/episodes/7/playback").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("saves the outgoing episode as paused before requesting and loading a different episode", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(json(episode))
+      .mockResolvedValueOnce(json({}))
+      .mockResolvedValueOnce(json(nextEpisode));
+    vi.stubGlobal("fetch", fetchMock);
+    renderPlayer();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    const audio = screen.getByTestId("castdock-audio") as HTMLAudioElement;
+    audio.currentTime = 44;
+    Object.defineProperty(audio, "paused", { configurable: true, value: false });
+
+    await user.click(screen.getByRole("button", { name: "Load next" }));
+
+    const outgoingSaveIndex = fetchMock.mock.calls.findIndex(([path]) => path === "/api/episodes/7/playback");
+    const nextLoadIndex = fetchMock.mock.calls.findIndex(([path]) => path === "/api/episodes/8");
+    expect(outgoingSaveIndex).toBeGreaterThan(0);
+    expect(nextLoadIndex).toBeGreaterThan(outgoingSaveIndex);
+    const update = JSON.parse(String((fetchMock.mock.calls[outgoingSaveIndex][1] as RequestInit).body));
+    expect(update).toMatchObject({ position: 44, playing: false, completed: false });
+    expect(audio.src).toBe(nextEpisode.enclosureUrl);
+  });
+
+  it("pauses immediately, retains the outgoing source, and waits for a delayed final save before canonical fetch", async () => {
+    const outgoingSave = deferredResponse();
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(json(episode))
+      .mockImplementationOnce(() => outgoingSave.promise)
+      .mockResolvedValueOnce(json(nextEpisode));
+    vi.stubGlobal("fetch", fetchMock);
+    renderPlayer();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    const audio = screen.getByTestId("castdock-audio") as HTMLAudioElement;
+    audio.currentTime = 47;
+    Object.defineProperty(audio, "paused", { configurable: true, value: false });
+    vi.mocked(audio.pause).mockClear();
+
+    await user.click(screen.getByRole("button", { name: "Load next" }));
+
+    expect(audio.pause).toHaveBeenCalledOnce();
+    expect(audio.src).toBe(episode.enclosureUrl);
+    expect(fetchMock.mock.calls.map(([path]) => path)).toEqual(["/api/episodes/7", "/api/episodes/7/playback"]);
+    const outgoingUpdate = JSON.parse(String((fetchMock.mock.calls[1][1] as RequestInit).body));
+    expect(outgoingUpdate).toMatchObject({ position: 47, playing: false });
+
+    outgoingSave.resolve(json({}));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/episodes/8", expect.anything()));
+    expect(await screen.findByText(nextEpisode.title)).toBeInTheDocument();
+  });
+
+  it("recovers from canonical failure, surfaces the error, resumes sync, and permits retry", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(json(episode))
+      .mockResolvedValueOnce(json({}))
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(json({}))
+      .mockResolvedValueOnce(json({}))
+      .mockResolvedValueOnce(json(nextEpisode))
+      .mockResolvedValue(json({}));
+    vi.stubGlobal("fetch", fetchMock);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    queryClient.setQueryData(["home"], { inbox: [], upNext: [] });
+    render(<QueryClientProvider client={queryClient}><PlayerProvider><Harness /><PlayerChrome /></PlayerProvider></QueryClientProvider>);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    const audio = screen.getByTestId("castdock-audio") as HTMLAudioElement;
+    Object.defineProperty(audio, "paused", { configurable: true, value: false });
+
+    await user.click(screen.getByRole("button", { name: "Load next" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("couldn’t be loaded");
+    expect(audio.src).toBe(episode.enclosureUrl);
+    expect(audio.paused).toBe(true);
+
+    await user.click(screen.getByRole("button", { name: "Toggle" }));
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([path]) => path === "/api/episodes/7/playback")).toHaveLength(2));
+    expect(JSON.parse(String((fetchMock.mock.calls[3][1] as RequestInit).body))).toMatchObject({ playing: true });
+
+    await user.click(screen.getByRole("button", { name: "Load next" }));
+    expect(await screen.findAllByText(nextEpisode.title)).not.toHaveLength(0);
+    expect(audio.src).toBe(nextEpisode.enclosureUrl);
+  });
+
+  it("applies and autoplays only the newest selection when older canonical detail resolves later", async () => {
+    const olderCanonical = deferredResponse();
+    const newestCanonical = deferredResponse();
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(json(episode))
+      .mockResolvedValueOnce(json({}))
+      .mockImplementationOnce(() => olderCanonical.promise)
+      .mockResolvedValueOnce(json({}))
+      .mockImplementationOnce(() => newestCanonical.promise)
+      .mockResolvedValue(json({}));
+    vi.stubGlobal("fetch", fetchMock);
+    renderPlayer();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    const audio = screen.getByTestId("castdock-audio") as HTMLAudioElement;
+    Object.defineProperty(audio, "paused", { configurable: true, value: false });
+    vi.mocked(audio.play).mockClear();
+
+    await user.click(screen.getByRole("button", { name: "Play next" }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([path]) => path === "/api/episodes/8")).toBe(true));
+    await user.click(screen.getByRole("button", { name: "Play newest" }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([path]) => path === "/api/episodes/9")).toBe(true));
+
+    newestCanonical.resolve(json(newestEpisode));
+    expect(await screen.findByText(newestEpisode.title)).toBeInTheDocument();
+    expect(audio.src).toBe(newestEpisode.enclosureUrl);
+    expect(audio.play).toHaveBeenCalledTimes(1);
+
+    olderCanonical.resolve(json(nextEpisode));
+    await act(async () => Promise.resolve());
+    expect(screen.queryByText(nextEpisode.title)).not.toBeInTheDocument();
+    expect(audio.src).toBe(newestEpisode.enclosureUrl);
+    expect(audio.play).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores an older selection error after a newer selection succeeds", async () => {
+    let rejectOlder!: (reason: Error) => void;
+    const olderCanonical = new Promise<Response>((_resolve, reject) => { rejectOlder = reject; });
+    const newestCanonical = deferredResponse();
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(json(episode))
+      .mockResolvedValueOnce(json({}))
+      .mockImplementationOnce(() => olderCanonical)
+      .mockResolvedValueOnce(json({}))
+      .mockImplementationOnce(() => newestCanonical.promise)
+      .mockResolvedValue(json({}));
+    vi.stubGlobal("fetch", fetchMock);
+    renderPlayer();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    await user.click(screen.getByRole("button", { name: "Play next" }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([path]) => path === "/api/episodes/8")).toBe(true));
+    await user.click(screen.getByRole("button", { name: "Play newest" }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([path]) => path === "/api/episodes/9")).toBe(true));
+
+    newestCanonical.resolve(json(newestEpisode));
+    expect(await screen.findByText(newestEpisode.title)).toBeInTheDocument();
+    rejectOlder(new Error("older failed"));
+    await act(async () => Promise.resolve());
+
+    expect(screen.getByLabelText("player error")).toBeEmptyDOMElement();
+    expect(screen.getByTestId("castdock-audio")).toHaveAttribute("src", newestEpisode.enclosureUrl);
+  });
+
+  it("blocks a switch when final persistence fails, retains old media, and retries successfully", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(json(episode))
+      .mockResolvedValueOnce(json({ error: { code: "save_failed", message: "save failed" } }, 500))
+      .mockResolvedValueOnce(json({}))
+      .mockResolvedValueOnce(json(nextEpisode));
+    vi.stubGlobal("fetch", fetchMock);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    queryClient.setQueryData(["home"], { inbox: [], upNext: [] });
+    render(<QueryClientProvider client={queryClient}><PlayerProvider><Harness /><PlayerChrome /></PlayerProvider></QueryClientProvider>);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    const audio = screen.getByTestId("castdock-audio") as HTMLAudioElement;
+    audio.currentTime = 61;
+    Object.defineProperty(audio, "paused", { configurable: true, value: false });
+
+    await user.click(screen.getByRole("button", { name: "Load next" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("could not be saved");
+    expect(screen.getByRole("alert")).not.toHaveTextContent("will retry");
+    expect(fetchMock.mock.calls.some(([path]) => path === "/api/episodes/8")).toBe(false);
+    expect(audio.src).toBe(episode.enclosureUrl);
+    expect(audio.paused).toBe(true);
+
+    await user.click(screen.getByRole("button", { name: "Load next" }));
+    expect(await screen.findAllByText(nextEpisode.title)).not.toHaveLength(0);
+    expect(audio.src).toBe(nextEpisode.enclosureUrl);
+    expect(fetchMock.mock.calls.filter(([path]) => path === "/api/episodes/7/playback")).toHaveLength(2);
+  });
+
+  it("ignores a stale autoplay rejection after a newer selection is active", async () => {
+    let rejectOlderPlay!: (reason: Error) => void;
+    const olderPlay = new Promise<void>((_resolve, reject) => { rejectOlderPlay = reject; });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(json(episode))
+      .mockResolvedValueOnce(json({}))
+      .mockResolvedValueOnce(json(nextEpisode))
+      .mockResolvedValueOnce(json({}))
+      .mockResolvedValueOnce(json(newestEpisode))
+      .mockResolvedValue(json({}));
+    vi.stubGlobal("fetch", fetchMock);
+    renderPlayer();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    const audio = screen.getByTestId("castdock-audio") as HTMLAudioElement;
+    vi.mocked(audio.play).mockImplementationOnce(() => olderPlay);
+
+    await user.click(screen.getByRole("button", { name: "Play next" }));
+    expect(await screen.findByText(nextEpisode.title)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Play newest" }));
+    expect(await screen.findByText(newestEpisode.title)).toBeInTheDocument();
+
+    rejectOlderPlay(new Error("older autoplay blocked"));
+    await act(async () => Promise.resolve());
+
+    expect(screen.getByLabelText("player error")).toBeEmptyDOMElement();
+    expect(audio.src).toBe(newestEpisode.enclosureUrl);
+  });
+
+  it("serializes rapid rate changes and rolls the latest failure back to the last confirmed rate", async () => {
+    const firstRate = deferredResponse();
+    const secondRate = deferredResponse();
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(json(episode))
+      .mockImplementationOnce(() => firstRate.promise)
+      .mockImplementationOnce(() => secondRate.promise)
+      .mockResolvedValue(json({ inbox: [], upNext: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+    renderPlayer();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(screen.getByRole("button", { name: "Load" }));
+
+    await user.click(screen.getByRole("button", { name: "Speed" }));
+    await user.click(screen.getByRole("button", { name: "Speed 2.5" }));
+    expect(fetchMock.mock.calls.filter(([path]) => path === "/api/feeds/3/playback-options")).toHaveLength(1);
+    expect(screen.getByLabelText("rate")).toHaveTextContent("2.5");
+
+    firstRate.resolve(new Response(null, { status: 204 }));
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([path]) => path === "/api/feeds/3/playback-options")).toHaveLength(2));
+    secondRate.resolve(json({ error: { code: "failed", message: "Nope" } }, 500));
+
+    expect(await screen.findByLabelText("rate")).toHaveTextContent("2");
+    expect(screen.getByLabelText("player error")).toHaveTextContent("Playback speed could not be saved");
+    expect((screen.getByTestId("castdock-audio") as HTMLAudioElement).playbackRate).toBe(2);
+  });
+
+  it("ignores a delayed old-episode rate failure after switching episodes", async () => {
+    const oldRate = deferredResponse();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+      const path = String(input);
+      if (path === "/api/episodes/7" && options?.method !== "POST") return json(episode);
+      if (path === "/api/feeds/3/playback-options") return oldRate.promise;
+      if (path === "/api/episodes/7/playback") return json({});
+      if (path === "/api/episodes/8") return json(nextEpisode);
+      if (path === "/api/home") return json({ inbox: [], upNext: [] });
+      return json({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderPlayer();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    await user.click(screen.getByRole("button", { name: "Speed" }));
+    await user.click(screen.getByRole("button", { name: "Load next" }));
+    expect(await screen.findByText(nextEpisode.title)).toBeInTheDocument();
+
+    oldRate.resolve(json({ error: { code: "failed", message: "Nope" } }, 500));
+    await act(async () => Promise.resolve());
+
+    expect(screen.getByLabelText("rate")).toHaveTextContent("1.5");
+    expect(screen.getByLabelText("player error")).toBeEmptyDOMElement();
+    expect((screen.getByTestId("castdock-audio") as HTMLAudioElement).playbackRate).toBe(1.5);
+  });
+
+  it.each(["success", "failure"] as const)("does not let delayed mark-played %s alter a newer episode", async (outcome) => {
+    const markPlayed = deferredResponse();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+      const path = String(input);
+      if (path === "/api/episodes/7" && options?.method !== "POST") return json(episode);
+      if (path === "/api/episodes/7/played") return markPlayed.promise;
+      if (path === "/api/episodes/7/playback") return json({});
+      if (path === "/api/episodes/8") return json(nextEpisode);
+      if (path === "/api/home") return json({ inbox: [], upNext: [nextEpisode] });
+      return json({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderPlayer();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    const audio = screen.getByTestId("castdock-audio") as HTMLAudioElement;
+    Object.defineProperty(audio, "paused", { configurable: true, value: false });
+    vi.mocked(audio.pause).mockClear();
+
+    await user.click(screen.getByRole("button", { name: "Mark current played" }));
+    expect(audio.pause).toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Load next" }));
+    expect(await screen.findByText(nextEpisode.title)).toBeInTheDocument();
+
+    markPlayed.resolve(outcome === "success"
+      ? new Response(null, { status: 204 })
+      : json({ error: { code: "failed", message: "Nope" } }, 500));
+    await act(async () => Promise.resolve());
+
+    expect(screen.getByText(nextEpisode.title)).toBeInTheDocument();
+    expect(audio.src).toBe(nextEpisode.enclosureUrl);
+    expect(screen.getByLabelText("player error")).toBeEmptyDOMElement();
+  });
+
+  it("shows an accessible canonical-load error when no episode is active", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
+    renderPlayerChrome();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+
+    await user.click(screen.getByRole("button", { name: "Load unavailable episode" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("couldn’t be loaded");
+    expect(screen.queryByRole("region", { name: "Now playing" })).not.toBeInTheDocument();
+  });
+
+  it("stops and clears outgoing audio before selecting an episode with no enclosure", async () => {
+    const missingEnclosure = { ...nextEpisode, enclosureUrl: "" };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(json(episode))
+      .mockResolvedValueOnce(json({}))
+      .mockResolvedValueOnce(json(missingEnclosure));
+    vi.stubGlobal("fetch", fetchMock);
+    renderPlayer();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    const audio = screen.getByTestId("castdock-audio") as HTMLAudioElement;
+    audio.currentTime = 52;
+    Object.defineProperty(audio, "paused", { configurable: true, value: false });
+    vi.mocked(audio.pause).mockClear();
+
+    await user.click(screen.getByRole("button", { name: "Load next" }));
+
+    expect(audio.pause).toHaveBeenCalled();
+    expect(audio.getAttribute("src")).toBeNull();
+    expect(screen.getByLabelText("player error")).toHaveTextContent("playable audio URL");
+    expect(fetchMock.mock.calls.some(([path]) => path === "/api/episodes/8/playback")).toBe(false);
+    const outgoingUpdate = fetchMock.mock.calls.find(([path]) => path === "/api/episodes/7/playback");
+    expect(outgoingUpdate).toBeDefined();
+    expect(JSON.parse(String((outgoingUpdate?.[1] as RequestInit).body))).toMatchObject({ position: 52, playing: false });
+  });
+
+  it("rolls back a rejected playback rate and reports the failure", async () => {
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(json(episode))
+      .mockResolvedValueOnce(json({ error: { code: "failed", message: "Nope" } }, 500)));
+    renderPlayer();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    await user.click(screen.getByRole("button", { name: "Speed" }));
+
+    expect(await screen.findByLabelText("rate")).toHaveTextContent("1.5");
+    expect(screen.getByLabelText("player error")).toHaveTextContent("Playback speed could not be saved");
+  });
+
+  it("loads and autoplays the server-returned next episode after completion", async () => {
+    const next = { ...episode, id: 8, title: "Next", positionSeconds: 0 };
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(json(episode))
+      .mockResolvedValueOnce(json({ nextEpisodeUrl: "/episodes/8" }))
+      .mockResolvedValueOnce(json({ inbox: [], upNext: [next] }))
+      .mockResolvedValueOnce(json(next))
+      .mockResolvedValue(json({})));
+    renderPlayer();
+    await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(screen.getByRole("button", { name: "Load" }));
+    const audio = screen.getByTestId("castdock-audio") as HTMLAudioElement;
+    Object.defineProperty(audio, "ended", { configurable: true, value: true });
+    act(() => audio.dispatchEvent(new Event("ended")));
+
+    expect(await screen.findByText("Next")).toBeInTheDocument();
+    expect(audio.play).toHaveBeenCalled();
+  });
+
+  it("does not let delayed completion replace a newer selected episode", async () => {
+    const completion = deferredResponse();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+      const path = String(input);
+      if (path === "/api/episodes/7" && options?.method !== "POST") return json(episode);
+      if (path === "/api/episodes/7/playback") return completion.promise;
+      if (path === "/api/episodes/8") return json(nextEpisode);
+      if (path === "/api/episodes/9") return json(newestEpisode);
+      if (path === "/api/home") return json({ inbox: [], upNext: [nextEpisode] });
+      return json({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderPlayer();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    const audio = screen.getByTestId("castdock-audio") as HTMLAudioElement;
+    Object.defineProperty(audio, "ended", { configurable: true, value: true });
+    act(() => audio.dispatchEvent(new Event("ended")));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([path]) => path === "/api/episodes/7/playback")).toBe(true));
+
+    await user.click(screen.getByRole("button", { name: "Load next" }));
+    expect(await screen.findByText(nextEpisode.title)).toBeInTheDocument();
+    completion.resolve(json({ nextEpisodeUrl: "/episodes/9" }));
+    await act(async () => Promise.resolve());
+    await waitFor(() => expect(fetchMock.mock.calls.some(([path]) => path === "/api/home")).toBe(true));
+
+    expect(screen.getByText(nextEpisode.title)).toBeInTheDocument();
+    expect(audio.src).toBe(nextEpisode.enclosureUrl);
+    expect(fetchMock.mock.calls.some(([path]) => path === "/api/episodes/9")).toBe(false);
+  });
+
+  it("ignores delayed stale completion failure after another episode is active", async () => {
+    const completion = deferredResponse();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+      const path = String(input);
+      if (path === "/api/episodes/7" && options?.method !== "POST") return json(episode);
+      if (path === "/api/episodes/7/playback") return completion.promise;
+      if (path === "/api/episodes/8") return json(nextEpisode);
+      return json({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderPlayer();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    const audio = screen.getByTestId("castdock-audio") as HTMLAudioElement;
+    Object.defineProperty(audio, "ended", { configurable: true, value: true });
+    act(() => audio.dispatchEvent(new Event("ended")));
+    await user.click(screen.getByRole("button", { name: "Load next" }));
+    expect(await screen.findByText(nextEpisode.title)).toBeInTheDocument();
+
+    completion.resolve(json({ error: { code: "failed", message: "Nope" } }, 500));
+    await act(async () => Promise.resolve());
+
+    expect(screen.getByLabelText("player error")).toBeEmptyDOMElement();
+    expect(audio.src).toBe(nextEpisode.enclosureUrl);
+  });
+
+  it("stops and clears the current completed player when the authoritative queue is empty", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(json(episode))
+      .mockResolvedValueOnce(json({}))
+      .mockResolvedValueOnce(json({ inbox: [], upNext: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+    renderPlayer();
+    await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(screen.getByRole("button", { name: "Load" }));
+    const audio = screen.getByTestId("castdock-audio") as HTMLAudioElement;
+    Object.defineProperty(audio, "ended", { configurable: true, value: true });
+
+    act(() => audio.dispatchEvent(new Event("ended")));
+
+    await waitFor(() => expect(screen.getByText("none")).toBeInTheDocument());
+    expect(audio.getAttribute("src")).toBeNull();
+  });
+
+  it("preserves the current player and retry error when completion persistence fails", async () => {
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(json(episode))
+      .mockResolvedValueOnce(json({ error: { code: "failed", message: "Nope" } }, 500)));
+    renderPlayer();
+    await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(screen.getByRole("button", { name: "Load" }));
+    const audio = screen.getByTestId("castdock-audio") as HTMLAudioElement;
+    Object.defineProperty(audio, "ended", { configurable: true, value: true });
+
+    act(() => audio.dispatchEvent(new Event("ended")));
+
+    expect(await screen.findByLabelText("player error")).toHaveTextContent("will retry");
+    expect(screen.getByText(episode.title)).toBeInTheDocument();
+    expect(audio.src).toBe(episode.enclosureUrl);
+  });
+
+  it("uses strictly increasing client timestamps for saves in the same clock tick", async () => {
+    const frozenNow = Date.parse("2026-11-20T12:00:00.000Z");
+    vi.setSystemTime(new Date(frozenNow));
+    const fetchMock = vi.fn().mockResolvedValueOnce(json(episode)).mockResolvedValue(json({}));
+    vi.stubGlobal("fetch", fetchMock);
+    renderPlayer();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    vi.spyOn(Date, "now").mockReturnValue(frozenNow);
+    await user.click(screen.getByRole("button", { name: "Toggle" }));
+    await user.click(screen.getByRole("button", { name: "Toggle" }));
+
+    const timestamps = fetchMock.mock.calls
+      .filter(([path]) => path === "/api/episodes/7/playback")
+      .map(([, options]) => JSON.parse(String((options as RequestInit).body)).clientUpdatedAt as string);
+    expect(timestamps).toHaveLength(2);
+    expect(timestamps).toEqual([
+      new Date(frozenNow).toISOString(),
+      new Date(frozenNow + 1).toISOString(),
+    ]);
+  });
+
+  it("reports missing enclosures and media failures without trying to play", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({ ...episode, enclosureUrl: "" })));
+    renderPlayer();
+    await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(screen.getByRole("button", { name: "Load" }));
+    expect(await screen.findByLabelText("player error")).toHaveTextContent("playable audio URL");
+
+    const audio = screen.getByTestId("castdock-audio");
+    act(() => audio.dispatchEvent(new Event("error")));
+    expect(screen.getByLabelText("player error")).toHaveTextContent("couldn’t play");
+  });
+});

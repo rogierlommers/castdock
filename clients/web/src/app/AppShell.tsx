@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router";
 
 import { useAuth } from "../auth/AuthProvider";
+import { PlayerChrome } from "../player/PlayerSurface";
 import { destinations, routePresentation } from "./router";
 
 function PrimaryLinks() {
@@ -29,7 +30,9 @@ export function AppShell() {
   useEffect(() => {
     document.title = `${presentation.title} — CastDock`;
     if (location.pathname !== previousPathname.current) {
-      mainRef.current?.querySelector<HTMLElement>("h1")?.focus();
+      if (document.querySelector('[role="dialog"]') === null) {
+        mainRef.current?.querySelector<HTMLElement>("h1")?.focus();
+      }
     }
     previousPathname.current = location.pathname;
   }, [location.pathname, presentation.title]);
@@ -79,6 +82,8 @@ export function AppShell() {
       >
         <Outlet />
       </main>
+
+      <PlayerChrome />
 
       <nav className="mobile-tabs" aria-label="Tabs"><PrimaryLinks /></nav>
     </div>
