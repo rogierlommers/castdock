@@ -150,11 +150,20 @@ func New(repository Repository, service *syndication.Service, logger *slog.Logge
 	mux.HandleFunc("POST /api/session", server.createAPISession)
 	mux.HandleFunc("DELETE /api/session", server.deleteAPISession)
 	mux.HandleFunc("GET /api/home", server.apiHome)
+	mux.HandleFunc("GET /api/feeds", server.apiFeeds)
+	mux.HandleFunc("POST /api/feeds", server.apiSubscribeFeed)
+	mux.HandleFunc("GET /api/feeds/{id}", server.apiFeedDetail)
+	mux.HandleFunc("POST /api/feeds/refresh", server.apiRefreshAllFeeds)
+	mux.HandleFunc("POST /api/feeds/{id}/refresh", server.apiRefreshFeed)
 	mux.HandleFunc("GET /api/episodes/{id}", server.apiEpisodeDetail)
+	mux.HandleFunc("GET /api/episodes/recent", server.apiRecentEpisodes)
+	mux.HandleFunc("GET /api/episodes/archive", server.apiArchivedEpisodes)
 	mux.HandleFunc("POST /api/episodes/{id}/queue", server.apiQueueEpisode)
 	mux.HandleFunc("POST /api/episodes/{id}/archive", server.apiArchiveEpisode)
 	mux.HandleFunc("POST /api/episodes/{id}/played", server.apiMarkEpisodePlayed)
 	mux.HandleFunc("POST /api/feeds/{id}/playback-options", server.apiUpdateFeedPlaybackOptions)
+	mux.HandleFunc("POST /api/library/import", server.apiImportOPML)
+	mux.HandleFunc("GET /api/library/export.opml", server.apiExportOPML)
 	mux.HandleFunc("GET /library", server.library)
 	mux.HandleFunc("POST /feeds", server.addFeed)
 	mux.HandleFunc("GET /feeds/{id}", server.feed)
@@ -330,7 +339,11 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 					"origin_host", requestOriginHost(r),
 					"sec_fetch_site", strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))),
 				)
-				http.Error(response, "cross-origin request rejected", http.StatusForbidden)
+				if isLibraryAPIPath(r.URL.Path) {
+					s.writeAPIError(response, http.StatusForbidden, "cross_origin_rejected", "Cross-origin writes are not allowed.")
+				} else {
+					http.Error(response, "cross-origin request rejected", http.StatusForbidden)
+				}
 				return
 			}
 		}
@@ -342,7 +355,11 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 			}
 			if !authenticated {
 				if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/queue/reorder" {
-					http.Error(response, "authentication required", http.StatusUnauthorized)
+					if isLibraryAPIPath(r.URL.Path) {
+						s.writeAPIError(response, http.StatusUnauthorized, "authentication_required", "Authentication is required.")
+					} else {
+						http.Error(response, "authentication required", http.StatusUnauthorized)
+					}
 					return
 				}
 				next := "/"
