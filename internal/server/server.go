@@ -146,6 +146,7 @@ func New(repository Repository, service *syndication.Service, logger *slog.Logge
 	mux.HandleFunc("GET /login", server.loginPage)
 	mux.HandleFunc("POST /login", server.login)
 	mux.HandleFunc("POST /logout", server.logout)
+	mux.HandleFunc("GET /api/session", server.apiSession)
 	mux.HandleFunc("POST /api/session", server.createAPISession)
 	mux.HandleFunc("DELETE /api/session", server.deleteAPISession)
 	mux.HandleFunc("GET /api/home", server.apiHome)
@@ -414,11 +415,6 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
-type apiSessionRequest struct {
-	Username string `json:"username"`
-	Password string `json:"password"`
-}
-
 func (s *Server) createAPISession(w http.ResponseWriter, r *http.Request) {
 	if !s.authentication.Enabled() {
 		w.WriteHeader(http.StatusNoContent)
@@ -566,56 +562,6 @@ func requestOriginHost(r *http.Request) string {
 	return parsed.Host
 }
 
-type apiHomeResponse struct {
-	Inbox  []apiEpisodeResponse `json:"inbox"`
-	UpNext []apiEpisodeResponse `json:"upNext"`
-}
-
-type apiEpisodeResponse struct {
-	ID              int64                `json:"id"`
-	FeedID          int64                `json:"feedId"`
-	PodcastTitle    string               `json:"podcastTitle"`
-	Title           string               `json:"title"`
-	Description     string               `json:"description"`
-	DescriptionHTML string               `json:"descriptionHtml"`
-	PublishedAt     *time.Time           `json:"publishedAt,omitempty"`
-	DurationSeconds int                  `json:"durationSeconds"`
-	EnclosureURL    string               `json:"enclosureUrl"`
-	EnclosureType   string               `json:"enclosureType"`
-	ImageURL        string               `json:"imageUrl,omitempty"`
-	State           podcast.EpisodeState `json:"state"`
-	QueuePosition   *int                 `json:"queuePosition,omitempty"`
-	PositionSeconds float64              `json:"positionSeconds"`
-	PlayedDuration  float64              `json:"playedDuration"`
-	Completed       bool                 `json:"completed"`
-	PlaybackUpdated *time.Time           `json:"playbackUpdatedAt,omitempty"`
-	PlaybackSpeed   float64              `json:"playbackSpeed"`
-}
-
-func newAPIEpisode(episode podcast.Episode) apiEpisodeResponse {
-	imageURL := episode.ImageURL
-	if imageURL == "" {
-		imageURL = episode.FeedImageURL
-	}
-	return apiEpisodeResponse{
-		ID: episode.ID, FeedID: episode.FeedID, PodcastTitle: episode.FeedTitle,
-		Title: episode.Title, Description: episode.Description, DescriptionHTML: contenthtml.SanitizeShowNotes(episode.DescriptionHTML), PublishedAt: episode.PublishedAt,
-		DurationSeconds: episode.DurationSeconds, EnclosureURL: episode.EnclosureURL,
-		EnclosureType: episode.EnclosureType, ImageURL: imageURL, State: episode.State,
-		QueuePosition: episode.QueuePosition, PositionSeconds: episode.PositionSeconds,
-		PlayedDuration: episode.PlayedDuration, Completed: episode.Completed,
-		PlaybackUpdated: episode.PlaybackUpdated, PlaybackSpeed: episode.FeedPlaybackSpeed,
-	}
-}
-
-func apiEpisodes(episodes []podcast.Episode) []apiEpisodeResponse {
-	result := make([]apiEpisodeResponse, 0, len(episodes))
-	for _, episode := range episodes {
-		result = append(result, newAPIEpisode(episode))
-	}
-	return result
-}
-
 func (s *Server) apiHome(w http.ResponseWriter, r *http.Request) {
 	inbox, err := s.repository.InboxEpisodes(r.Context())
 	if err != nil {
@@ -627,7 +573,17 @@ func (s *Server) apiHome(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	s.writeJSON(w, apiHomeResponse{Inbox: apiEpisodes(inbox), UpNext: apiEpisodes(queued)})
+	response := apiHomeResponse{Inbox: apiEpisodes(inbox), UpNext: apiEpisodes(queued)}
+	currentPlaying, err := s.repository.CurrentPlayingEpisode(r.Context())
+	if err != nil && !errors.Is(err, storage.ErrNotFound) {
+		s.internalError(w, r, err)
+		return
+	}
+	if err == nil {
+		converted := newAPIEpisode(currentPlaying)
+		response.CurrentPlaying = &converted
+	}
+	s.writeJSON(w, response)
 }
 
 func (s *Server) apiEpisodeDetail(w http.ResponseWriter, r *http.Request) {

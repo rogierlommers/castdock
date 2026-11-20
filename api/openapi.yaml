@@ -83,6 +83,21 @@ paths:
         "401":
           description: Invalid credentials
   /api/session:
+    get:
+      security: []
+      tags: [System]
+      summary: Get public session status
+      description: Reports only whether authentication is enabled and whether the request has access to the application. Authentication-disabled deployments report authenticated without creating a session.
+      operationId: getAPISession
+      responses:
+        "200":
+          description: Current authentication and session status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionStatus"
+        "500":
+          description: Session validation failed
     post:
       security: []
       tags: [System]
@@ -132,7 +147,7 @@ paths:
   /api/home:
     get:
       tags: [Queue]
-      summary: Get Inbox and Up Next episodes
+      summary: Get Inbox, Up Next, and current playback state
       operationId: getHome
       responses:
         "200":
@@ -151,6 +166,10 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/Episode"
+                  currentPlaying:
+                    allOf:
+                      - $ref: "#/components/schemas/Episode"
+                    description: Current in-progress episode, omitted when no episode is playing
         "401":
           description: Authentication required
   /api/episodes/{id}:
@@ -423,6 +442,17 @@ components:
         format: int64
         minimum: 1
   schemas:
+    SessionStatus:
+      type: object
+      required: [authenticationEnabled, authenticated]
+      additionalProperties: false
+      properties:
+        authenticationEnabled:
+          type: boolean
+          description: Whether this deployment requires credentials
+        authenticated:
+          type: boolean
+          description: Whether the request may enter the application; true when authentication is disabled or the session cookie is valid
     Episode:
       type: object
       required: [id, feedId, podcastTitle, title, description, durationSeconds, enclosureUrl, enclosureType, state, positionSeconds, playedDuration, completed, playbackSpeed]

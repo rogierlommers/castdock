@@ -936,6 +936,51 @@ func TestNativeAPISessionCreatesAuthenticatedCookie(t *testing.T) {
 	}
 }
 
+func TestNativeAPISessionLogoutRemainsNoContent(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	authentication := authn.New("listener", "password", time.Hour)
+	server, err := New(&fakeRepository{}, nil, logger, Options{
+		MaxOPMLBytes: 1024, MaxOPMLFeeds: 10, Authentication: authentication,
+	})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	token, err := authentication.CreateSession(context.Background())
+	if err != nil {
+		t.Fatalf("CreateSession() error = %v", err)
+	}
+	request := httptest.NewRequest(http.MethodDelete, "http://castdock.test/api/session", nil)
+	request.Header.Set("X-CastDock-Client", "ios")
+	request.AddCookie(&http.Cookie{Name: sessionCookieName, Value: token})
+	response := httptest.NewRecorder()
+
+	server.Handler().ServeHTTP(response, request)
+
+	valid, validationErr := authentication.Valid(context.Background(), token)
+	if response.Code != http.StatusNoContent || validationErr != nil || valid {
+		t.Fatalf("status=%d valid=%v validationErr=%v body=%s", response.Code, valid, validationErr, response.Body.String())
+	}
+}
+
+func TestSavePlaybackPreservesClientTimestamp(t *testing.T) {
+	repository := &fakeRepository{}
+	server := newTestServer(t, repository)
+	clientUpdatedAt := time.Now().UTC().Add(-time.Minute).Truncate(time.Microsecond)
+	body := `{"position":12.5,"duration":60,"completed":false,"playing":true,"clientUpdatedAt":"` + clientUpdatedAt.Format(time.RFC3339Nano) + `"}`
+	request := httptest.NewRequest(http.MethodPost, "http://castdock.test/api/episodes/42/playback", strings.NewReader(body))
+	request.Header.Set("X-CastDock-Client", "ios")
+	response := httptest.NewRecorder()
+
+	server.Handler().ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+	}
+	if !repository.saved.ClientUpdatedAt.Equal(clientUpdatedAt) {
+		t.Fatalf("saved client timestamp=%s want=%s", repository.saved.ClientUpdatedAt, clientUpdatedAt)
+	}
+}
+
 func TestCompletedQueuedPlaybackReturnsNextEpisode(t *testing.T) {
 	repository := &fakeRepository{advanceQueue: true, next: podcast.Episode{ID: 99}}
 	server := newTestServer(t, repository)
