@@ -11,6 +11,7 @@ import {
 
 import { apiRequest, onUnauthorized } from "../api/client";
 import type { components } from "../api/generated";
+import { Button } from "../components/Control";
 
 type SessionStatus = components["schemas"]["SessionStatus"];
 type AuthCleanup = () => void;
@@ -114,9 +115,9 @@ export function AuthProvider({
           <section className="state-card" aria-labelledby="session-error-heading">
             <h1 id="session-error-heading">Connection problem</h1>
             <p role="alert">We couldn’t check your session. Check the connection and try again.</p>
-            <button className="control button" type="button" onClick={() => void checkSession()}>
+            <Button type="button" onClick={() => void checkSession()}>
               Try again
-            </button>
+            </Button>
           </section>
         </main>
       )}

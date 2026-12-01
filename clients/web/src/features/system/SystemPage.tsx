@@ -3,8 +3,9 @@ import type { ReactNode } from "react";
 
 import { apiRequest } from "../../api/client";
 import type { components } from "../../api/generated";
+import { Button } from "../../components/Control";
 import { formatBytes, formatDate, formatRelativeTime } from "../../lib/formatters";
-import { useNetworkEvents } from "./useNetworkEvents";
+import { type NetworkEventConnection, useNetworkEvents } from "./useNetworkEvents";
 
 type System = components["schemas"]["System"];
 
@@ -16,7 +17,7 @@ export function SystemPage() {
     <div className="system-page">
       <header><p className="eyebrow">Runtime overview</p><h1 id="system-heading" tabIndex={-1}>System</h1><p>Read-only application health, library statistics, and effective configuration.</p></header>
       {system.isPending && <section className="list-section" role="status">Loading system details…</section>}
-      {system.isError && <section className="list-section"><p role="alert">We couldn’t load system details.</p><button className="control button" onClick={() => void system.refetch()} type="button">Try again</button></section>}
+      {system.isError && <section className="list-section"><p role="alert">We couldn’t load system details.</p><Button onClick={() => void system.refetch()} type="button">Try again</Button></section>}
       {system.data && <SystemDetails system={system.data} />}
       <NetworkEvents connection={networkEvents.connection} events={networkEvents.events} />
     </div>
@@ -65,7 +66,7 @@ function DefinitionSection({ heading, rows, readOnly = false }: { heading: strin
   return <section aria-labelledby={id} className="system-section"><div className="section-heading"><h2 id={id}>{heading}</h2>{readOnly && <span className="read-only-badge">Read only</span>}</div><dl className="configuration-list">{rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl></section>;
 }
 
-function NetworkEvents({ connection, events }: { connection: "connecting" | "live" | "disconnected"; events: components["schemas"]["NetworkEvent"][] }) {
+function NetworkEvents({ connection, events }: { connection: NetworkEventConnection; events: components["schemas"]["NetworkEvent"][] }) {
   return (
     <section aria-labelledby="network-events-heading" className="system-section">
       <div className="section-heading"><div><p className="eyebrow">Current process</p><h2 id="network-events-heading">Last network events</h2><p>Most recent client requests, newest first. Events are cleared when CastDock restarts.</p></div><span className={`read-only-badge connection-${connection}`} role="status">{connectionLabel(connection)}</span></div>
@@ -75,4 +76,4 @@ function NetworkEvents({ connection, events }: { connection: "connecting" | "liv
 }
 
 const yesNo = (value: boolean) => value ? "Yes" : "No";
-const connectionLabel = (connection: "connecting" | "live" | "disconnected") => connection === "connecting" ? "Connecting" : connection === "live" ? "Live" : "Disconnected";
+const connectionLabel = (connection: NetworkEventConnection) => connection === "connecting" ? "Connecting" : connection === "live" ? "Live" : "Disconnected";

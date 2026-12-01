@@ -3,6 +3,7 @@ import { useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 
 import { apiRequest } from "../../api/client";
+import { Button } from "../../components/Control";
 import { formatDate } from "../../lib/formatters";
 import { errorMessage, type FeedPage, MutationStatus, refreshLibraryQueries, safeHTTPURL, type SubscribeResult } from "./library";
 
@@ -77,15 +78,15 @@ export function SubscriptionsPage() {
       <MutationStatus value={status} />
       <form className="list-section library-form" onSubmit={(event) => void subscribe(event)}>
         <label className="field" htmlFor="feed-url">Podcast feed URL<input id="feed-url" name="url" placeholder="https://example.com/feed.xml" required type="url" /></label>
-        <button className="control button" disabled={subscribing} type="submit">Subscribe</button>
+        <Button disabled={subscribing} type="submit">Subscribe</Button>
       </form>
       <section aria-labelledby="opml-heading" className="list-section opml-tools">
         <div><p className="eyebrow">Move subscriptions</p><h2 id="opml-heading">Import or export OPML</h2><p>Bring subscriptions from another podcast app or download a portable backup.</p></div>
-        <form className="library-form" onSubmit={(event) => void importOPML(event)}><label className="field" htmlFor="opml-file">OPML file<input accept=".opml,.xml,text/x-opml,application/xml,text/xml" id="opml-file" name="opml" ref={fileInput} type="file" /></label><button className="control button" disabled={importing} type="submit">Import OPML</button></form>
+        <form className="library-form" onSubmit={(event) => void importOPML(event)}><label className="field" htmlFor="opml-file">OPML file<input accept=".opml,.xml,text/x-opml,application/xml,text/xml" id="opml-file" name="opml" ref={fileInput} type="file" /></label><Button disabled={importing} type="submit">Import OPML</Button></form>
         <a className="control secondary-button link-button" download href="/api/library/export.opml">Export OPML</a>
       </section>
       {feeds.isPending && <div className="list-section" role="status">Loading subscriptions…</div>}
-      {feeds.isError && <div className="list-section"><p role="alert">We couldn’t load subscriptions.</p><button className="control button" onClick={() => void feeds.refetch()} type="button">Try again</button></div>}
+      {feeds.isError && <div className="list-section"><p role="alert">We couldn’t load subscriptions.</p><Button onClick={() => void feeds.refetch()} type="button">Try again</Button></div>}
       {feeds.data && (items.length === 0
         ? <div className="empty-state" role="status"><h2>No subscriptions yet</h2><p>Add a feed above or import an OPML file.</p></div>
         : <div className="feed-grid">{items.map((feed) => <Link className="feed-card" key={feed.id} to={`/library/feeds/${feed.id}`}>

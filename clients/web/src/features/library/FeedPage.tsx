@@ -3,7 +3,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router";
 
 import { apiRequest } from "../../api/client";
-import { errorMessage, feedPath, type FeedDetail, LibraryEpisodeList, MutationStatus, Pagination, PLAYBACK_SPEEDS, refreshLibraryQueries, safeHTTPURL, usePageParameter } from "./library";
+import { Button } from "../../components/Control";
+import { PLAYBACK_RATES } from "../../player/playbackRates";
+import { errorMessage, feedPath, type FeedDetail, LibraryEpisodeList, MutationStatus, Pagination, refreshLibraryQueries, safeHTTPURL, usePageParameter } from "./library";
 
 interface SpeedUpdate {
   feedId: number;
@@ -82,7 +84,7 @@ export function FeedPage() {
 
   if (!Number.isSafeInteger(id) || id < 1) return <section className="list-section"><h1 id="library-heading" tabIndex={-1}>Subscription not found</h1><p role="alert">This subscription address is invalid.</p></section>;
   if (detail.isPending) return <section className="list-section"><h1 id="library-heading" tabIndex={-1}>Subscription</h1><p role="status">Loading subscription…</p></section>;
-  if (detail.isError) return <section className="list-section"><h1 id="library-heading" tabIndex={-1}>Subscription</h1><p role="alert">{errorMessage(detail.error, "We couldn’t load this subscription.")}</p><button className="control button" onClick={() => void detail.refetch()} type="button">Try again</button></section>;
+  if (detail.isError) return <section className="list-section"><h1 id="library-heading" tabIndex={-1}>Subscription</h1><p role="alert">{errorMessage(detail.error, "We couldn’t load this subscription.")}</p><Button onClick={() => void detail.refetch()} type="button">Try again</Button></section>;
   const { feed, items, hasPrevious, hasNext } = detail.data;
   const siteURL = safeHTTPURL(feed.siteUrl);
   const imageURL = safeHTTPURL(feed.imageUrl);
@@ -108,14 +110,14 @@ export function FeedPage() {
     <div className="library-content">
       <header className="podcast-header">
         {imageURL ? <img alt="" src={imageURL} /> : <span aria-hidden="true" className="artwork-placeholder feed-artwork">⌁</span>}
-        <div><p className="eyebrow">Podcast</p><h1 id="library-heading" tabIndex={-1}>{feed.title || feed.url}</h1>{feed.description && <p>{feed.description}</p>}<div className="episode-actions"><button className="control button" onClick={() => void refreshFeed()} type="button">Refresh feed</button>{siteURL && <a className="control secondary-button link-button" href={siteURL} rel="noreferrer">Publisher site</a>}</div>{feed.lastError && <p className="form-error">Last refresh failed: {feed.lastError}</p>}</div>
+        <div><p className="eyebrow">Podcast</p><h1 id="library-heading" tabIndex={-1}>{feed.title || feed.url}</h1>{feed.description && <p>{feed.description}</p>}<div className="episode-actions"><Button onClick={() => void refreshFeed()} type="button">Refresh feed</Button>{siteURL && <a className="control secondary-button link-button" href={siteURL} rel="noreferrer">Publisher site</a>}</div>{feed.lastError && <p className="form-error">Last refresh failed: {feed.lastError}</p>}</div>
       </header>
       <MutationStatus value={status} />
       <section aria-labelledby="playback-options-heading" className="list-section playback-options">
         <div><p className="eyebrow">Subscription preference</p><h2 id="playback-options-heading">Playback options</h2><p>Applied automatically to every episode from this podcast.</p></div>
-        <label className="field" htmlFor="playback-speed">Playback speed<select id="playback-speed" onChange={(event) => changeSpeed(Number(event.target.value))} value={speed}>{PLAYBACK_SPEEDS.map((value) => <option key={value} value={value}>{value}×{value === 1 ? " (normal)" : ""}</option>)}</select></label>
+        <label className="field" htmlFor="playback-speed">Playback speed<select id="playback-speed" onChange={(event) => changeSpeed(Number(event.target.value))} value={speed}>{PLAYBACK_RATES.map((value) => <option key={value} value={value}>{value}×{value === 1 ? " (normal)" : ""}</option>)}</select></label>
       </section>
-      <section aria-label="Episodes" className="list-section"><div className="section-heading"><h2>{feed.episodeCount} episodes</h2></div><LibraryEpisodeList emptyDetail="Try refreshing this feed." emptyTitle="No episodes found" episodes={items} queryClient={queryClient} setStatus={setStatus} /><Pagination basePath={`/library/feeds/${id}`} hasNext={hasNext} hasPrevious={hasPrevious} page={page} /></section>
+      <section aria-label="Episodes" className="list-section"><div className="section-heading"><h2>{feed.episodeCount} episodes</h2></div><LibraryEpisodeList emptyDetail="Try refreshing this feed." emptyTitle="No episodes found" episodes={items} setStatus={setStatus} /><Pagination basePath={`/library/feeds/${id}`} hasNext={hasNext} hasPrevious={hasPrevious} page={page} /></section>
     </div>
   );
 }

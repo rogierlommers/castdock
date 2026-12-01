@@ -2,7 +2,8 @@ import { useEffect, useRef } from "react";
 
 import { formatDuration, formatPlayTimeLeft } from "../lib/formatters";
 import { ShowNotes } from "../components/ShowNotes";
-import { PLAYBACK_RATES, usePlayer } from "./PlayerProvider";
+import { PLAYBACK_RATES } from "./playbackRates";
+import { usePlayer } from "./PlayerProvider";
 
 export function PlayerChrome() {
   const player = usePlayer();

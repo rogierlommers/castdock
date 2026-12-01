@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type DragEvent } from "react";
 
 import { apiRequest, type APIPath } from "../../api/client";
+import { Button } from "../../components/Control";
 import { EpisodeRow, type EpisodeAction } from "../../components/EpisodeRow";
 import { type Episode, usePlayer } from "../../player/PlayerProvider";
 
@@ -86,7 +87,7 @@ export function ListenPage() {
   }
 
   if (home.isPending) return <section className="list-section route-section"><h1 id="listen-heading" tabIndex={-1}>Listen</h1><p role="status">Loading Listen…</p></section>;
-  if (home.isError) return <section className="list-section route-section"><h1 id="listen-heading" tabIndex={-1}>Listen</h1><p role="alert">We couldn’t load Listen. Check the connection and try again.</p><button className="control button" onClick={() => void home.refetch()} type="button">Try again</button></section>;
+  if (home.isError) return <section className="list-section route-section"><h1 id="listen-heading" tabIndex={-1}>Listen</h1><p role="alert">We couldn’t load Listen. Check the connection and try again.</p><Button onClick={() => void home.refetch()} type="button">Try again</Button></section>;
   return (
     <div className="listen-page">
       <header><p className="eyebrow">CastDock</p><h1 id="listen-heading" tabIndex={-1}>Listen</h1></header>

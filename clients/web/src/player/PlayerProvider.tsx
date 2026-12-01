@@ -13,6 +13,7 @@ import {
 import { apiRequest, type APIPath } from "../api/client";
 import type { components } from "../api/generated";
 import { registerAuthCleanup } from "../auth/AuthProvider";
+import { PLAYBACK_RATES } from "./playbackRates";
 
 export type Episode = components["schemas"]["Episode"];
 type Home = { inbox: Episode[]; upNext: Episode[]; currentPlaying?: Episode };
@@ -24,8 +25,6 @@ interface RateUpdate {
   rate: number;
   version: number;
 }
-
-const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3] as const;
 
 interface PlayerContextValue {
   audioRef: React.RefObject<HTMLAudioElement | null>;
@@ -518,7 +517,7 @@ export function usePlayer(): PlayerContextValue {
   return value;
 }
 
-export { PLAYBACK_RATES };
+export { PLAYBACK_RATES } from "./playbackRates";
 
 function clampRate(rate: number) { return Math.min(3, Math.max(0.5, Number.isFinite(rate) ? rate : 1)); }
 function finiteOr(value: number, fallback: number) { return Number.isFinite(value) && value >= 0 ? value : fallback; }

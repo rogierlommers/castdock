@@ -1,4 +1,4 @@
-import type { QueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 
@@ -7,13 +7,10 @@ import type { components } from "../../api/generated";
 import { EpisodeRow, type EpisodeAction } from "../../components/EpisodeRow";
 import { type Episode, usePlayer } from "../../player/PlayerProvider";
 
-export type Feed = components["schemas"]["Feed"];
 export type FeedPage = components["schemas"]["FeedPage"];
 export type FeedDetail = components["schemas"]["FeedDetail"];
 export type EpisodePage = components["schemas"]["EpisodePage"];
 export type SubscribeResult = components["schemas"]["SubscribeFeedResult"];
-
-export const PLAYBACK_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3] as const;
 
 export const feedPath = (id: number, suffix = "") => `/api/feeds/${id}${suffix}` as APIPath;
 export const episodePath = (id: number, suffix: string) => `/api/episodes/${id}/${suffix}` as APIPath;
@@ -78,7 +75,6 @@ export function LibraryEpisodeList({
   episodes,
   emptyTitle,
   emptyDetail,
-  queryClient,
   setStatus,
   archiveEnabled = true,
   episodeSupplement,
@@ -87,12 +83,12 @@ export function LibraryEpisodeList({
   episodes: Episode[];
   emptyTitle: string;
   emptyDetail: string;
-  queryClient: QueryClient;
   setStatus: Dispatch<SetStateAction<string>>;
   archiveEnabled?: boolean;
   episodeSupplement?: (episode: Episode) => ReactNode;
   incompleteLabel?: string;
 }) {
+  const queryClient = useQueryClient();
   const player = usePlayer();
   const [pendingEpisodeId, setPendingEpisodeId] = useState<number>();
 

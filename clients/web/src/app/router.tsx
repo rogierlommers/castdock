@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import { Link } from "react-router";
 
 export interface Destination {
@@ -26,18 +25,6 @@ export function routePresentation(pathname: string): RoutePresentation {
   if (pathname === "/history") return { headingId: "history-heading", title: "Play History" };
   if (pathname === "/system") return { headingId: "system-heading", title: "System" };
   return { headingId: "not-found-heading", title: "Page not found" };
-}
-
-export function RoutePlaceholder({ children, headingId, title }: RoutePresentation & { children: ReactNode }) {
-  return (
-    <section className="list-section route-section" aria-labelledby={headingId}>
-      <div>
-        <p className="eyebrow">CastDock</p>
-        <h1 id={headingId} tabIndex={-1}>{title}</h1>
-      </div>
-      <div className="empty-state" role="status">{children}</div>
-    </section>
-  );
 }
 
 export function NotFoundPage() {

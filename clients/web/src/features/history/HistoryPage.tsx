@@ -1,15 +1,15 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { apiRequest } from "../../api/client";
 import type { components } from "../../api/generated";
+import { Button } from "../../components/Control";
 import { formatRelativeTime } from "../../lib/formatters";
 import { LibraryEpisodeList, MutationStatus } from "../library/library";
 
 type History = components["schemas"]["History"];
 
 export function HistoryPage() {
-  const queryClient = useQueryClient();
   const [status, setStatus] = useState("");
   const history = useQuery({ queryKey: ["history"], queryFn: () => apiRequest<History>("/api/history") });
 
@@ -23,7 +23,7 @@ export function HistoryPage() {
       </header>
       <MutationStatus value={status} />
       {history.isPending && <section className="list-section" role="status">Loading play history…</section>}
-      {history.isError && <section className="list-section"><p role="alert">We couldn’t load play history.</p><button className="control button" onClick={() => void history.refetch()} type="button">Try again</button></section>}
+      {history.isError && <section className="list-section"><p role="alert">We couldn’t load play history.</p><Button onClick={() => void history.refetch()} type="button">Try again</Button></section>}
       {history.data && (
         <section aria-label="Recently played episodes" className="list-section">
           <LibraryEpisodeList
@@ -32,7 +32,6 @@ export function HistoryPage() {
             episodeSupplement={(episode) => episode.playbackUpdatedAt ? <span className="playback-timestamp">Played {formatRelativeTime(episode.playbackUpdatedAt)}</span> : null}
             episodes={history.data.items}
             incompleteLabel="In progress"
-            queryClient={queryClient}
             setStatus={setStatus}
           />
         </section>
