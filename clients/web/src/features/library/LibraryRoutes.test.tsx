@@ -9,13 +9,14 @@ import { LibraryRoutes } from "./LibraryRoutes";
 
 const markPlayed = vi.fn(async () => undefined);
 const loadEpisode = vi.fn(async () => undefined);
+const applyConfirmedFeedRate = vi.fn();
 let activeEpisodeId: number | undefined;
 
 vi.mock("../../player/PlayerProvider", async (importOriginal) => {
   const original = await importOriginal<typeof import("../../player/PlayerProvider")>();
   return {
     ...original,
-    usePlayer: () => ({ episode: activeEpisodeId === undefined ? undefined : { id: activeEpisodeId }, loadEpisode, markPlayed }),
+    usePlayer: () => ({ episode: activeEpisodeId === undefined ? undefined : { id: activeEpisodeId }, applyConfirmedFeedRate, loadEpisode, markPlayed }),
   };
 });
 
@@ -84,6 +85,7 @@ describe("LibraryRoutes", () => {
     activeEpisodeId = undefined;
     markPlayed.mockClear();
     loadEpisode.mockClear();
+    applyConfirmedFeedRate.mockClear();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
@@ -202,6 +204,7 @@ describe("LibraryRoutes", () => {
     expect(await screen.findByText("Playback speed saved at 1.5×.")).toBeInTheDocument();
     expect(select).toHaveValue("1.5");
     expect(fetchMock).toHaveBeenCalledWith("/api/feeds/9/playback-options", expect.objectContaining({ body: JSON.stringify({ playbackSpeed: 1.5 }) }));
+    expect(applyConfirmedFeedRate).toHaveBeenCalledWith(9, 1.5);
   });
 
   it("preserves Recent pagination, renders state and sanitized notes, and uses the player for active mark-played", async () => {

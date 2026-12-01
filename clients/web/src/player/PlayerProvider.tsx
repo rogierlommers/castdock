@@ -26,6 +26,11 @@ interface RateUpdate {
   version: number;
 }
 
+interface CompletionOperation {
+  controller: AbortController;
+  timer?: number;
+}
+
 interface PlayerContextValue {
   audioRef: React.RefObject<HTMLAudioElement | null>;
   episode?: Episode;
@@ -42,6 +47,7 @@ interface PlayerContextValue {
   togglePlayback: () => Promise<void>;
   seekBy: (seconds: number) => void;
   setPlaybackRate: (rate: number) => Promise<void>;
+  applyConfirmedFeedRate: (feedId: number, rate: number) => void;
   markPlayed: () => Promise<void>;
   openExpanded: () => void;
   closeExpanded: () => void;
@@ -52,6 +58,7 @@ const PlayerContext = createContext<PlayerContextValue | null>(null);
 
 const pathForEpisode = (id: number, suffix = "") => `/api/episodes/${id}${suffix}` as APIPath;
 const pathForFeed = (id: number) => `/api/feeds/${id}/playback-options` as APIPath;
+const COMPLETION_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 16_000] as const;
 
 export function PlayerProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
@@ -63,15 +70,19 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const preparedSwitchGeneration = useRef<number | undefined>(undefined);
   const selectionGeneration = useRef(0);
   const selectionAbortController = useRef<AbortController | undefined>(undefined);
+  const mounted = useRef(true);
   const confirmedRate = useRef(1);
   const suppressSync = useRef(false);
   const currentTimeRef = useRef(0);
   const durationRef = useRef(0);
   const playbackRateRef = useRef(1);
   const completePlaybackRef = useRef<() => void>(() => undefined);
+  const completionOperation = useRef<CompletionOperation | undefined>(undefined);
   const pendingRateUpdate = useRef<RateUpdate | undefined>(undefined);
+  const activeRateUpdate = useRef<RateUpdate | undefined>(undefined);
   const rateWorkerRunning = useRef(false);
   const latestRateVersion = useRef(0);
+  const confirmedRateVersion = useRef(0);
   const lastClientUpdatedAtMs = useRef(0);
   const [episode, setEpisode] = useState<Episode>();
   const [isPlaying, setIsPlaying] = useState(false);
@@ -87,7 +98,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     queryFn: () => apiRequest<Home>("/api/home"),
   });
 
+  const cancelCompletion = useCallback(() => {
+    const operation = completionOperation.current;
+    if (!operation) return;
+    if (operation.timer !== undefined) window.clearTimeout(operation.timer);
+    operation.controller.abort();
+    completionOperation.current = undefined;
+  }, []);
+
   const stop = useCallback(() => {
+    cancelCompletion();
     selectionGeneration.current += 1;
     selectionAbortController.current?.abort();
     selectionAbortController.current = undefined;
@@ -113,15 +133,26 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setExpanded(false);
     clearMediaSession();
     suppressSync.current = false;
-  }, []);
+  }, [cancelCompletion]);
 
   useEffect(() => registerAuthCleanup(stop), [stop]);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      selectionGeneration.current += 1;
+      selectionAbortController.current?.abort();
+      selectionAbortController.current = undefined;
+      cancelCompletion();
+    };
+  }, [cancelCompletion]);
 
   const persistPlaybackRequest = useCallback(async (
     activeEpisode: Episode,
     audio: HTMLAudioElement,
     completed: boolean,
     playing: boolean,
+    signal?: AbortSignal,
   ): Promise<PlaybackResponse> => {
     const knownDuration = finiteOr(audio.duration, durationRef.current);
     const currentPosition = finiteOr(audio.currentTime, currentTimeRef.current);
@@ -139,21 +170,25 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         clientUpdatedAt: new Date(clientUpdatedAtMs).toISOString(),
       }),
       keepalive: true,
+      signal,
     });
   }, []);
 
   const savePlayback = useCallback(async (completed = false, playing?: boolean): Promise<PlaybackResponse> => {
     const audio = audioRef.current;
     const activeEpisode = episodeRef.current;
+    const generation = selectionGeneration.current;
     if (!activeEpisode || !audio || suppressSync.current || preparedSwitchId.current !== undefined) {
       return {};
     }
     try {
       const response = await persistPlaybackRequest(activeEpisode, audio, completed, playing ?? !audio.paused);
-      setError("");
+      if (selectionGeneration.current === generation && episodeRef.current?.id === activeEpisode.id) setError("");
       return response;
     } catch {
-      setError("Playback position could not be saved; CastDock will retry.");
+      if (selectionGeneration.current === generation && episodeRef.current?.id === activeEpisode.id) {
+        setError("Playback position could not be saved; CastDock will retry.");
+      }
       return {};
     }
   }, [persistPlaybackRequest]);
@@ -236,6 +271,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, [clearPreparedSwitch]);
 
   const loadCanonicalEpisode = useCallback(async (nextEpisode: Episode, autoplay = false) => {
+    cancelCompletion();
     const generation = selectionGeneration.current + 1;
     selectionGeneration.current = generation;
     selectionAbortController.current?.abort();
@@ -248,9 +284,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       clearPreparedSwitch(generation);
       setError("Couldn’t switch episodes because the current playback position could not be saved. Check the connection and try again.");
     }
-  }, [applyCanonicalEpisode, clearPreparedSwitch, prepareEpisodeSwitch]);
+  }, [applyCanonicalEpisode, cancelCompletion, clearPreparedSwitch, prepareEpisodeSwitch]);
 
   const loadEpisode = useCallback(async (id: number, autoplay = false) => {
+    cancelCompletion();
     const generation = selectionGeneration.current + 1;
     selectionGeneration.current = generation;
     selectionAbortController.current?.abort();
@@ -275,7 +312,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       clearPreparedSwitch(generation);
       setError("This episode couldn’t be loaded. Check the connection and try again.");
     }
-  }, [applyCanonicalEpisode, clearPreparedSwitch, prepareEpisodeSwitch, queryClient]);
+  }, [applyCanonicalEpisode, cancelCompletion, clearPreparedSwitch, prepareEpisodeSwitch, queryClient]);
 
   useEffect(() => {
     const current = homeQuery.data?.currentPlaying;
@@ -288,34 +325,65 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const initiatingEpisode = episodeRef.current;
     const initiatingGeneration = selectionGeneration.current;
     const audio = audioRef.current;
-    if (!initiatingEpisode || !audio) return;
+    if (!initiatingEpisode || !audio || completionOperation.current) return;
+    const operation: CompletionOperation = {
+      controller: new AbortController(),
+    };
+    completionOperation.current = operation;
+    suppressSync.current = true;
+    audio.pause();
     setIsPlaying(false);
-    let response: PlaybackResponse;
-    try {
-      response = await persistPlaybackRequest(initiatingEpisode, audio, true, false);
-    } catch {
-      if (
-        selectionGeneration.current === initiatingGeneration &&
-        episodeRef.current?.id === initiatingEpisode.id
-      ) {
-        setError("Playback position could not be saved; CastDock will retry.");
+    const isCurrent = () => completionOperation.current === operation &&
+      mounted.current && selectionGeneration.current === initiatingGeneration && episodeRef.current?.id === initiatingEpisode.id;
+    const attempt = async (retryIndex: number): Promise<void> => {
+      if (!isCurrent()) return;
+      let response: PlaybackResponse;
+      try {
+        response = await persistPlaybackRequest(initiatingEpisode, audio, true, false, operation.controller.signal);
+      } catch (requestError) {
+        if (!isCurrent() || isAbortError(requestError)) return;
+        const delay = COMPLETION_RETRY_DELAYS_MS[retryIndex];
+        if (delay === undefined) {
+          setError("Playback completion could not be saved. Automatic retries stopped; use Mark as played to try again.");
+          return;
+        }
+        setError(`Playback completion could not be saved. Retrying in ${delay / 1_000} ${delay === 1_000 ? "second" : "seconds"}…`);
+        operation.timer = window.setTimeout(() => {
+          operation.timer = undefined;
+          void attempt(retryIndex + 1);
+        }, delay);
+        return;
       }
-      return;
-    }
-    try {
-      await refreshPlayerQueries(queryClient, initiatingEpisode.id);
-    } catch {
-      // The completion response remains authoritative even if the list refresh must retry later.
-    }
-    const stillActive = selectionGeneration.current === initiatingGeneration &&
-      episodeRef.current?.id === initiatingEpisode.id;
-    if (!stillActive) return;
-    const nextId = parseEpisodeId(response.nextEpisodeUrl);
-    if (nextId !== undefined) {
-      await loadEpisode(nextId, true);
-    } else {
-      stop();
-    }
+      if (!isCurrent()) return;
+      setError("");
+      let authoritativeHome: Home | undefined;
+      try {
+        authoritativeHome = await refreshPlayerQueries(
+          queryClient,
+          initiatingEpisode.id,
+          operation.controller.signal,
+          isCurrent,
+        );
+      } catch (refreshError) {
+        if (!isCurrent() || isAbortError(refreshError)) return;
+        if (retryIndex > 0 && parseEpisodeId(response.nextEpisodeUrl) === undefined) {
+          try {
+            const home = await apiRequest<Home>("/api/home", { signal: operation.controller.signal });
+            if (!isCurrent()) return;
+            queryClient.setQueryData(["home"], home);
+            authoritativeHome = home;
+          } catch (fallbackError) {
+            if (!isCurrent() || isAbortError(fallbackError)) return;
+          }
+        }
+      }
+      if (!isCurrent()) return;
+      const responseNextId = parseEpisodeId(response.nextEpisodeUrl);
+      const nextId = responseNextId ?? (retryIndex > 0 ? authoritativeHome?.upNext[0]?.id : undefined);
+      if (nextId !== undefined) await loadEpisode(nextId, true);
+      else stop();
+    };
+    await attempt(0);
   }, [loadEpisode, persistPlaybackRequest, queryClient, stop]);
   completePlaybackRef.current = () => void completePlayback();
 
@@ -411,32 +479,40 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       while (pendingRateUpdate.current) {
         const update = pendingRateUpdate.current;
         pendingRateUpdate.current = undefined;
+        activeRateUpdate.current = update;
         try {
-          await apiRequest<void>(pathForFeed(update.feedId), {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ playbackSpeed: update.rate }),
-          });
-          const active = selectionGeneration.current === update.generation && episodeRef.current?.id === update.episodeId;
-          if (!active) continue;
-          confirmedRate.current = update.rate;
-          const pending = readPendingRateUpdate();
-          const newerPending = pending?.episodeId === update.episodeId && pending.generation === update.generation;
-          if (!newerPending && latestRateVersion.current === update.version) {
-            setRateError("");
+          try {
+            await apiRequest<void>(pathForFeed(update.feedId), {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ playbackSpeed: update.rate }),
+            });
+            const active = selectionGeneration.current === update.generation && episodeRef.current?.id === update.episodeId;
+            if (!active) continue;
+            if (update.version >= confirmedRateVersion.current) {
+              confirmedRate.current = update.rate;
+              confirmedRateVersion.current = update.version;
+            }
+            const pending = readPendingRateUpdate();
+            const newerPending = pending?.episodeId === update.episodeId && pending.generation === update.generation;
+            if (!newerPending && latestRateVersion.current === update.version) {
+              setRateError("");
+              await refreshPlayerQueries(queryClient, update.episodeId);
+            }
+          } catch {
+            const active = selectionGeneration.current === update.generation && episodeRef.current?.id === update.episodeId;
+            if (!active) continue;
+            const pending = readPendingRateUpdate();
+            const newerPending = pending?.episodeId === update.episodeId && pending.generation === update.generation;
+            if (newerPending || latestRateVersion.current !== update.version) continue;
+            playbackRateRef.current = confirmedRate.current;
+            setRate(confirmedRate.current);
+            if (audioRef.current) audioRef.current.playbackRate = confirmedRate.current;
+            setRateError("Playback speed could not be saved. The previous speed was restored.");
             await refreshPlayerQueries(queryClient, update.episodeId);
           }
-        } catch {
-          const active = selectionGeneration.current === update.generation && episodeRef.current?.id === update.episodeId;
-          if (!active) continue;
-          const pending = readPendingRateUpdate();
-          const newerPending = pending?.episodeId === update.episodeId && pending.generation === update.generation;
-          if (newerPending || latestRateVersion.current !== update.version) continue;
-          playbackRateRef.current = confirmedRate.current;
-          setRate(confirmedRate.current);
-          if (audioRef.current) audioRef.current.playbackRate = confirmedRate.current;
-          setRateError("Playback speed could not be saved. The previous speed was restored.");
-          await refreshPlayerQueries(queryClient, update.episodeId);
+        } finally {
+          if (activeRateUpdate.current === update) activeRateUpdate.current = undefined;
         }
       }
     } finally {
@@ -463,18 +539,50 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     await processRateUpdates();
   }, [processRateUpdates]);
 
+  const applyConfirmedFeedRate = useCallback((feedId: number, rate: number) => {
+    const activeEpisode = episodeRef.current;
+    if (activeEpisode?.feedId !== feedId) return;
+    if (pendingRateUpdate.current?.feedId === feedId) pendingRateUpdate.current = undefined;
+    latestRateVersion.current += 1;
+    const version = latestRateVersion.current;
+    confirmedRateVersion.current = version;
+    confirmedRate.current = rate;
+    playbackRateRef.current = rate;
+    setRate(rate);
+    setRateError("");
+    if (audioRef.current) audioRef.current.playbackRate = rate;
+    if (activeRateUpdate.current?.feedId === feedId) {
+      pendingRateUpdate.current = {
+        episodeId: activeEpisode.id,
+        feedId,
+        generation: selectionGeneration.current,
+        rate,
+        version,
+      };
+    }
+  }, []);
+
   const markPlayed = useCallback(async () => {
     const initiatingEpisode = episodeRef.current;
     if (!initiatingEpisode) return;
     const initiatingGeneration = selectionGeneration.current;
+    cancelCompletion();
     suppressSync.current = true;
     audioRef.current?.pause();
     let succeeded = false;
+    let canonical: Episode | undefined;
+    let reconciliationFailed = false;
     try {
       await apiRequest<void>(pathForEpisode(initiatingEpisode.id, "/played"), { method: "POST" });
       succeeded = true;
     } catch {
-      succeeded = false;
+      try {
+        canonical = await apiRequest<Episode>(pathForEpisode(initiatingEpisode.id));
+        queryClient.setQueryData(["episode", initiatingEpisode.id], canonical);
+        succeeded = canonical.completed;
+      } catch {
+        reconciliationFailed = true;
+      }
     }
     try {
       await refreshPlayerQueries(queryClient, initiatingEpisode.id);
@@ -486,11 +594,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (!stillActive) return;
     if (succeeded) {
       stop();
+    } else if (reconciliationFailed) {
+      setError("Mark as played may have completed, but CastDock couldn’t confirm it. The player is paused to protect server progress; use Mark as played to retry.");
     } else {
       suppressSync.current = false;
       setError("Mark as played couldn’t be completed. Your player was kept available.");
     }
-  }, [queryClient, stop]);
+  }, [cancelCompletion, queryClient, stop]);
 
   const openExpanded = useCallback(() => setExpanded(true), []);
   const closeExpanded = useCallback(() => setExpanded(false), []);
@@ -499,9 +609,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<PlayerContextValue>(() => ({
     audioRef, episode, isPlaying, currentTime, duration, playbackRate, error, rateError, isExpanded,
-    miniPlayerRef, loadEpisode, loadCanonicalEpisode, togglePlayback, seekBy, setPlaybackRate, markPlayed,
+    miniPlayerRef, loadEpisode, loadCanonicalEpisode, togglePlayback, seekBy, setPlaybackRate, applyConfirmedFeedRate, markPlayed,
     openExpanded, closeExpanded, stop,
-  }), [episode, isPlaying, currentTime, duration, playbackRate, error, rateError, isExpanded, loadEpisode, loadCanonicalEpisode, togglePlayback, seekBy, setPlaybackRate, markPlayed, openExpanded, closeExpanded, stop]);
+  }), [episode, isPlaying, currentTime, duration, playbackRate, error, rateError, isExpanded, loadEpisode, loadCanonicalEpisode, togglePlayback, seekBy, setPlaybackRate, applyConfirmedFeedRate, markPlayed, openExpanded, closeExpanded, stop]);
 
   return (
     <PlayerContext.Provider value={value}>
@@ -529,10 +639,35 @@ function parseEpisodeId(url?: string) {
 function isAbortError(error: unknown) {
   return error instanceof DOMException && error.name === "AbortError";
 }
-async function refreshPlayerQueries(queryClient: ReturnType<typeof useQueryClient>, episodeId?: number) {
-  await queryClient.invalidateQueries({ queryKey: ["home"], refetchType: "none" });
-  if (episodeId !== undefined) await queryClient.invalidateQueries({ queryKey: ["episode", episodeId], refetchType: "none" });
-  await queryClient.refetchQueries({ queryKey: ["home"], type: "active" });
+async function refreshPlayerQueries(
+  queryClient: ReturnType<typeof useQueryClient>,
+  episodeId?: number,
+  signal?: AbortSignal,
+  shouldApply: () => boolean = () => true,
+): Promise<Home | undefined> {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: ["home"], refetchType: "none" }),
+    episodeId === undefined ? Promise.resolve() : queryClient.invalidateQueries({ queryKey: ["episode", episodeId], refetchType: "none" }),
+    queryClient.invalidateQueries({ queryKey: ["feeds"], refetchType: "none" }),
+    queryClient.invalidateQueries({ queryKey: ["feed"], refetchType: "none" }),
+  ]);
+  if (!shouldApply()) return undefined;
+  if (signal === undefined) {
+    await Promise.all([
+      queryClient.refetchQueries({ queryKey: ["home"], type: "active" }),
+      queryClient.refetchQueries({ queryKey: ["feeds"], type: "active" }),
+      queryClient.refetchQueries({ queryKey: ["feed"], type: "active" }),
+    ]);
+    return shouldApply() ? queryClient.getQueryData<Home>(["home"]) : undefined;
+  }
+  const home = await apiRequest<Home>("/api/home", { signal });
+  if (!shouldApply()) return undefined;
+  queryClient.setQueryData(["home"], home);
+  await Promise.all([
+    queryClient.refetchQueries({ queryKey: ["feeds"], type: "active" }),
+    queryClient.refetchQueries({ queryKey: ["feed"], type: "active" }),
+  ]);
+  return shouldApply() ? home : undefined;
 }
 function updateMediaSession(episode: Episode) {
   if (!("mediaSession" in navigator)) return;

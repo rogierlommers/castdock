@@ -4,6 +4,7 @@ import { useParams } from "react-router";
 
 import { apiRequest } from "../../api/client";
 import { Button } from "../../components/Control";
+import { usePlayer } from "../../player/PlayerProvider";
 import { PLAYBACK_RATES } from "../../player/playbackRates";
 import { errorMessage, feedPath, type FeedDetail, LibraryEpisodeList, MutationStatus, Pagination, refreshLibraryQueries, safeHTTPURL, usePageParameter } from "./library";
 
@@ -19,6 +20,7 @@ export function FeedPage() {
   const id = Number(rawId);
   const page = usePageParameter();
   const queryClient = useQueryClient();
+  const player = usePlayer();
   const [status, setStatus] = useState("");
   const [speed, setSpeed] = useState(1);
   const identity = useRef({ feedId: id, generation: 1 });
@@ -58,6 +60,7 @@ export function FeedPage() {
         activeSpeedUpdate.current = update;
         try {
           await apiRequest<void>(feedPath(update.feedId, "/playback-options"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ playbackSpeed: update.rate }) });
+          player.applyConfirmedFeedRate(update.feedId, update.rate);
           const current = identity.current.feedId === update.feedId && identity.current.generation === update.generation;
           if (!current) continue;
           confirmed.current = { feedId: update.feedId, rate: update.rate };
@@ -80,7 +83,7 @@ export function FeedPage() {
     } finally {
       speedWorkerRunning.current = false;
     }
-  }, [queryClient]);
+  }, [player, queryClient]);
 
   if (!Number.isSafeInteger(id) || id < 1) return <section className="list-section"><h1 id="library-heading" tabIndex={-1}>Subscription not found</h1><p role="alert">This subscription address is invalid.</p></section>;
   if (detail.isPending) return <section className="list-section"><h1 id="library-heading" tabIndex={-1}>Subscription</h1><p role="status">Loading subscription…</p></section>;
