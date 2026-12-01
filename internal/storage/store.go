@@ -567,6 +567,9 @@ func (s *Store) SetEpisodeState(ctx context.Context, episodeID int64, state podc
 	if state != podcast.EpisodeStateInbox && state != podcast.EpisodeStateQueued && state != podcast.EpisodeStateArchived {
 		return fmt.Errorf("invalid episode state %q", state)
 	}
+	if state == podcast.EpisodeStateQueued {
+		return s.QueueEpisode(ctx, episodeID, nil)
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin episode state change: %w", err)
@@ -583,21 +586,8 @@ func (s *Store) SetEpisodeState(ctx context.Context, episodeID int64, state podc
 	if currentState == state {
 		return tx.Commit()
 	}
-	if state == podcast.EpisodeStateQueued {
-		var nextPosition int
-		if err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(queue_position), 0) + 1 FROM episodes WHERE state = ?", podcast.EpisodeStateQueued).Scan(&nextPosition); err != nil {
-			return fmt.Errorf("choose queue position: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, "UPDATE episodes SET state = ?, queue_position = ? WHERE id = ?", state, nextPosition, episodeID); err != nil {
-			return fmt.Errorf("queue episode: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, "UPDATE playback SET position_seconds = 0, completed = 0 WHERE episode_id = ? AND completed = 1", episodeID); err != nil {
-			return fmt.Errorf("reset completed playback: %w", err)
-		}
-	} else {
-		if _, err := tx.ExecContext(ctx, "UPDATE episodes SET state = ?, queue_position = NULL WHERE id = ?", state, episodeID); err != nil {
-			return fmt.Errorf("change episode state: %w", err)
-		}
+	if _, err := tx.ExecContext(ctx, "UPDATE episodes SET state = ?, queue_position = NULL WHERE id = ?", state, episodeID); err != nil {
+		return fmt.Errorf("change episode state: %w", err)
 	}
 	if oldPosition.Valid {
 		if err := compactQueueAfter(ctx, tx, oldPosition.Int64); err != nil {
@@ -606,6 +596,62 @@ func (s *Store) SetEpisodeState(ctx context.Context, episodeID int64, state podc
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit episode state change: %w", err)
+	}
+	return nil
+}
+
+// QueueEpisode queues an episode at the end when targetPosition is nil, or at
+// the requested one-based position. State and queue ordering change atomically.
+func (s *Store) QueueEpisode(ctx context.Context, episodeID int64, targetPosition *int) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin queue episode: %w", err)
+	}
+	defer tx.Rollback()
+	var currentState podcast.EpisodeState
+	var currentPosition sql.NullInt64
+	if err := tx.QueryRowContext(ctx, "SELECT state, queue_position FROM episodes WHERE id = ?", episodeID).Scan(&currentState, &currentPosition); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return fmt.Errorf("read episode queue state: %w", err)
+	}
+	var queueLength int
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM episodes WHERE state = ?", podcast.EpisodeStateQueued).Scan(&queueLength); err != nil {
+		return fmt.Errorf("count queue: %w", err)
+	}
+	if currentState == podcast.EpisodeStateQueued {
+		if targetPosition == nil {
+			return tx.Commit()
+		}
+		if err := reorderQueuedEpisodeTx(ctx, tx, episodeID, int(currentPosition.Int64), *targetPosition, queueLength); err != nil {
+			return err
+		}
+	} else {
+		target := queueLength + 1
+		if targetPosition != nil {
+			target = *targetPosition
+		}
+		if target < 1 || target > queueLength+1 {
+			return fmt.Errorf("%w: must be between 1 and %d", ErrInvalidQueuePosition, queueLength+1)
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE episodes SET queue_position = -queue_position WHERE state = ?", podcast.EpisodeStateQueued); err != nil {
+			return fmt.Errorf("reserve queue positions: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE episodes
+			SET queue_position = CASE WHEN -queue_position >= ? THEN -queue_position + 1 ELSE -queue_position END
+			WHERE state = ?`, target, podcast.EpisodeStateQueued); err != nil {
+			return fmt.Errorf("make queue position: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE episodes SET state = ?, queue_position = ? WHERE id = ?", podcast.EpisodeStateQueued, target, episodeID); err != nil {
+			return fmt.Errorf("queue episode: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE playback SET position_seconds = 0, completed = 0 WHERE episode_id = ? AND completed = 1", episodeID); err != nil {
+			return fmt.Errorf("reset completed playback: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit queue episode: %w", err)
 	}
 	return nil
 }
@@ -665,11 +711,21 @@ func (s *Store) ReorderQueuedEpisode(ctx context.Context, episodeID int64, targe
 	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM episodes WHERE state = ?", podcast.EpisodeStateQueued).Scan(&queueLength); err != nil {
 		return fmt.Errorf("count queue: %w", err)
 	}
+	if err := reorderQueuedEpisodeTx(ctx, tx, episodeID, currentPosition, targetPosition, queueLength); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit queue reorder: %w", err)
+	}
+	return nil
+}
+
+func reorderQueuedEpisodeTx(ctx context.Context, tx *sql.Tx, episodeID int64, currentPosition, targetPosition, queueLength int) error {
 	if targetPosition < 1 || targetPosition > queueLength {
 		return fmt.Errorf("%w: must be between 1 and %d", ErrInvalidQueuePosition, queueLength)
 	}
 	if targetPosition == currentPosition {
-		return tx.Commit()
+		return nil
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE episodes SET queue_position = -queue_position WHERE state = ?", podcast.EpisodeStateQueued); err != nil {
 		return fmt.Errorf("reserve queue positions: %w", err)
@@ -688,9 +744,6 @@ func (s *Store) ReorderQueuedEpisode(ctx context.Context, episodeID int64, targe
 		podcast.EpisodeStateQueued,
 	); err != nil {
 		return fmt.Errorf("reorder queue: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit queue reorder: %w", err)
 	}
 	return nil
 }

@@ -2,7 +2,7 @@ package web
 
 import "embed"
 
-// Files contains the templates and static assets shipped with CastDock.
+// Files contains the production web client shipped with CastDock.
 //
-//go:embed templates/*.html static/*
+//go:embed dist
 var Files embed.FS

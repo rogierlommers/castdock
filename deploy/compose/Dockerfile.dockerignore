@@ -2,5 +2,8 @@
 .env
 data
 docs
-clients
+/web/dist
+clients/*
+!clients/web
+clients/web/node_modules
 **/*_test.go

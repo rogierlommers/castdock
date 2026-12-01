@@ -1,0 +1,513 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { components } from "../../api/generated";
+import { LibraryRoutes } from "./LibraryRoutes";
+
+const markPlayed = vi.fn(async () => undefined);
+const loadEpisode = vi.fn(async () => undefined);
+const applyConfirmedFeedRate = vi.fn();
+let activeEpisodeId: number | undefined;
+
+vi.mock("../../player/PlayerProvider", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../../player/PlayerProvider")>();
+  return {
+    ...original,
+    usePlayer: () => ({ episode: activeEpisodeId === undefined ? undefined : { id: activeEpisodeId }, applyConfirmedFeedRate, loadEpisode, markPlayed }),
+  };
+});
+
+type Episode = components["schemas"]["Episode"];
+type Feed = components["schemas"]["Feed"];
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+const noContent = () => new Response(null, { status: 204 });
+function deferredResponse() {
+  let resolve!: (response: Response) => void;
+  const promise = new Promise<Response>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+const episode = (id: number, state: Episode["state"] = "inbox"): Episode => ({
+  id,
+  feedId: 9,
+  podcastTitle: "The Example Show",
+  title: `Episode ${id}`,
+  description: "Plain fallback",
+  descriptionHtml: '<p>Safe <a href="https://publisher.example/notes">notes</a><script>alert(1)</script></p>',
+  publishedAt: "2026-11-19T12:00:00Z",
+  durationSeconds: 120,
+  enclosureUrl: `https://media.example/${id}.mp3`,
+  enclosureType: "audio/mpeg",
+  state,
+  queuePosition: state === "queued" ? 1 : undefined,
+  positionSeconds: 30,
+  playedDuration: 30,
+  completed: false,
+  playbackSpeed: 1,
+});
+const feed: Feed = {
+  id: 9,
+  url: "https://publisher.example/feed.xml",
+  title: "The Example Show",
+  description: "A useful podcast.",
+  siteUrl: "https://publisher.example/show",
+  imageUrl: "https://publisher.example/art.jpg",
+  lastError: "Publisher timed out",
+  episodeCount: 2,
+  playbackSpeed: 1,
+  createdAt: "2026-01-01T00:00:00Z",
+  updatedAt: "2026-11-19T00:00:00Z",
+};
+
+function LocationProbe() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  return <><div aria-label="Current location">{location.pathname}{location.search}</div><button onClick={() => void navigate("/library/feeds/10")} type="button">Open second test feed</button></>;
+}
+
+function renderLibrary(path = "/library") {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return { queryClient, ...render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={[path]}>
+        <LocationProbe />
+        <Routes><Route path="/library/*" element={<LibraryRoutes />} /></Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  ) };
+}
+
+describe("LibraryRoutes", () => {
+  afterEach(() => {
+    activeEpisodeId = undefined;
+    markPlayed.mockClear();
+    loadEpisode.mockClear();
+    applyConfirmedFeedRate.mockClear();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ["created", "Subscribed to The Example Show."],
+    ["existing", "The Example Show is already in your library."],
+    ["created_with_refresh_error", "Subscribed, but the first refresh failed."],
+  ] as const)("presents the %s subscribe outcome and reloads subscriptions", async (outcome, message) => {
+    let feedReads = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+      const path = String(input);
+      if (path === "/api/feeds" && options?.method === "POST") return json({ outcome, feed, refreshError: outcome === "created_with_refresh_error" ? message : undefined }, outcome === "existing" ? 200 : 201);
+      if (path === "/api/feeds") { feedReads += 1; return json({ items: feedReads > 1 ? [feed] : [], page: 1, hasPrevious: false, hasNext: false }); }
+      throw new Error(`Unexpected request ${path}`);
+    }));
+    renderLibrary();
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Podcast feed URL"), feed.url);
+    await user.click(screen.getByRole("button", { name: "Subscribe" }));
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    await waitFor(() => expect(feedReads).toBe(2));
+  });
+
+  it("shows subscribe validation failures and full-refresh started/already-running outcomes", async () => {
+    let refreshCalls = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+      const path = String(input);
+      if (path === "/api/feeds") return options?.method === "POST"
+        ? json({ error: { code: "invalid_feed_url", message: "Use a valid HTTP or HTTPS feed URL without credentials." } }, 400)
+        : json({ items: [feed], page: 1, hasPrevious: false, hasNext: false });
+      if (path === "/api/feeds/refresh") return json({ started: refreshCalls++ === 0 }, 202);
+      throw new Error(`Unexpected request ${path}`);
+    }));
+    renderLibrary();
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Podcast feed URL"), "https://bad.example/feed");
+    await user.click(screen.getByRole("button", { name: "Subscribe" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("valid HTTP or HTTPS");
+    await user.click(screen.getByRole("button", { name: "Refresh all" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Library refresh started");
+    await user.click(screen.getByRole("button", { name: "Refresh all" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("already in progress");
+  });
+
+  it("validates OPML selection, reports counts and limits, and exposes the API download", async () => {
+    let failImport = false;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path === "/api/feeds") return json({ items: [], page: 1, hasPrevious: false, hasNext: false });
+      if (path === "/api/library/import") return failImport
+        ? json({ error: { code: "opml_feed_limit_exceeded", message: "The configured limit is 500." } }, 400)
+        : json({ imported: 3, skipped: 2, failed: 1 });
+      throw new Error(`Unexpected request ${path}`);
+    }));
+    renderLibrary();
+    const user = userEvent.setup();
+    expect(await screen.findByRole("link", { name: "Export OPML" })).toHaveAttribute("href", "/api/library/export.opml");
+    await user.click(screen.getByRole("button", { name: "Import OPML" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Choose an OPML file");
+    await user.upload(screen.getByLabelText("OPML file"), new File(["<opml />"], "subscriptions.opml", { type: "text/x-opml" }));
+    await user.click(screen.getByRole("button", { name: "Import OPML" }));
+    expect(await screen.findByText("3 imported, 2 skipped, 1 failed.")).toBeInTheDocument();
+    failImport = true;
+    await user.click(screen.getByRole("button", { name: "Import OPML" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("configured limit is 500");
+  });
+
+  it("renders feed details safely, paginates, refreshes, and rolls speed back on failure", async () => {
+    let speed = 1;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+      const path = String(input);
+      if (path === "/api/feeds/9?page=2") return json({ feed: { ...feed, playbackSpeed: speed }, items: [episode(2)], page: 2, hasPrevious: true, hasNext: true });
+      if (path === "/api/feeds/9/refresh") return json({ error: { code: "feed_refresh_failed", message: "The subscription could not be refreshed." } }, 502);
+      if (path === "/api/feeds/9/playback-options") return json({ error: { code: "save_failed", message: "Nope" } }, 500);
+      throw new Error(`Unexpected request ${path} ${options?.method ?? "GET"}`);
+    }));
+    renderLibrary("/library/feeds/9?page=2");
+    const user = userEvent.setup();
+    expect(await screen.findByRole("heading", { level: 1, name: feed.title })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Publisher site" })).toHaveAttribute("rel", "noreferrer");
+    expect(screen.getByText(/Last refresh failed/)).toHaveTextContent(feed.lastError!);
+    expect(screen.getByRole("link", { name: "Newer" })).toHaveAttribute("href", "/library/feeds/9?page=1");
+    expect(screen.getByRole("link", { name: "Older" })).toHaveAttribute("href", "/library/feeds/9?page=3");
+    await user.click(screen.getByRole("button", { name: "Refresh feed" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("could not be refreshed");
+    const select = screen.getByLabelText("Playback speed");
+    await user.selectOptions(select, "1.5");
+    expect(await screen.findByRole("alert")).toHaveTextContent("previous speed was restored");
+    expect(select).toHaveValue("1");
+  });
+
+  it("omits unsafe publisher links and shows the empty feed state", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({ feed: { ...feed, siteUrl: "javascript:alert(1)", imageUrl: undefined, lastError: undefined, episodeCount: 0 }, items: [], page: 1, hasPrevious: false, hasNext: false })));
+    renderLibrary("/library/feeds/9");
+    expect(await screen.findByText("No episodes found")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Publisher site" })).not.toBeInTheDocument();
+  });
+
+  it("persists a feed speed change and keeps the selected value", async () => {
+    let savedSpeed = 1;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+      const path = String(input);
+      if (path === "/api/feeds/9?page=1") return json({ feed: { ...feed, playbackSpeed: savedSpeed }, items: [], page: 1, hasPrevious: false, hasNext: false });
+      if (path === "/api/feeds/9/playback-options" && options?.method === "POST") {
+        savedSpeed = (JSON.parse(String(options.body)) as { playbackSpeed: number }).playbackSpeed;
+        return noContent();
+      }
+      throw new Error(`Unexpected request ${path}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderLibrary("/library/feeds/9");
+    const user = userEvent.setup();
+    const select = await screen.findByLabelText("Playback speed");
+    await user.selectOptions(select, "1.5");
+    expect(await screen.findByText("Playback speed saved at 1.5×.")).toBeInTheDocument();
+    expect(select).toHaveValue("1.5");
+    expect(fetchMock).toHaveBeenCalledWith("/api/feeds/9/playback-options", expect.objectContaining({ body: JSON.stringify({ playbackSpeed: 1.5 }) }));
+    expect(applyConfirmedFeedRate).toHaveBeenCalledWith(9, 1.5);
+  });
+
+  it("preserves Recent pagination, renders state and sanitized notes, and uses the player for active mark-played", async () => {
+    activeEpisodeId = 4;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path === "/api/episodes/recent?page=2") return json({ items: [episode(4, "queued")], page: 2, hasPrevious: true, hasNext: true });
+      throw new Error(`Unexpected request ${path}`);
+    }));
+    renderLibrary("/library/recent?page=2");
+    const user = userEvent.setup();
+    expect(await screen.findByText("queued")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Newer" })).toHaveAttribute("href", "/library/recent?page=1");
+    await user.click(screen.getByRole("button", { name: "Episode 4, show actions" }));
+    await user.click(screen.getByRole("button", { name: "Show notes" }));
+    expect(screen.getByText("Safe")).toBeInTheDocument();
+    expect(document.querySelector("script")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Mark as played" }));
+    expect(markPlayed).toHaveBeenCalledOnce();
+  });
+
+  it("offers lifecycle actions by state and archives an active episode without completing the player", async () => {
+    activeEpisodeId = 5;
+    const episodes = [episode(5, "inbox"), episode(6, "queued"), episode(7, "archived")];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+      const path = String(input);
+      if (path === "/api/episodes/recent?page=1") return json({ items: episodes, page: 1, hasPrevious: false, hasNext: false });
+      if (path === "/api/episodes/5/archive" && options?.method === "POST") return noContent();
+      if (path === "/api/episodes/6/archive" && options?.method === "POST") return noContent();
+      throw new Error(`Unexpected request ${path}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderLibrary("/library/recent");
+    const user = userEvent.setup();
+
+    const inboxSummary = await screen.findByRole("button", { name: "Episode 5, show actions" });
+    await user.click(inboxSummary);
+    const inboxRow = inboxSummary.closest("article")!;
+    expect(within(inboxRow).getByRole("button", { name: "Add to Up Next" })).toBeInTheDocument();
+    await user.click(within(inboxRow).getByRole("button", { name: "Archive" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/episodes/5/archive", expect.objectContaining({ method: "POST" })));
+    expect(markPlayed).not.toHaveBeenCalled();
+
+    const queuedSummary = screen.getByRole("button", { name: "Episode 6, show actions" });
+    await user.click(queuedSummary);
+    await user.click(within(queuedSummary.closest("article")!).getByRole("button", { name: "Remove from Up Next" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/episodes/6/archive", expect.objectContaining({ method: "POST" })));
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([path]) => path === "/api/episodes/recent?page=1")).toHaveLength(3));
+    const archivedSummary = screen.getByRole("button", { name: "Episode 7, show actions" });
+    await user.click(archivedSummary);
+    expect(within(archivedSummary.closest("article")!).queryByRole("button", { name: "Archive" })).not.toBeInTheDocument();
+  });
+
+  it("releases concurrent episode locks independently after each authoritative refresh", async () => {
+    const firstMutation = deferredResponse();
+    const secondMutation = deferredResponse();
+    const firstRefresh = deferredResponse();
+    const secondRefresh = deferredResponse();
+    let recentReads = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path === "/api/episodes/recent?page=1") {
+        recentReads += 1;
+        if (recentReads === 1) return json({ items: [episode(5), episode(8)], page: 1, hasPrevious: false, hasNext: false });
+        if (recentReads === 2) return secondRefresh.promise;
+        return firstRefresh.promise;
+      }
+      if (path === "/api/episodes/5/archive") return firstMutation.promise;
+      if (path === "/api/episodes/8/archive") return secondMutation.promise;
+      throw new Error(`Unexpected request ${path}`);
+    }));
+    renderLibrary("/library/recent");
+    const user = userEvent.setup();
+    const firstSummary = await screen.findByRole("button", { name: "Episode 5, show actions" });
+    const secondSummary = screen.getByRole("button", { name: "Episode 8, show actions" });
+    await user.click(firstSummary);
+    await user.click(secondSummary);
+    const firstRow = firstSummary.closest("article")!;
+    const secondRow = secondSummary.closest("article")!;
+    await user.click(within(firstRow).getByRole("button", { name: "Archive" }));
+    await user.click(within(secondRow).getByRole("button", { name: "Archive" }));
+    expect(within(firstRow).getByRole("button", { name: "Archive" })).toBeDisabled();
+    expect(within(secondRow).getByRole("button", { name: "Archive" })).toBeDisabled();
+
+    secondMutation.resolve(noContent());
+    await waitFor(() => expect(recentReads).toBe(2));
+    expect(within(firstRow).getByRole("button", { name: "Archive" })).toBeDisabled();
+    expect(within(secondRow).getByRole("button", { name: "Archive" })).toBeDisabled();
+    secondRefresh.resolve(json({ items: [episode(5), episode(8)], page: 1, hasPrevious: false, hasNext: false }));
+    await waitFor(() => expect(within(secondRow).getByRole("button", { name: "Archive" })).toBeEnabled());
+    expect(within(firstRow).getByRole("button", { name: "Archive" })).toBeDisabled();
+
+    firstMutation.resolve(noContent());
+    await waitFor(() => expect(recentReads).toBe(3));
+    expect(within(firstRow).getByRole("button", { name: "Archive" })).toBeDisabled();
+    firstRefresh.resolve(json({ items: [episode(5), episode(8)], page: 1, hasPrevious: false, hasNext: false }));
+    await waitFor(() => expect(within(firstRow).getByRole("button", { name: "Archive" })).toBeEnabled());
+  });
+
+  it("serializes overlapping Library refreshes so each mutation awaits a distinct response", async () => {
+    const firstMutation = deferredResponse();
+    const secondMutation = deferredResponse();
+    const firstRefresh = deferredResponse();
+    const secondRefresh = deferredResponse();
+    let recentReads = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path === "/api/episodes/recent?page=1") {
+        recentReads += 1;
+        if (recentReads === 1) return json({ items: [episode(5), episode(8)], page: 1, hasPrevious: false, hasNext: false });
+        return recentReads === 2 ? firstRefresh.promise : secondRefresh.promise;
+      }
+      if (path === "/api/episodes/5/archive") return firstMutation.promise;
+      if (path === "/api/episodes/8/archive") return secondMutation.promise;
+      throw new Error(`Unexpected request ${path}`);
+    }));
+    renderLibrary("/library/recent");
+    const user = userEvent.setup();
+    const firstSummary = await screen.findByRole("button", { name: "Episode 5, show actions" });
+    const secondSummary = screen.getByRole("button", { name: "Episode 8, show actions" });
+    await user.click(firstSummary);
+    await user.click(secondSummary);
+    const firstArchive = within(firstSummary.closest("article")!).getByRole("button", { name: "Archive" });
+    const secondArchive = within(secondSummary.closest("article")!).getByRole("button", { name: "Archive" });
+    await user.click(firstArchive);
+    await user.click(secondArchive);
+
+    firstMutation.resolve(noContent());
+    secondMutation.resolve(noContent());
+    await waitFor(() => expect(recentReads).toBe(2));
+    expect(firstArchive).toBeDisabled();
+    expect(secondArchive).toBeDisabled();
+
+    firstRefresh.resolve(json({ items: [episode(5), episode(8)], page: 1, hasPrevious: false, hasNext: false }));
+    await waitFor(() => expect(firstArchive).toBeEnabled());
+    expect(recentReads).toBe(3);
+    expect(secondArchive).toBeDisabled();
+
+    secondRefresh.resolve(json({ items: [episode(5), episode(8)], page: 1, hasPrevious: false, hasNext: false }));
+    await waitFor(() => expect(secondArchive).toBeEnabled());
+    expect(recentReads).toBe(3);
+  });
+
+  it("replaces a pre-mutation background Recent request with a post-mutation authoritative fetch", async () => {
+    const background = deferredResponse();
+    const authoritative = deferredResponse();
+    let backgroundAborted = false;
+    let recentReads = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+      const path = String(input);
+      if (path === "/api/episodes/recent?page=1") {
+        recentReads += 1;
+        if (recentReads === 1) return json({ items: [episode(5)], page: 1, hasPrevious: false, hasNext: false });
+        if (recentReads === 2) {
+          return new Promise<Response>((resolve, reject) => {
+            options?.signal?.addEventListener("abort", () => {
+              backgroundAborted = true;
+              reject(new DOMException("Aborted", "AbortError"));
+            }, { once: true });
+            void background.promise.then(resolve, reject);
+          });
+        }
+        return authoritative.promise;
+      }
+      if (path === "/api/episodes/5/archive") return noContent();
+      throw new Error(`Unexpected request ${path}`);
+    }));
+    const { queryClient } = renderLibrary("/library/recent");
+    const user = userEvent.setup();
+    const summary = await screen.findByRole("button", { name: "Episode 5, show actions" });
+    const backgroundRefetch = queryClient.refetchQueries({ queryKey: ["recent"], type: "active" });
+    await waitFor(() => expect(recentReads).toBe(2));
+
+    await user.click(summary);
+    const archive = within(summary.closest("article")!).getByRole("button", { name: "Archive" });
+    await user.click(archive);
+    await waitFor(() => expect(recentReads).toBe(3));
+    expect(backgroundAborted).toBe(true);
+    expect(archive).toBeDisabled();
+
+    authoritative.resolve(json({ items: [episode(5)], page: 1, hasPrevious: false, hasNext: false }));
+    await backgroundRefetch;
+    await waitFor(() => expect(archive).toBeEnabled());
+    expect(recentReads).toBe(3);
+  });
+
+  it("serializes and coalesces rapid speed selections, then rolls latest failure back to the last confirmed success", async () => {
+    const first = deferredResponse();
+    const latest = deferredResponse();
+    const writes: number[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+      const path = String(input);
+      if (path === "/api/feeds/9?page=1") return json({ feed, items: [], page: 1, hasPrevious: false, hasNext: false });
+      if (path === "/api/feeds/9/playback-options") {
+        const rate = (JSON.parse(String(options?.body)) as { playbackSpeed: number }).playbackSpeed;
+        writes.push(rate);
+        return rate === 1.25 ? first.promise : latest.promise;
+      }
+      throw new Error(`Unexpected request ${path}`);
+    }));
+    renderLibrary("/library/feeds/9");
+    const user = userEvent.setup();
+    const select = await screen.findByLabelText("Playback speed");
+
+    await user.selectOptions(select, "1.25");
+    await user.selectOptions(select, "1.5");
+    await user.selectOptions(select, "2");
+    expect(writes).toEqual([1.25]);
+    expect(select).toHaveValue("2");
+
+    first.resolve(noContent());
+    await waitFor(() => expect(writes).toEqual([1.25, 2]));
+    expect(select).toHaveValue("2");
+    expect(screen.getByText("Saving playback speed…")).toBeInTheDocument();
+
+    latest.resolve(json({ error: { code: "save_failed", message: "Nope" } }, 500));
+    expect(await screen.findByRole("alert")).toHaveTextContent("previous speed was restored");
+    expect(select).toHaveValue("1.25");
+    expect(writes).not.toContain(1.5);
+  });
+
+  it("ignores stale speed failure while a newer selection succeeds", async () => {
+    const stale = deferredResponse();
+    const latest = deferredResponse();
+    const writes: number[] = [];
+    let serverSpeed = 1;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+      const path = String(input);
+      if (path === "/api/feeds/9?page=1") return json({ feed: { ...feed, playbackSpeed: serverSpeed }, items: [], page: 1, hasPrevious: false, hasNext: false });
+      if (path === "/api/feeds/9/playback-options") {
+        const rate = (JSON.parse(String(options?.body)) as { playbackSpeed: number }).playbackSpeed;
+        writes.push(rate);
+        if (rate === 2) latest.promise.then(() => { serverSpeed = 2; });
+        return rate === 1.25 ? stale.promise : latest.promise;
+      }
+      throw new Error(`Unexpected request ${path}`);
+    }));
+    renderLibrary("/library/feeds/9");
+    const user = userEvent.setup();
+    const select = await screen.findByLabelText("Playback speed");
+    await user.selectOptions(select, "1.25");
+    await user.selectOptions(select, "2");
+
+    stale.resolve(json({ error: { code: "save_failed", message: "Nope" } }, 500));
+    await waitFor(() => expect(writes).toEqual([1.25, 2]));
+    expect(select).toHaveValue("2");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    latest.resolve(noContent());
+    expect(await screen.findByText("Playback speed saved at 2×.")).toBeInTheDocument();
+    expect(select).toHaveValue("2");
+  });
+
+  it("does not let an old feed speed completion affect a newly opened feed", async () => {
+    const oldFeedWrite = deferredResponse();
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path === "/api/feeds/9?page=1") return json({ feed, items: [], page: 1, hasPrevious: false, hasNext: false });
+      if (path === "/api/feeds/10?page=1") return json({ feed: { ...feed, id: 10, title: "Second Show", playbackSpeed: 2 }, items: [], page: 1, hasPrevious: false, hasNext: false });
+      if (path === "/api/feeds/9/playback-options") return oldFeedWrite.promise;
+      throw new Error(`Unexpected request ${path}`);
+    }));
+    renderLibrary("/library/feeds/9");
+    const user = userEvent.setup();
+    await user.selectOptions(await screen.findByLabelText("Playback speed"), "1.5");
+    await user.click(screen.getByRole("button", { name: "Open second test feed" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Second Show" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Playback speed")).toHaveValue("2");
+
+    oldFeedWrite.resolve(noContent());
+    await waitFor(() => expect(screen.getByLabelText("Playback speed")).toHaveValue("2"));
+    expect(screen.queryByText("Playback speed saved at 1.5×.")).not.toBeInTheDocument();
+  });
+
+  it("keeps Archive search and page in the URL and returns an episode to Up Next", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+      const path = String(input);
+      if (path === "/api/episodes/archive?q=space+show&page=2") return json({ items: [episode(7, "archived")], page: 2, hasPrevious: true, hasNext: false });
+      if (path === "/api/episodes/7/queue" && options?.method === "POST") return noContent();
+      if (path === "/api/episodes/archive?q=new+query&page=1") return json({ items: [], page: 1, hasPrevious: false, hasNext: false });
+      throw new Error(`Unexpected request ${path}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderLibrary("/library/archive?q=space%20show&page=2");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Episode 7, show actions" }));
+    await user.click(screen.getByRole("button", { name: "Add to Up Next" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/episodes/7/queue", expect.objectContaining({ method: "POST" })));
+    await user.clear(screen.getByLabelText("Search archived episodes"));
+    await user.type(screen.getByLabelText("Search archived episodes"), "new query");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    expect(await screen.findByLabelText("Current location")).toHaveTextContent("/library/archive?q=new+query&page=1");
+  });
+
+  it("cleans invalid page parameters and keeps equivalent keyboard-labelled controls", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      expect(String(input)).toBe("/api/episodes/recent?page=1");
+      return json({ items: [episode(1)], page: 1, hasPrevious: false, hasNext: false });
+    }));
+    renderLibrary("/library/recent?page=banana");
+    expect(await screen.findByLabelText("Current location")).toHaveTextContent("/library/recent?page=1");
+    expect(screen.getByRole("navigation", { name: "Library" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Episode 1, show actions" })).toHaveClass("episode-summary");
+  });
+
+});

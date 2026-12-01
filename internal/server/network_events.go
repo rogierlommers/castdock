@@ -9,6 +9,8 @@ import (
 
 const networkEventLimit = 50
 
+var networkEventKeepaliveInterval = 15 * time.Second
+
 type networkEvent struct {
 	OccurredAt  time.Time `json:"occurredAt"`
 	Client      string    `json:"client"`
@@ -27,6 +29,10 @@ type networkEventStore struct {
 func (s *networkEventStore) record(event networkEvent) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	event.Client = boundedNetworkEventField(event.Client, 64)
+	event.Description = boundedNetworkEventField(event.Description, 128)
+	event.Method = boundedNetworkEventField(event.Method, 16)
+	event.Path = boundedNetworkEventField(event.Path, 256)
 
 	s.events = append(s.events, event)
 	if len(s.events) > networkEventLimit {
@@ -98,6 +104,12 @@ func networkEventDescription(method, path string) string {
 		return "Session ended"
 	case method == http.MethodGet && path == "/api/home":
 		return "Home synchronized"
+	case method == http.MethodGet && path == "/api/history":
+		return "Play History synchronized"
+	case method == http.MethodGet && path == "/api/system":
+		return "System synchronized"
+	case method == http.MethodGet && path == "/api/system/network-events/stream":
+		return "System network events streamed"
 	case method == http.MethodGet && path == "/healthz":
 		return "Health checked"
 	case method == http.MethodPost && path == "/api/queue/reorder":
@@ -115,4 +127,13 @@ func networkEventDescription(method, path string) string {
 	default:
 		return "Client request"
 	}
+}
+
+func boundedNetworkEventField(value string, limit int) string {
+	value = strings.Join(strings.Fields(value), " ")
+	runes := []rune(value)
+	if len(runes) > limit {
+		value = string(runes[:limit])
+	}
+	return value
 }

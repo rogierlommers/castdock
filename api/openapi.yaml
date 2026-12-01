@@ -15,6 +15,8 @@ tags:
   - name: Playback
   - name: Queue
   - name: Subscriptions
+  - name: Library
+  - name: History
 paths:
   /healthz:
     get:
@@ -32,61 +34,86 @@ paths:
                 example: "ok\n"
         "503":
           description: Database is unavailable
-  /system/network-events/stream:
+  /api/history:
     get:
-      tags: [System]
-      summary: Stream recent client network event snapshots
-      operationId: streamNetworkEvents
+      tags: [History]
+      summary: Get the latest played episodes
+      description: Returns at most the 20 most recently played episodes using the shared sanitized episode representation.
+      operationId: getPlayHistory
       responses:
         "200":
-          description: Server-Sent Events stream containing newest-first snapshots
+          description: Latest played episodes, newest first
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/History"
+        "401":
+          $ref: "#/components/responses/UnauthorizedAPIError"
+        "500":
+          $ref: "#/components/responses/InternalAPIError"
+  /api/system:
+    get:
+      tags: [System]
+      summary: Get read-only runtime and library diagnostics
+      description: Returns runtime details, library and database statistics, recent bounded network events, and only the explicit configuration allow-list.
+      operationId: getSystem
+      responses:
+        "200":
+          description: Current read-only system information
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/System"
+        "401":
+          $ref: "#/components/responses/UnauthorizedAPIError"
+        "500":
+          $ref: "#/components/responses/InternalAPIError"
+  /api/system/network-events/stream:
+    get:
+      tags: [System]
+      summary: Stream recent bounded network event snapshots
+      description: Sends an initial newest-first snapshot and replacement snapshots after updates. Each `network-events` event's data is JSON matching `NetworkEventSnapshot`. Authentication-enabled streams close when their session expires or is revoked.
+      operationId: streamAPINetworkEvents
+      responses:
+        "200":
+          description: Server-Sent Events stream containing newest-first NetworkEventSnapshot payloads
           content:
             text/event-stream:
               schema:
                 type: string
-        "303":
-          description: Authentication required; redirects to login
-  /login:
+                format: event-stream
+                description: SSE records whose `network-events` data fields decode as NetworkEventSnapshot
+        "401":
+          $ref: "#/components/responses/UnauthorizedAPIError"
+        "500":
+          description: Streaming is unsupported or session validation failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+            text/plain:
+              schema:
+                type: string
+  /api/session:
     get:
       security: []
       tags: [System]
-      summary: Render the login form
-      operationId: getLogin
+      summary: Get public session status
+      description: Reports only whether authentication is enabled and whether the request has access to the application. Authentication-disabled deployments report authenticated without creating a session.
+      operationId: getAPISession
       responses:
         "200":
-          description: HTML login form
-        "303":
-          description: Authentication is disabled or the request already has a valid session
+          description: Current authentication and session status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionStatus"
+        "500":
+          description: Session validation failed
     post:
       security: []
       tags: [System]
-      summary: Authenticate and create a session
-      operationId: login
-      requestBody:
-        required: true
-        content:
-          application/x-www-form-urlencoded:
-            schema:
-              type: object
-              required: [username, password]
-              properties:
-                username:
-                  type: string
-                password:
-                  type: string
-                  format: password
-                next:
-                  type: string
-      responses:
-        "303":
-          description: Login succeeded; session cookie set
-        "401":
-          description: Invalid credentials
-  /api/session:
-    post:
-      security: []
-      tags: [System]
-      summary: Create a native-client session
+      summary: Create an authenticated session
       operationId: createAPISession
       parameters:
         - $ref: "#/components/parameters/ClientHeader"
@@ -114,25 +141,17 @@ paths:
     delete:
       security: []
       tags: [System]
-      summary: Revoke a native-client session
+      summary: Revoke an authenticated session
       operationId: deleteAPISession
       parameters:
         - $ref: "#/components/parameters/ClientHeader"
       responses:
         "204":
           description: Session revoked
-  /logout:
-    post:
-      tags: [System]
-      summary: Revoke the current session
-      operationId: logout
-      responses:
-        "303":
-          description: Session revoked and cookie cleared
   /api/home:
     get:
       tags: [Queue]
-      summary: Get Inbox and Up Next episodes
+      summary: Get Inbox, Up Next, and current playback state
       operationId: getHome
       responses:
         "200":
@@ -151,8 +170,209 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/Episode"
+                  currentPlaying:
+                    allOf:
+                      - $ref: "#/components/schemas/Episode"
+                    description: Current in-progress episode, omitted when no episode is playing
         "401":
           description: Authentication required
+  /api/feeds:
+    get:
+      tags: [Subscriptions]
+      summary: List subscriptions
+      operationId: listFeeds
+      responses:
+        "200":
+          description: All subscriptions in library order
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FeedPage"
+        "401":
+          $ref: "#/components/responses/UnauthorizedAPIError"
+        "500":
+          $ref: "#/components/responses/InternalAPIError"
+    post:
+      tags: [Subscriptions]
+      summary: Subscribe to a podcast feed
+      description: A newly stored subscription remains created when its first refresh fails; that outcome is returned as data so clients can offer a retry.
+      operationId: subscribeFeed
+      parameters:
+        - $ref: "#/components/parameters/ClientHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              additionalProperties: false
+              properties:
+                url:
+                  type: string
+                  format: uri
+      responses:
+        "200":
+          description: The feed was already subscribed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubscribeFeedResult"
+        "201":
+          description: The feed was created, with or without a successful first refresh
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubscribeFeedResult"
+        "400":
+          $ref: "#/components/responses/BadAPIRequest"
+        "401":
+          $ref: "#/components/responses/UnauthorizedAPIError"
+        "403":
+          $ref: "#/components/responses/CrossOriginAPIError"
+        "502":
+          description: The subscription could not be stored or reached
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "500":
+          $ref: "#/components/responses/InternalAPIError"
+  /api/feeds/refresh:
+    post:
+      tags: [Subscriptions]
+      summary: Start a full-library refresh
+      description: Starts application-owned background work. A false started value means a refresh was already active or the application is shutting down.
+      operationId: refreshAllFeedsAPI
+      parameters:
+        - $ref: "#/components/parameters/ClientHeader"
+      responses:
+        "202":
+          description: Refresh request accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [started]
+                additionalProperties: false
+                properties:
+                  started: {type: boolean}
+        "401":
+          $ref: "#/components/responses/UnauthorizedAPIError"
+        "403":
+          $ref: "#/components/responses/CrossOriginAPIError"
+        "500":
+          $ref: "#/components/responses/InternalAPIError"
+  /api/feeds/{id}:
+    get:
+      tags: [Subscriptions]
+      summary: Get subscription detail and a bounded episode page
+      operationId: getFeed
+      parameters:
+        - $ref: "#/components/parameters/FeedID"
+        - $ref: "#/components/parameters/Page"
+      responses:
+        "200":
+          description: Subscription detail and episodes
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FeedDetail"
+        "400":
+          $ref: "#/components/responses/BadAPIRequest"
+        "401":
+          $ref: "#/components/responses/UnauthorizedAPIError"
+        "404":
+          description: Subscription not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "500":
+          $ref: "#/components/responses/InternalAPIError"
+  /api/feeds/{id}/refresh:
+    post:
+      tags: [Subscriptions]
+      summary: Refresh one subscription
+      operationId: refreshFeedAPI
+      parameters:
+        - $ref: "#/components/parameters/FeedID"
+        - $ref: "#/components/parameters/ClientHeader"
+      responses:
+        "200":
+          description: Subscription refreshed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [refreshed]
+                additionalProperties: false
+                properties:
+                  refreshed: {type: boolean, enum: [true]}
+        "401":
+          $ref: "#/components/responses/UnauthorizedAPIError"
+        "403":
+          $ref: "#/components/responses/CrossOriginAPIError"
+        "404":
+          description: Subscription not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "502":
+          description: Publisher refresh failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "500":
+          $ref: "#/components/responses/InternalAPIError"
+  /api/episodes/recent:
+    get:
+      tags: [Library]
+      summary: Get the newest episodes across the library
+      operationId: listRecentEpisodes
+      parameters:
+        - $ref: "#/components/parameters/Page"
+      responses:
+        "200":
+          description: Newest-first bounded episode page
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EpisodePage"
+        "400":
+          $ref: "#/components/responses/BadAPIRequest"
+        "401":
+          $ref: "#/components/responses/UnauthorizedAPIError"
+        "500":
+          $ref: "#/components/responses/InternalAPIError"
+  /api/episodes/archive:
+    get:
+      tags: [Library]
+      summary: Search and page archived episodes
+      operationId: listArchivedEpisodes
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - name: q
+          in: query
+          required: false
+          description: Optional server-evaluated episode or podcast search
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Bounded archived episode page
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EpisodePage"
+        "400":
+          $ref: "#/components/responses/BadAPIRequest"
+        "401":
+          $ref: "#/components/responses/UnauthorizedAPIError"
+        "500":
+          $ref: "#/components/responses/InternalAPIError"
   /api/episodes/{id}:
     get:
       tags: [Playback]
@@ -172,16 +392,33 @@ paths:
   /api/episodes/{id}/queue:
     post:
       tags: [Queue]
-      summary: Append an episode to Up Next
+      summary: Queue an episode in Up Next
+      description: With no request body, appends an episode exactly as before. An optional placement request queues or moves the episode to the requested position atomically.
       operationId: queueEpisode
       parameters:
         - $ref: "#/components/parameters/EpisodeID"
         - $ref: "#/components/parameters/ClientHeader"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QueuePlacement"
       responses:
         "204":
           description: Episode queued
+        "400":
+          description: Invalid placement request or target position
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
         "404":
           description: Episode not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
   /api/episodes/{id}/archive:
     post:
       tags: [Queue]
@@ -269,32 +506,6 @@ paths:
           description: Feed not found
         "500":
           description: Internal server error
-  /episodes/{id}/played:
-    post:
-      tags: [Playback]
-      summary: Mark an episode as played and archive it
-      description: Marks playback completed. If the episode is queued, it is removed and the remaining queue is compacted.
-      operationId: markEpisodePlayed
-      parameters:
-        - $ref: "#/components/parameters/EpisodeID"
-      requestBody:
-        content:
-          application/x-www-form-urlencoded:
-            schema:
-              type: object
-              properties:
-                return_to:
-                  type: string
-                  description: Local path used after the state change
-      responses:
-        "303":
-          description: Episode marked played; redirects to the requested local page
-        "403":
-          description: Cross-origin write rejected
-        "404":
-          description: Episode not found
-        "500":
-          description: Internal server error
   /api/queue/reorder:
     post:
       tags: [Queue]
@@ -317,11 +528,13 @@ paths:
           description: Episode is not queued
         "500":
           description: Internal server error
-  /library/import:
+  /api/library/import:
     post:
-      tags: [Subscriptions]
-      summary: Import subscriptions from OPML
-      operationId: importOPML
+      tags: [Library]
+      summary: Import subscriptions from OPML as JSON API result
+      operationId: importOPMLAPI
+      parameters:
+        - $ref: "#/components/parameters/ClientHeader"
       requestBody:
         required: true
         content:
@@ -329,20 +542,43 @@ paths:
             schema:
               type: object
               required: [opml]
+              additionalProperties: false
               properties:
                 opml:
                   type: string
                   format: binary
       responses:
-        "303":
-          description: Import completed or validation failed; redirects to Library with a result message
+        "200":
+          description: Import completed, including per-feed refresh failures
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [imported, skipped, failed]
+                additionalProperties: false
+                properties:
+                  imported: {type: integer, minimum: 0}
+                  skipped: {type: integer, minimum: 0}
+                  failed: {type: integer, minimum: 0}
+        "400":
+          $ref: "#/components/responses/BadAPIRequest"
+        "401":
+          $ref: "#/components/responses/UnauthorizedAPIError"
         "403":
-          description: Cross-origin write rejected
-  /library/export.opml:
+          $ref: "#/components/responses/CrossOriginAPIError"
+        "413":
+          description: OPML upload exceeds the configured byte limit
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "500":
+          $ref: "#/components/responses/InternalAPIError"
+  /api/library/export.opml:
     get:
-      tags: [Subscriptions]
-      summary: Export all subscriptions as OPML 2.0
-      operationId: exportOPML
+      tags: [Library]
+      summary: Export all subscriptions as downloadable OPML 2.0
+      operationId: exportOPMLAPI
       responses:
         "200":
           description: OPML subscription document
@@ -355,40 +591,10 @@ paths:
               schema:
                 type: string
                 format: binary
+        "401":
+          $ref: "#/components/responses/UnauthorizedAPIError"
         "500":
-          description: Internal server error
-  /feeds/{id}/playback-options:
-    post:
-      tags: [Playback]
-      summary: Update subscription-level playback options
-      description: Sets the playback speed automatically applied to every episode from this subscription.
-      operationId: updateFeedPlaybackOptions
-      parameters:
-        - $ref: "#/components/parameters/FeedID"
-      requestBody:
-        required: true
-        content:
-          application/x-www-form-urlencoded:
-            schema:
-              type: object
-              required: [playback_speed]
-              properties:
-                playback_speed:
-                  type: number
-                  format: double
-                  minimum: 0.5
-                  maximum: 3.0
-      responses:
-        "303":
-          description: Options saved; redirects to the feed page
-        "400":
-          description: Playback speed is invalid or outside the supported range
-        "403":
-          description: Cross-origin write rejected
-        "404":
-          description: Feed not found
-        "500":
-          description: Internal server error
+          $ref: "#/components/responses/InternalAPIError"
 components:
   securitySchemes:
     cookieAuth:
@@ -422,7 +628,52 @@ components:
         type: integer
         format: int64
         minimum: 1
+    Page:
+      name: page
+      in: query
+      required: false
+      description: One-based page number; defaults to 1
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+  responses:
+    BadAPIRequest:
+      description: Invalid request input
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/APIError"
+    InternalAPIError:
+      description: Internal server error
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/APIError"
+    UnauthorizedAPIError:
+      description: Authentication required
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/APIError"
+    CrossOriginAPIError:
+      description: Cross-origin write rejected
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/APIError"
   schemas:
+    SessionStatus:
+      type: object
+      required: [authenticationEnabled, authenticated]
+      additionalProperties: false
+      properties:
+        authenticationEnabled:
+          type: boolean
+          description: Whether this deployment requires credentials
+        authenticated:
+          type: boolean
+          description: Whether the request may enter the application; true when authentication is disabled or the session cookie is valid
     Episode:
       type: object
       required: [id, feedId, podcastTitle, title, description, durationSeconds, enclosureUrl, enclosureType, state, positionSeconds, playedDuration, completed, playbackSpeed]
@@ -447,6 +698,175 @@ components:
         completed: {type: boolean}
         playbackUpdatedAt: {type: string, format: date-time}
         playbackSpeed: {type: number, format: double, minimum: 0.5, maximum: 3.0}
+    History:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          maxItems: 20
+          items:
+            $ref: "#/components/schemas/Episode"
+    System:
+      type: object
+      required: [runtime, statistics, networkEvents, configuration]
+      additionalProperties: false
+      properties:
+        runtime:
+          $ref: "#/components/schemas/SystemRuntime"
+        statistics:
+          $ref: "#/components/schemas/SystemStatistics"
+        networkEvents:
+          $ref: "#/components/schemas/NetworkEventSnapshot"
+        configuration:
+          $ref: "#/components/schemas/SystemConfiguration"
+    SystemRuntime:
+      type: object
+      required: [applicationVersion, goVersion, startedAt, uptime]
+      additionalProperties: false
+      properties:
+        applicationVersion: {type: string}
+        goVersion: {type: string}
+        startedAt: {type: string, format: date-time}
+        uptime: {type: string, description: Human-readable process uptime}
+    SystemStatistics:
+      type: object
+      required: [feedCount, episodeCount, inboxCount, queuedCount, archivedCount, completedCount, inProgressCount, databaseBytes]
+      additionalProperties: false
+      properties:
+        feedCount: {type: integer, minimum: 0}
+        episodeCount: {type: integer, minimum: 0}
+        inboxCount: {type: integer, minimum: 0}
+        queuedCount: {type: integer, minimum: 0}
+        archivedCount: {type: integer, minimum: 0}
+        completedCount: {type: integer, minimum: 0}
+        inProgressCount: {type: integer, minimum: 0}
+        databaseBytes: {type: integer, format: int64, minimum: 0}
+        latestFeedScan: {type: string, format: date-time}
+    SystemConfiguration:
+      type: object
+      required: [listenAddress, databasePath, refreshInterval, refreshConcurrency, httpTimeout, maxFeedBytes, maxOPMLBytes, maxOPMLFeeds, allowPrivateFeeds, logLevel, accessLogEnabled, authenticationEnabled, sessionTTL]
+      additionalProperties: false
+      properties:
+        listenAddress: {type: string}
+        databasePath: {type: string}
+        refreshInterval: {type: string, description: Go duration string}
+        refreshConcurrency: {type: integer, minimum: 0}
+        httpTimeout: {type: string, description: Go duration string}
+        maxFeedBytes: {type: integer, format: int64, minimum: 0}
+        maxOPMLBytes: {type: integer, format: int64, minimum: 0}
+        maxOPMLFeeds: {type: integer, minimum: 0}
+        allowPrivateFeeds: {type: boolean}
+        logLevel: {type: string}
+        accessLogEnabled: {type: boolean}
+        authenticationEnabled: {type: boolean}
+        sessionTTL: {type: string, description: Go duration string}
+    NetworkEvent:
+      type: object
+      required: [occurredAt, client, description, method, path, status]
+      additionalProperties: false
+      properties:
+        occurredAt: {type: string, format: date-time}
+        client: {type: string, maxLength: 64}
+        description: {type: string, maxLength: 128}
+        method: {type: string, maxLength: 16}
+        path:
+          type: string
+          maxLength: 256
+          description: Request path without query string
+        status: {type: integer, minimum: 100, maximum: 599}
+    NetworkEventSnapshot:
+      type: array
+      maxItems: 50
+      items:
+        $ref: "#/components/schemas/NetworkEvent"
+    Feed:
+      type: object
+      required: [id, url, title, description, episodeCount, playbackSpeed, createdAt, updatedAt]
+      additionalProperties: false
+      properties:
+        id: {type: integer, format: int64}
+        url: {type: string, format: uri}
+        title: {type: string}
+        description: {type: string}
+        siteUrl: {type: string, format: uri}
+        imageUrl: {type: string, format: uri}
+        lastChecked: {type: string, format: date-time}
+        lastSuccess: {type: string, format: date-time}
+        lastEpisodePublished: {type: string, format: date-time}
+        lastError: {type: string}
+        episodeCount: {type: integer, minimum: 0}
+        playbackSpeed: {type: number, format: double, minimum: 0.5, maximum: 3.0}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+    FeedPage:
+      type: object
+      required: [items, page, hasPrevious, hasNext]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Feed"
+        page: {type: integer, minimum: 1}
+        hasPrevious: {type: boolean}
+        hasNext: {type: boolean}
+    EpisodePage:
+      type: object
+      required: [items, page, hasPrevious, hasNext]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Episode"
+        page: {type: integer, minimum: 1}
+        hasPrevious: {type: boolean}
+        hasNext: {type: boolean}
+    FeedDetail:
+      type: object
+      required: [feed, items, page, hasPrevious, hasNext]
+      additionalProperties: false
+      properties:
+        feed:
+          $ref: "#/components/schemas/Feed"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Episode"
+        page: {type: integer, minimum: 1}
+        hasPrevious: {type: boolean}
+        hasNext: {type: boolean}
+    SubscribeFeedResult:
+      type: object
+      required: [outcome, feed]
+      additionalProperties: false
+      properties:
+        outcome:
+          type: string
+          enum: [created, existing, created_with_refresh_error]
+        feed:
+          $ref: "#/components/schemas/Feed"
+        refreshError:
+          type: string
+          description: Safe user-facing retry guidance, present only when outcome is created_with_refresh_error
+    APIError:
+      type: object
+      required: [error]
+      additionalProperties: false
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          additionalProperties: false
+          properties:
+            code:
+              type: string
+              description: Stable machine-readable error code
+            message:
+              type: string
+              description: User-safe error message
     PlaybackUpdate:
       type: object
       required: [position, duration, completed, playing, clientUpdatedAt]
@@ -483,6 +903,14 @@ components:
           type: integer
           format: int64
           minimum: 1
+        targetPosition:
+          type: integer
+          minimum: 1
+    QueuePlacement:
+      type: object
+      required: [targetPosition]
+      additionalProperties: false
+      properties:
         targetPosition:
           type: integer
           minimum: 1
