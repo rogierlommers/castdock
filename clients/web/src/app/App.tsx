@@ -1,9 +1,11 @@
 import { Route, Routes } from "react-router";
 
 import { AppShell } from "./AppShell";
-import { NotFoundPage, RoutePlaceholder } from "./router";
+import { NotFoundPage } from "./router";
+import { HistoryPage } from "../features/history/HistoryPage";
 import { ListenPage } from "../features/listen/ListenPage";
 import { LibraryRoutes } from "../features/library/LibraryRoutes";
+import { SystemPage } from "../features/system/SystemPage";
 import { PlayerProvider } from "../player/PlayerProvider";
 
 export function App() {
@@ -20,11 +22,11 @@ export function App() {
         />
         <Route
           path="history"
-          element={<RoutePlaceholder headingId="history-heading" title="Play History">Play history will appear here.</RoutePlaceholder>}
+          element={<HistoryPage />}
         />
         <Route
           path="system"
-          element={<RoutePlaceholder headingId="system-heading" title="System">System details will appear here.</RoutePlaceholder>}
+          element={<SystemPage />}
         />
         <Route path="*" element={<NotFoundPage />} />
       </Route>

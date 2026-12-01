@@ -1,6 +1,7 @@
 const UNKNOWN_DATE = "Unknown date";
 const UNKNOWN_DURATION = "Unknown duration";
 const UNKNOWN_SIZE = "Unknown size";
+const UNKNOWN_TIME = "Unknown time";
 
 export function formatDate(
   value: string | Date | undefined,
@@ -67,6 +68,28 @@ export function formatPlayTimeLeft(
     Math.max(0, durationSeconds - Math.min(positionSeconds, durationSeconds)) / playbackRate,
   );
   return formatDuration(remainingSeconds);
+}
+
+export function formatRelativeTime(
+  value: string | Date | undefined,
+  now: Date = new Date(),
+  locale?: string,
+): string {
+  if (value === undefined || value === "") return UNKNOWN_TIME;
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime()) || Number.isNaN(now.getTime())) return UNKNOWN_TIME;
+
+  const seconds = (date.getTime() - now.getTime()) / 1_000;
+  const units: ReadonlyArray<[Intl.RelativeTimeFormatUnit, number]> = [
+    ["year", 31_536_000],
+    ["month", 2_592_000],
+    ["day", 86_400],
+    ["hour", 3_600],
+    ["minute", 60],
+    ["second", 1],
+  ];
+  const [unit, unitSeconds] = units.find(([, threshold]) => Math.abs(seconds) >= threshold) ?? units.at(-1)!;
+  return new Intl.RelativeTimeFormat(locale, { numeric: "always" }).format(Math.round(seconds / unitSeconds), unit);
 }
 
 function pad(value: number): string {

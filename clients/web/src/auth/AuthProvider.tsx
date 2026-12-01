@@ -25,6 +25,7 @@ export function registerAuthCleanup(cleanup: AuthCleanup): () => void {
 interface AuthContextValue {
   signIn: (username: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
+  loseAuthorization: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -103,7 +104,7 @@ export function AuthProvider({
     loseAuthorization();
   }, [loseAuthorization]);
 
-  const value = useMemo(() => ({ signIn, signOut }), [signIn, signOut]);
+  const value = useMemo(() => ({ loseAuthorization, signIn, signOut }), [loseAuthorization, signIn, signOut]);
 
   return (
     <AuthContext.Provider value={value}>

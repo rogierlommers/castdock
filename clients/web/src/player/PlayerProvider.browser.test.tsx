@@ -21,6 +21,13 @@ describe("persistent player browser integration", () => {
       if (path === "/api/session") return new Response(JSON.stringify({ authenticationEnabled: false, authenticated: true }));
       if (path === "/api/home") return new Response(JSON.stringify({ inbox: [], upNext: [episode] }));
       if (path === "/api/episodes/7") return new Response(JSON.stringify(episode));
+      if (path === "/api/history") return new Response(JSON.stringify({ items: [episode] }));
+      if (path === "/api/system") return new Response(JSON.stringify({
+        runtime: { applicationVersion: "test", goVersion: "go-test", startedAt: "2026-11-20T10:00:00Z", uptime: "2h" },
+        statistics: { feedCount: 1, episodeCount: 1, inboxCount: 0, queuedCount: 1, archivedCount: 0, completedCount: 0, inProgressCount: 1, databaseBytes: 1024 },
+        networkEvents: [],
+        configuration: { listenAddress: ":8080", databasePath: "/data/test.db", refreshInterval: "1h", refreshConcurrency: 1, httpTimeout: "15s", maxFeedBytes: 1024, maxOPMLBytes: 1024, maxOPMLFeeds: 10, allowPrivateFeeds: false, logLevel: "info", accessLogEnabled: false, authenticationEnabled: false, sessionTTL: "24h" },
+      }));
       return new Response(JSON.stringify({}));
     }));
     const host = document.createElement("div");
@@ -46,6 +53,14 @@ describe("persistent player browser integration", () => {
     expect(audio.playbackRate).toBe(1.5);
     expect(playSpy).toHaveBeenCalled();
     expect(document.querySelector('[aria-label="Pause"]')).not.toBeNull();
+
+    for (const path of ["/history", "/system", "/library"]) {
+      (document.querySelector<HTMLAnchorElement>(`a[href="${path}"]`))!.click();
+      await vi.waitFor(() => expect(location.pathname).toBe(path));
+      expect(document.querySelector("audio[data-testid=castdock-audio]")).toBe(audio);
+      expect(audio.currentTime).toBe(21);
+      expect(document.querySelector('[aria-label="Pause"]')).not.toBeNull();
+    }
 
     const historyLength = history.length;
     mini.click();

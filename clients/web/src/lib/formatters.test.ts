@@ -5,6 +5,7 @@ import {
   formatDate,
   formatDuration,
   formatPlayTimeLeft,
+  formatRelativeTime,
 } from "./formatters";
 
 describe("formatDate", () => {
@@ -14,6 +15,21 @@ describe("formatDate", () => {
 
   it.each([undefined, "", "not-a-date"])("handles unknown date %j", (value) => {
     expect(formatDate(value)).toBe("Unknown date");
+  });
+});
+
+describe("formatRelativeTime", () => {
+  const now = new Date("2026-11-20T12:00:00Z");
+
+  it("formats recent and older past timestamps", () => {
+    expect(formatRelativeTime("2026-11-20T11:59:45Z", now, "en")).toBe("15 seconds ago");
+    expect(formatRelativeTime("2026-11-20T11:00:00Z", now, "en")).toBe("1 hour ago");
+    expect(formatRelativeTime("2026-11-17T12:00:00Z", now, "en")).toBe("3 days ago");
+  });
+
+  it("returns an honest fallback for missing or invalid timestamps", () => {
+    expect(formatRelativeTime(undefined, now, "en")).toBe("Unknown time");
+    expect(formatRelativeTime("not-a-date", now, "en")).toBe("Unknown time");
   });
 });
 

@@ -1,5 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 
 import { APIClientError, apiRequest, type APIPath } from "../../api/client";
@@ -23,7 +23,7 @@ export function errorMessage(error: unknown, fallback: string) {
 }
 
 export async function refreshLibraryQueries(queryClient: QueryClient, episodeId?: number) {
-  const keys: (readonly unknown[])[] = [["feeds"], ["feed"], ["recent"], ["archive"], ["home"]];
+  const keys: (readonly unknown[])[] = [["feeds"], ["feed"], ["recent"], ["archive"], ["history"], ["home"]];
   if (episodeId !== undefined) keys.push(["episode", episodeId]);
   await Promise.all(keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })));
 }
@@ -81,6 +81,8 @@ export function LibraryEpisodeList({
   queryClient,
   setStatus,
   archiveEnabled = true,
+  episodeSupplement,
+  incompleteLabel,
 }: {
   episodes: Episode[];
   emptyTitle: string;
@@ -88,6 +90,8 @@ export function LibraryEpisodeList({
   queryClient: QueryClient;
   setStatus: Dispatch<SetStateAction<string>>;
   archiveEnabled?: boolean;
+  episodeSupplement?: (episode: Episode) => ReactNode;
+  incompleteLabel?: string;
 }) {
   const player = usePlayer();
   const [pendingEpisodeId, setPendingEpisodeId] = useState<number>();
@@ -142,7 +146,7 @@ export function LibraryEpisodeList({
   if (episodes.length === 0) {
     return <div className="empty-state" role="status"><h2>{emptyTitle}</h2><p>{emptyDetail}</p></div>;
   }
-  return <div className="episode-list">{episodes.map((episode) => <EpisodeRow actions={actions(episode)} episode={episode} key={episode.id} showStatus />)}</div>;
+  return <div className="episode-list">{episodes.map((episode) => <EpisodeRow actions={actions(episode)} episode={episode} incompleteLabel={incompleteLabel} key={episode.id} showStatus supplemental={episodeSupplement?.(episode)} />)}</div>;
 }
 
 export function MutationStatus({ value }: { value: string }) {
