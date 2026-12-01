@@ -22,7 +22,6 @@ import (
 	"github.com/rlommers/castdock/internal/storage"
 	"github.com/rlommers/castdock/internal/syndication"
 	webassets "github.com/rlommers/castdock/web"
-	httpSwagger "github.com/swaggo/http-swagger/v2"
 )
 
 type Repository interface {
@@ -39,6 +38,7 @@ type Repository interface {
 	NextQueuedEpisode(context.Context) (podcast.Episode, error)
 	Episode(context.Context, int64) (podcast.Episode, error)
 	SetEpisodeState(context.Context, int64, podcast.EpisodeState) error
+	QueueEpisode(context.Context, int64, *int) error
 	ReorderQueuedEpisode(context.Context, int64, int) error
 	MarkEpisodePlayed(context.Context, int64) error
 	SavePlayback(context.Context, playback.State) (bool, error)
@@ -103,44 +103,12 @@ func New(repository Repository, service *syndication.Service, logger *slog.Logge
 		maxOPMLBytes:  options.MaxOPMLBytes, maxOPMLFeeds: options.MaxOPMLFeeds, accessLog: options.AccessLog,
 		systemConfig: systemConfig, authentication: authentication,
 	}
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/session", server.apiSession)
-	mux.HandleFunc("POST /api/session", server.createAPISession)
-	mux.HandleFunc("DELETE /api/session", server.deleteAPISession)
-	mux.HandleFunc("GET /api/home", server.apiHome)
-	mux.HandleFunc("GET /api/feeds", server.apiFeeds)
-	mux.HandleFunc("POST /api/feeds", server.apiSubscribeFeed)
-	mux.HandleFunc("GET /api/feeds/{id}", server.apiFeedDetail)
-	mux.HandleFunc("POST /api/feeds/refresh", server.apiRefreshAllFeeds)
-	mux.HandleFunc("POST /api/feeds/{id}/refresh", server.apiRefreshFeed)
-	mux.HandleFunc("GET /api/episodes/{id}", server.apiEpisodeDetail)
-	mux.HandleFunc("GET /api/episodes/recent", server.apiRecentEpisodes)
-	mux.HandleFunc("GET /api/episodes/archive", server.apiArchivedEpisodes)
-	mux.HandleFunc("POST /api/episodes/{id}/queue", server.apiQueueEpisode)
-	mux.HandleFunc("POST /api/episodes/{id}/archive", server.apiArchiveEpisode)
-	mux.HandleFunc("POST /api/episodes/{id}/played", server.apiMarkEpisodePlayed)
-	mux.HandleFunc("POST /api/feeds/{id}/playback-options", server.apiUpdateFeedPlaybackOptions)
-	mux.HandleFunc("POST /api/library/import", server.apiImportOPML)
-	mux.HandleFunc("GET /api/library/export.opml", server.apiExportOPML)
-	mux.HandleFunc("GET /api/history", server.apiHistory)
-	mux.HandleFunc("GET /api/system", server.apiSystem)
-	mux.HandleFunc("GET /api/system/network-events/stream", server.apiNetworkEventsStream)
-	mux.HandleFunc("POST /api/queue/reorder", server.reorderQueue)
-	mux.HandleFunc("POST /api/episodes/{id}/playback", server.savePlayback)
-	mux.HandleFunc("GET /healthz", server.health)
 	openAPI, err := apidocs.Files.ReadFile("openapi.yaml")
 	if err != nil {
 		return nil, fmt.Errorf("read embedded OpenAPI document: %w", err)
 	}
-	mux.HandleFunc("GET /api/openapi.yaml", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
-		w.Write(openAPI)
-	})
-	mux.HandleFunc("GET /swagger", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/swagger/index.html", http.StatusPermanentRedirect)
-	})
-	mux.Handle("GET /swagger/", httpSwagger.Handler(httpSwagger.URL("/api/openapi.yaml")))
-	mux.Handle("GET /", spa)
+	mux := http.NewServeMux()
+	server.registerRoutes(mux, openAPI, spa)
 	server.handler = server.middleware(mux)
 	return server, nil
 }
@@ -421,7 +389,45 @@ func (s *Server) apiEpisodeDetail(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) apiQueueEpisode(w http.ResponseWriter, r *http.Request) {
-	s.apiSetEpisodeState(w, r, podcast.EpisodeStateQueued)
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var targetPosition *int
+	decoder := json.NewDecoder(io.LimitReader(r.Body, 4096))
+	decoder.DisallowUnknownFields()
+	var request struct {
+		TargetPosition int `json:"targetPosition"`
+	}
+	err := decoder.Decode(&request)
+	if err != nil && !errors.Is(err, io.EOF) {
+		s.writeAPIError(w, http.StatusBadRequest, "invalid_queue_placement", "Provide a positive targetPosition in one JSON request object.")
+		return
+	}
+	if err == nil {
+		if request.TargetPosition <= 0 {
+			s.writeAPIError(w, http.StatusBadRequest, "invalid_queue_placement", "targetPosition must be a positive integer.")
+			return
+		}
+		if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+			s.writeAPIError(w, http.StatusBadRequest, "invalid_queue_placement", "Provide one JSON request object.")
+			return
+		}
+		targetPosition = &request.TargetPosition
+	}
+	if err := s.repository.QueueEpisode(r.Context(), id, targetPosition); err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			s.writeAPIError(w, http.StatusNotFound, "episode_not_found", "Episode not found.")
+			return
+		}
+		if errors.Is(err, storage.ErrInvalidQueuePosition) {
+			s.writeAPIError(w, http.StatusBadRequest, "invalid_queue_placement", err.Error())
+			return
+		}
+		s.internalError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) apiArchiveEpisode(w http.ResponseWriter, r *http.Request) {

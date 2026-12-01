@@ -392,16 +392,33 @@ paths:
   /api/episodes/{id}/queue:
     post:
       tags: [Queue]
-      summary: Append an episode to Up Next
+      summary: Queue an episode in Up Next
+      description: With no request body, appends an episode exactly as before. An optional placement request queues or moves the episode to the requested position atomically.
       operationId: queueEpisode
       parameters:
         - $ref: "#/components/parameters/EpisodeID"
         - $ref: "#/components/parameters/ClientHeader"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QueuePlacement"
       responses:
         "204":
           description: Episode queued
+        "400":
+          description: Invalid placement request or target position
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
         "404":
           description: Episode not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
   /api/episodes/{id}/archive:
     post:
       tags: [Queue]
@@ -886,6 +903,14 @@ components:
           type: integer
           format: int64
           minimum: 1
+        targetPosition:
+          type: integer
+          minimum: 1
+    QueuePlacement:
+      type: object
+      required: [targetPosition]
+      additionalProperties: false
+      properties:
         targetPosition:
           type: integer
           minimum: 1

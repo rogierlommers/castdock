@@ -51,10 +51,9 @@ export function ListenPage() {
   function inboxActions(episode: Episode): EpisodeAction[] {
     return [
       { label: "Play", onAction: () => void player.loadEpisode(episode.id, true) },
-      { label: "To top of queue", onAction: () => void mutate("Queue at top", async () => {
-        await apiRequest<void>(episodePath(episode.id, "queue"), { method: "POST" });
-        await apiRequest<void>("/api/queue/reorder", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ episodeId: episode.id, targetPosition: 1 }) });
-      }, episode.id) },
+      { label: "To top of queue", onAction: () => void mutate("Queue at top", () => apiRequest<void>(episodePath(episode.id, "queue"), {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ targetPosition: 1 }),
+      }), episode.id) },
       { label: "To bottom of queue", onAction: () => void mutate("Queue at bottom", () => apiRequest<void>(episodePath(episode.id, "queue"), { method: "POST" }), episode.id) },
       { label: "Archive", onAction: () => void mutate("Archive", () => apiRequest<void>(episodePath(episode.id, "archive"), { method: "POST" }), episode.id) },
       {

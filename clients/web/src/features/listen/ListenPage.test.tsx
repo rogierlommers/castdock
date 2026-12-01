@@ -47,10 +47,9 @@ describe("ListenPage", () => {
     expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
   });
 
-  it("queues at top using queue then absolute reorder, and refetches authoritative home", async () => {
+  it("queues at top with one transactional placement request, and refetches authoritative home", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(json(home))
-      .mockResolvedValueOnce(new Response(null, { status: 204 }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
       .mockResolvedValue(json(home));
     vi.stubGlobal("fetch", fetchMock);
@@ -59,7 +58,8 @@ describe("ListenPage", () => {
     await user.click(await screen.findByRole("button", { name: "Episode 1, show actions" }));
     await user.click(screen.getByRole("button", { name: "To top of queue" }));
 
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/queue/reorder", expect.objectContaining({ body: JSON.stringify({ episodeId: 1, targetPosition: 1 }) })));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/episodes/1/queue", expect.objectContaining({ body: JSON.stringify({ targetPosition: 1 }) })));
+    expect(fetchMock).not.toHaveBeenCalledWith("/api/queue/reorder", expect.anything());
     await waitFor(() => expect(fetchMock.mock.calls.filter(([path]) => path === "/api/home")).toHaveLength(2));
   });
 

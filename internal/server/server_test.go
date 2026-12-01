@@ -39,6 +39,9 @@ type fakeRepository struct {
 	speedFeedID   int64
 	playbackSpeed float64
 	statistics    podcast.LibraryStatistics
+	queueID       int64
+	queueTarget   *int
+	queueErr      error
 }
 
 func (f *fakeRepository) Health(context.Context) error                      { return nil }
@@ -84,6 +87,11 @@ func (f *fakeRepository) SetEpisodeState(_ context.Context, id int64, state podc
 	f.stateID = id
 	f.state = state
 	return nil
+}
+func (f *fakeRepository) QueueEpisode(_ context.Context, id int64, target *int) error {
+	f.queueID = id
+	f.queueTarget = target
+	return f.queueErr
 }
 func (f *fakeRepository) ReorderQueuedEpisode(_ context.Context, id int64, target int) error {
 	f.reorderID = id
@@ -187,8 +195,51 @@ func TestNativeAPIWriteUsesClientHeaderWithoutBrowserOrigin(t *testing.T) {
 	request.Header.Set("X-CastDock-Client", "ios")
 	response := httptest.NewRecorder()
 	server.Handler().ServeHTTP(response, request)
-	if response.Code != http.StatusNoContent || repository.stateID != 42 || repository.state != podcast.EpisodeStateQueued {
-		t.Fatalf("status=%d state=%d/%s body=%s", response.Code, repository.stateID, repository.state, response.Body.String())
+	if response.Code != http.StatusNoContent || repository.queueID != 42 || repository.queueTarget != nil {
+		t.Fatalf("status=%d queue=%d/%v body=%s", response.Code, repository.queueID, repository.queueTarget, response.Body.String())
+	}
+}
+
+func TestQueueEpisodeAcceptsTransactionalPlacement(t *testing.T) {
+	repository := &fakeRepository{}
+	server := newTestServer(t, repository)
+	request := httptest.NewRequest(http.MethodPost, "http://castdock.test/api/episodes/42/queue", strings.NewReader(`{"targetPosition":1}`))
+	request.Header.Set("Origin", "http://castdock.test")
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	server.Handler().ServeHTTP(response, request)
+	if response.Code != http.StatusNoContent || repository.queueID != 42 || repository.queueTarget == nil || *repository.queueTarget != 1 {
+		t.Fatalf("status=%d queue=%d/%v body=%s", response.Code, repository.queueID, repository.queueTarget, response.Body.String())
+	}
+}
+
+func TestQueueEpisodeRejectsInvalidPlacementWithoutRepositoryCall(t *testing.T) {
+	for _, body := range []string{`{}`, `{"targetPosition":0}`, `{"targetPosition":1,"extra":true}`, `{"targetPosition":1} {}`} {
+		t.Run(body, func(t *testing.T) {
+			repository := &fakeRepository{}
+			server := newTestServer(t, repository)
+			request := httptest.NewRequest(http.MethodPost, "http://castdock.test/api/episodes/42/queue", strings.NewReader(body))
+			request.Header.Set("Origin", "http://castdock.test")
+			response := httptest.NewRecorder()
+			server.Handler().ServeHTTP(response, request)
+			if response.Code != http.StatusBadRequest || repository.queueID != 0 || response.Header().Get("Content-Type") != "application/json" || !strings.Contains(response.Body.String(), `"code":"invalid_queue_placement"`) {
+				t.Fatalf("status=%d queueID=%d content-type=%q body=%s", response.Code, repository.queueID, response.Header().Get("Content-Type"), response.Body.String())
+			}
+		})
+	}
+}
+
+func TestQueueEpisodeReturnsStructuredNotFound(t *testing.T) {
+	repository := &fakeRepository{queueErr: storage.ErrNotFound}
+	server := newTestServer(t, repository)
+	request := httptest.NewRequest(http.MethodPost, "http://castdock.test/api/episodes/42/queue", nil)
+	request.Header.Set("X-CastDock-Client", "ios")
+	response := httptest.NewRecorder()
+
+	server.Handler().ServeHTTP(response, request)
+
+	if response.Code != http.StatusNotFound || response.Header().Get("Content-Type") != "application/json" || !strings.Contains(response.Body.String(), `"code":"episode_not_found"`) {
+		t.Fatalf("status=%d content-type=%q body=%s", response.Code, response.Header().Get("Content-Type"), response.Body.String())
 	}
 }
 

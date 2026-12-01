@@ -255,7 +255,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Append an episode to Up Next */
+        /**
+         * Queue an episode in Up Next
+         * @description With no request body, appends an episode exactly as before. An optional placement request queues or moves the episode to the requested position atomically.
+         */
         post: operations["queueEpisode"];
         delete?: never;
         options?: never;
@@ -567,6 +570,9 @@ export interface components {
         QueueReorder: {
             /** Format: int64 */
             episodeId: number;
+            targetPosition: number;
+        };
+        QueuePlacement: {
             targetPosition: number;
         };
     };
@@ -1136,7 +1142,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["QueuePlacement"];
+            };
+        };
         responses: {
             /** @description Episode queued */
             204: {
@@ -1145,12 +1155,23 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Invalid placement request or target position */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
             /** @description Episode not found */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
             };
         };
     };

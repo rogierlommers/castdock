@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -234,6 +235,104 @@ func TestEpisodeLifecycleAndQueueOrdering(t *testing.T) {
 	}
 	if statistics.FeedCount != 1 || statistics.EpisodeCount != 2 || statistics.QueuedCount != 0 || statistics.ArchivedCount != 2 || statistics.CompletedCount != 2 || statistics.DatabaseBytes <= 0 {
 		t.Fatalf("LibraryStatistics() = %+v", statistics)
+	}
+}
+
+func TestQueueEpisodePlacesNewAndAlreadyQueuedEpisodesTransactionally(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "castdock.db"), discardLogger())
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+	feed, _, err := store.AddFeed(ctx, "https://example.com/queue.xml")
+	if err != nil {
+		t.Fatalf("AddFeed() error = %v", err)
+	}
+	parsed := podcast.ParsedFeed{Title: "Queue", Episodes: []podcast.ParsedEpisode{
+		{GUID: "one", Title: "One"}, {GUID: "two", Title: "Two"}, {GUID: "three", Title: "Three"},
+	}}
+	if err := store.SaveParsedFeed(ctx, feed.ID, parsed, false); err != nil {
+		t.Fatalf("SaveParsedFeed() error = %v", err)
+	}
+	episodes, err := store.EpisodesForFeed(ctx, feed.ID, 10, 0)
+	if err != nil {
+		t.Fatalf("EpisodesForFeed() error = %v", err)
+	}
+	byGUID := make(map[string]podcast.Episode, len(episodes))
+	for _, episode := range episodes {
+		byGUID[episode.GUID] = episode
+	}
+	if err := store.QueueEpisode(ctx, byGUID["one"].ID, nil); err != nil {
+		t.Fatalf("append one: %v", err)
+	}
+	if err := store.QueueEpisode(ctx, byGUID["two"].ID, nil); err != nil {
+		t.Fatalf("append two: %v", err)
+	}
+	top := 1
+	if err := store.QueueEpisode(ctx, byGUID["three"].ID, &top); err != nil {
+		t.Fatalf("place three at top: %v", err)
+	}
+	assertQueuedGUIDs(t, store, []string{"three", "one", "two"})
+	if err := store.QueueEpisode(ctx, byGUID["two"].ID, &top); err != nil {
+		t.Fatalf("move already queued two to top: %v", err)
+	}
+	assertQueuedGUIDs(t, store, []string{"two", "three", "one"})
+}
+
+func TestQueueEpisodeRollsBackPlacementFailure(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "castdock.db"), discardLogger())
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+	feed, _, err := store.AddFeed(ctx, "https://example.com/rollback.xml")
+	if err != nil {
+		t.Fatalf("AddFeed() error = %v", err)
+	}
+	if err := store.SaveParsedFeed(ctx, feed.ID, podcast.ParsedFeed{Title: "Rollback", Episodes: []podcast.ParsedEpisode{
+		{GUID: "queued", Title: "Queued"}, {GUID: "candidate", Title: "Candidate"},
+	}}, false); err != nil {
+		t.Fatalf("SaveParsedFeed() error = %v", err)
+	}
+	episodes, err := store.EpisodesForFeed(ctx, feed.ID, 10, 0)
+	if err != nil {
+		t.Fatalf("EpisodesForFeed() error = %v", err)
+	}
+	byGUID := map[string]podcast.Episode{episodes[0].GUID: episodes[0], episodes[1].GUID: episodes[1]}
+	if err := store.QueueEpisode(ctx, byGUID["queued"].ID, nil); err != nil {
+		t.Fatalf("queue initial episode: %v", err)
+	}
+	if _, err := store.db.Exec(`CREATE TRIGGER fail_candidate_queue BEFORE UPDATE ON episodes
+		WHEN NEW.id = ` + strconv.FormatInt(byGUID["candidate"].ID, 10) + ` AND NEW.state = 'queued'
+		BEGIN SELECT RAISE(ABORT, 'forced queue failure'); END`); err != nil {
+		t.Fatalf("create failure trigger: %v", err)
+	}
+	top := 1
+	if err := store.QueueEpisode(ctx, byGUID["candidate"].ID, &top); err == nil {
+		t.Fatal("QueueEpisode() error = nil, want forced failure")
+	}
+	assertQueuedGUIDs(t, store, []string{"queued"})
+	candidate, err := store.Episode(ctx, byGUID["candidate"].ID)
+	if err != nil || candidate.State != podcast.EpisodeStateInbox || candidate.QueuePosition != nil {
+		t.Fatalf("candidate after rollback = %+v, %v", candidate, err)
+	}
+}
+
+func assertQueuedGUIDs(t *testing.T, store *Store, want []string) {
+	t.Helper()
+	queued, err := store.QueuedEpisodes(context.Background())
+	if err != nil {
+		t.Fatalf("QueuedEpisodes() error = %v", err)
+	}
+	if len(queued) != len(want) {
+		t.Fatalf("QueuedEpisodes() = %+v, want GUIDs %v", queued, want)
+	}
+	for index, episode := range queued {
+		if episode.GUID != want[index] || episode.QueuePosition == nil || *episode.QueuePosition != index+1 {
+			t.Fatalf("queued[%d] = %+v, want GUID %q at position %d", index, episode, want[index], index+1)
+		}
 	}
 }
 
