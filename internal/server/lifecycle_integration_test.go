@@ -38,11 +38,11 @@ func TestInboxArchiveAndQueueWorkflow(t *testing.T) {
 		t.Fatalf("New() error = %v", err)
 	}
 
-	inbox := performRequest(server, http.MethodGet, "http://castdock.test/", "", "")
+	inbox := performRequest(server, http.MethodGet, "http://castdock.test/api/home", "", "")
 	if inbox.Code != http.StatusOK || !strings.Contains(inbox.Body.String(), "New episode") || strings.Contains(inbox.Body.String(), "Old episode") {
 		t.Fatalf("unexpected inbox: status=%d body=%s", inbox.Code, inbox.Body.String())
 	}
-	archive := performRequest(server, http.MethodGet, "http://castdock.test/archive?q=Old", "", "")
+	archive := performRequest(server, http.MethodGet, "http://castdock.test/api/episodes/archive?q=Old", "", "")
 	if archive.Code != http.StatusOK || !strings.Contains(archive.Body.String(), "Old episode") {
 		t.Fatalf("unexpected archive: status=%d body=%s", archive.Code, archive.Body.String())
 	}
@@ -50,11 +50,11 @@ func TestInboxArchiveAndQueueWorkflow(t *testing.T) {
 	if err != nil || len(episodes) != 1 {
 		t.Fatalf("EpisodesByState() = %+v, %v", episodes, err)
 	}
-	queue := performRequest(server, http.MethodPost, "http://castdock.test/episodes/"+strconv.FormatInt(episodes[0].ID, 10)+"/queue", "return_to=%2Finbox", "http://castdock.test")
-	if queue.Code != http.StatusSeeOther {
+	queue := performRequest(server, http.MethodPost, "http://castdock.test/api/episodes/"+strconv.FormatInt(episodes[0].ID, 10)+"/queue", "", "http://castdock.test")
+	if queue.Code != http.StatusNoContent {
 		t.Fatalf("queue status=%d body=%s", queue.Code, queue.Body.String())
 	}
-	upNext := performRequest(server, http.MethodGet, "http://castdock.test/", "", "")
+	upNext := performRequest(server, http.MethodGet, "http://castdock.test/api/home", "", "")
 	if upNext.Code != http.StatusOK || !strings.Contains(upNext.Body.String(), "New episode") {
 		t.Fatalf("unexpected queue: status=%d body=%s", upNext.Code, upNext.Body.String())
 	}

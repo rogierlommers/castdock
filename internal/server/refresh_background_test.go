@@ -60,14 +60,14 @@ func TestRefreshAllContinuesAfterRequestCancellation(t *testing.T) {
 	service := syndication.NewService(context.Background(), refreshRepository, syndication.NewFetcher(time.Second, 1<<20, true), logger, 1)
 	server := newTestServerWithService(t, &fakeRepository{}, service)
 
-	request := httptest.NewRequest(http.MethodPost, "http://castdock.test/refresh", nil)
+	request := httptest.NewRequest(http.MethodPost, "http://castdock.test/api/feeds/refresh", nil)
 	request.Header.Set("Origin", "http://castdock.test")
 	canceledContext, cancel := context.WithCancel(request.Context())
 	cancel()
 	request = request.WithContext(canceledContext)
 	response := httptest.NewRecorder()
 	server.Handler().ServeHTTP(response, request)
-	if response.Code != http.StatusSeeOther {
+	if response.Code != http.StatusAccepted {
 		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
 	}
 

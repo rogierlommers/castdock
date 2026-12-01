@@ -2,7 +2,7 @@
 
 [![Test and publish container](https://github.com/rogierlommers/castdock/actions/workflows/ci-docker.yml/badge.svg?branch=main)](https://github.com/rogierlommers/castdock/actions/workflows/ci-docker.yml)
 
-CastDock is a self-hosted, single-user podcast library and web player. The Go service imports RSS/Atom feeds and OPML subscription lists, stores the library and playback state in SQLite, refreshes feeds on a schedule, and serves an HTML interface with frequent playback synchronization.
+CastDock is a self-hosted, single-user podcast library and web player. The Go service imports RSS/Atom feeds and OPML subscription lists, stores the library and playback state in SQLite, refreshes feeds on a schedule, and serves an embedded React application with persistent playback.
 
 ## Opinionated by design
 
@@ -12,9 +12,9 @@ Audio streams directly from each podcast publisher. CastDock stores metadata and
 
 Each subscription can define its own playback speed from 0.5× to 3× on the podcast page or directly in the web and iOS players. The preference is stored by the backend and applied automatically whenever an episode from that podcast is played.
 
-The landing page is a simple three-section listening view: **Now Playing**, **Inbox**, and **Up Next**. Now Playing contains the active inline audio player, a Mark as played action, and sanitized show notes in a modal overlay. Selecting an episode from any web library view returns to the landing page, loads it into that player, and attempts to start playback immediately instead of navigating to a separate episode page. An episode loaded into Now Playing is hidden from Up Next on both web and iOS while its backend queue state remains intact until completion. New episodes discovered after a podcast's first refresh arrive in Inbox, where they can be archived, marked as played, or appended to the ordered queue. Up Next is managed on the same page with drag-and-drop ordering plus keyboard- and touch-friendly move controls. Subscription management, OPML import, and OPML export live together on the dedicated **Library** page. Existing feed history starts in the searchable **Archive**, and completing or marking a queued episode as played archives it and compacts the queue.
+The responsive web client provides **Listen**, **Library**, **Play History**, and **System** areas in one application shell. A persistent mini-player and expandable full player continue playing while client-side navigation moves between those areas. Listen combines Inbox and Up Next with lifecycle actions and accessible queue reordering. Library contains subscriptions, OPML import/export, Recent Published, and searchable Archive views. An active queued episode is hidden from Up Next on both web and iOS while its backend queue state remains intact until completion. Completing or marking a queued episode as played archives it and compacts the queue.
 
-**Play History** appears directly after Home and shows the 20 most recently played episodes with a human-friendly playback timestamp. The dedicated **Recent Published** page lists the complete library newest-first in bounded pages, including episode artwork, formatted show notes, played status, lifecycle state, and queue/archive actions. Publisher show-note HTML is sanitized during ingestion and again before rendering.
+**Play History** shows the 20 most recently played episodes. **Recent Published** lists the complete library newest-first in bounded pages, including episode artwork, formatted show notes, played status, lifecycle state, and queue/archive actions. Publisher show-note HTML is sanitized during ingestion and again by the web client before rendering.
 
 The read-only **System** page shows runtime and build information, library and database statistics, the 50 most recent client network events for the current process, and an explicit allow-list of effective configuration values. Network events update live while the page is open and include only the client label, request method and path, response status, and server timestamp; they are cleared on restart. The page never dumps the process environment, so future secret settings are not exposed automatically.
 
@@ -70,11 +70,13 @@ To run the app using docker-compose, use the following:
 
 ## Run locally
 
-Requirements: Go 1.27 or newer.
+Requirements: Go 1.27 or newer and Node.js 22.22 or newer (Node.js 24 is the CI and container baseline).
 
 ```sh
 cp .env.example .env
 mkdir -p data
+npm ci --prefix clients/web
+npm --prefix clients/web run build
 ./run.sh
 ```
 
@@ -93,16 +95,24 @@ See [`deploy/compose/README.md`](deploy/compose/README.md) for exposure, persist
 
 With CastDock running, open the self-hosted Swagger UI at <http://localhost:8080/swagger/index.html>. The embedded OpenAPI 3.0 document is available directly at <http://localhost:8080/api/openapi.yaml> and lives in [`api/openapi.yaml`](api/openapi.yaml).
 
-The contract currently covers health checks, playback synchronization, queue reordering, and OPML import/export. CastDock has no application-level authentication yet, so API writes must remain on a trusted network and are protected against cross-origin browser requests.
+The contract covers the browser and native-client APIs, including sessions, library management, playback synchronization, queue reordering, System diagnostics, and OPML import/export. Browser writes retain exact same-origin protection, while native writes identify their client on API routes.
 
 ## Development checks
 
 ```sh
+npm ci --prefix clients/web
+npm --prefix clients/web run check:api
+npm --prefix clients/web run check
+npm --prefix clients/web run test
+npm --prefix clients/web run test:browser
+npm --prefix clients/web run build
 gofmt -w cmd internal migrations api web/embed.go
 go vet ./...
 go test ./...
 go test -race ./...
 ```
+
+The frontend build is required before Go compilation in a clean checkout because the generated bundle is embedded in the binary. For local frontend development, run `npm --prefix clients/web run dev`; its Vite server proxies service routes to the Go backend. See [`clients/web/README.md`](clients/web/README.md).
 
 Run one package or one test with:
 
@@ -133,7 +143,7 @@ go test ./internal/syndication -run '^TestParseOPMLNestedAndDeduplicated$'
 
 Every runtime setting is read from the environment and validated during startup. There are no application config files or runtime CLI flags.
 
-When authentication is enabled, CastDock protects the web UI, Swagger, OPML operations, and JSON API with opaque sessions. `/login`, static assets, and `/healthz` remain public. Session tokens are random, only keyed hashes are stored in SQLite, and unexpired sessions survive backend restarts. Logout revokes the stored session immediately. Changing the username, password, or `CASTDOCK_SESSION_SECRET` invalidates existing sessions; disabling authentication clears them. Keep the secret stable and outside source control, and rotate it when a global logout is required. Generate a suitable value with `openssl rand -base64 48`. The System page reports only whether authentication is enabled and the session lifetime; it never displays credentials or the session secret.
+When authentication is enabled, the SPA shell remains public so it can render Sign In, while protected APIs and Swagger require an opaque session. `/api/session` and `/healthz` remain public. Session tokens are random, only keyed hashes are stored in SQLite, and unexpired sessions survive backend restarts. Signing out through `DELETE /api/session` revokes the stored session immediately. Changing the username, password, or `CASTDOCK_SESSION_SECRET` invalidates existing sessions; disabling authentication clears them. Keep the secret stable and outside source control, and rotate it when a global logout is required. Generate a suitable value with `openssl rand -base64 48`. The System area reports only whether authentication is enabled and the session lifetime; it never displays credentials or the session secret.
 
 Authenticated deployments must set `CASTDOCK_SESSION_SECRET` before upgrading to the persistent-session release. The migration creates an empty session table, so the upgrade itself requires one final login; sessions created afterward survive normal restarts. Restore the database and the matching session secret together when preserving sessions across disaster recovery, or use a new secret to invalidate restored sessions.
 
@@ -143,7 +153,7 @@ At startup, CastDock logs the database migration check, every migration applied 
 
 ## GitHub CI and Docker Hub publishing
 
-`.github/workflows/ci-docker.yml` runs formatting, static analysis, and race-enabled tests before building a `linux/amd64` and `linux/arm64` container. Pull requests build without publishing. Pushes to `main`, `v*` tags, and manually dispatched runs publish to [`rlommers/castdock`](https://hub.docker.com/r/rlommers/castdock).
+`.github/workflows/ci-docker.yml` installs Node.js 24, verifies generated API types, runs frontend checks and Chromium tests, builds the embedded bundle, and then runs Go formatting, static analysis, and race-enabled tests before building a `linux/amd64` and `linux/arm64` container. Pull requests build without publishing. Pushes to `main`, `v*` tags, and manually dispatched runs publish to [`rlommers/castdock`](https://hub.docker.com/r/rlommers/castdock).
 
 Configure these GitHub repository secrets before the first publishing run:
 
@@ -162,12 +172,13 @@ Configure these GitHub repository secrets before the first publishing run:
 | `internal/playback/` | Playback-state validation |
 | `internal/syndication/` | Safe RSS retrieval, parsing, OPML import, and refresh orchestration |
 | `internal/storage/` | SQLite migrations and persistence |
-| `internal/server/` | HTTP routes, middleware, API handlers, and template rendering |
-| `web/` | Embedded templates and browser assets |
+| `internal/server/` | HTTP routes, middleware, API handlers, and SPA delivery |
+| `clients/web/` | React/TypeScript web client source and frontend tests |
+| `web/` | Go embed boundary and ignored generated production bundle |
 | `migrations/` | Embedded, ordered SQLite migrations |
 | `deploy/compose/` | Container image and Compose deployment |
 | `.github/` | CI, Docker Hub publishing, and Dependabot configuration |
-| `clients/` | iOS, Android, and Linux/macOS CLI clients that consume the HTTP API |
+| `clients/` | Web, iOS, Android, and Linux/macOS clients that consume the HTTP API |
 
 ## License
 

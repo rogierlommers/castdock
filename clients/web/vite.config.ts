@@ -4,6 +4,13 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   plugins: [react()],
+  server: {
+    proxy: {
+      "/api": "http://127.0.0.1:8080",
+      "/healthz": "http://127.0.0.1:8080",
+      "/swagger": "http://127.0.0.1:8080",
+    },
+  },
   build: {
     outDir: "../../web/dist",
     emptyOutDir: true,

@@ -23,6 +23,34 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: clients/web/package-lock.json
+
+      - name: Install web dependencies
+        run: npm ci --prefix clients/web
+
+      - name: Check generated API types
+        run: npm --prefix clients/web run check:api
+
+      - name: Check web client
+        run: npm --prefix clients/web run check
+
+      - name: Test web client
+        run: npm --prefix clients/web run test
+
+      - name: Install Chromium
+        run: npm exec --prefix clients/web -- playwright install --with-deps chromium
+
+      - name: Test web client in Chromium
+        run: npm --prefix clients/web run test:browser
+
+      - name: Build embedded web client
+        run: npm --prefix clients/web run build
+
       - name: Verify formatting
         run: test -z "$(gofmt -l cmd internal migrations api web/embed.go)"
 
@@ -30,6 +58,9 @@ jobs:
         run: go vet ./...
 
       - name: Run tests
+        run: go test ./...
+
+      - name: Run race tests
         run: go test -race ./...
 
   container:

@@ -34,20 +34,6 @@ paths:
                 example: "ok\n"
         "503":
           description: Database is unavailable
-  /system/network-events/stream:
-    get:
-      tags: [System]
-      summary: Stream recent client network event snapshots
-      operationId: streamNetworkEvents
-      responses:
-        "200":
-          description: Server-Sent Events stream containing newest-first snapshots
-          content:
-            text/event-stream:
-              schema:
-                type: string
-        "303":
-          description: Authentication required; redirects to login
   /api/history:
     get:
       tags: [History]
@@ -108,42 +94,6 @@ paths:
             text/plain:
               schema:
                 type: string
-  /login:
-    get:
-      security: []
-      tags: [System]
-      summary: Render the login form
-      operationId: getLogin
-      responses:
-        "200":
-          description: HTML login form
-        "303":
-          description: Authentication is disabled or the request already has a valid session
-    post:
-      security: []
-      tags: [System]
-      summary: Authenticate and create a session
-      operationId: login
-      requestBody:
-        required: true
-        content:
-          application/x-www-form-urlencoded:
-            schema:
-              type: object
-              required: [username, password]
-              properties:
-                username:
-                  type: string
-                password:
-                  type: string
-                  format: password
-                next:
-                  type: string
-      responses:
-        "303":
-          description: Login succeeded; session cookie set
-        "401":
-          description: Invalid credentials
   /api/session:
     get:
       security: []
@@ -163,7 +113,7 @@ paths:
     post:
       security: []
       tags: [System]
-      summary: Create a native-client session
+      summary: Create an authenticated session
       operationId: createAPISession
       parameters:
         - $ref: "#/components/parameters/ClientHeader"
@@ -191,21 +141,13 @@ paths:
     delete:
       security: []
       tags: [System]
-      summary: Revoke a native-client session
+      summary: Revoke an authenticated session
       operationId: deleteAPISession
       parameters:
         - $ref: "#/components/parameters/ClientHeader"
       responses:
         "204":
           description: Session revoked
-  /logout:
-    post:
-      tags: [System]
-      summary: Revoke the current session
-      operationId: logout
-      responses:
-        "303":
-          description: Session revoked and cookie cleared
   /api/home:
     get:
       tags: [Queue]
@@ -547,32 +489,6 @@ paths:
           description: Feed not found
         "500":
           description: Internal server error
-  /episodes/{id}/played:
-    post:
-      tags: [Playback]
-      summary: Mark an episode as played and archive it
-      description: Marks playback completed. If the episode is queued, it is removed and the remaining queue is compacted.
-      operationId: markEpisodePlayed
-      parameters:
-        - $ref: "#/components/parameters/EpisodeID"
-      requestBody:
-        content:
-          application/x-www-form-urlencoded:
-            schema:
-              type: object
-              properties:
-                return_to:
-                  type: string
-                  description: Local path used after the state change
-      responses:
-        "303":
-          description: Episode marked played; redirects to the requested local page
-        "403":
-          description: Cross-origin write rejected
-        "404":
-          description: Episode not found
-        "500":
-          description: Internal server error
   /api/queue/reorder:
     post:
       tags: [Queue]
@@ -662,78 +578,6 @@ paths:
           $ref: "#/components/responses/UnauthorizedAPIError"
         "500":
           $ref: "#/components/responses/InternalAPIError"
-  /library/import:
-    post:
-      tags: [Subscriptions]
-      summary: Import subscriptions from OPML
-      operationId: importOPML
-      requestBody:
-        required: true
-        content:
-          multipart/form-data:
-            schema:
-              type: object
-              required: [opml]
-              properties:
-                opml:
-                  type: string
-                  format: binary
-      responses:
-        "303":
-          description: Import completed or validation failed; redirects to Library with a result message
-        "403":
-          description: Cross-origin write rejected
-  /library/export.opml:
-    get:
-      tags: [Subscriptions]
-      summary: Export all subscriptions as OPML 2.0
-      operationId: exportOPML
-      responses:
-        "200":
-          description: OPML subscription document
-          headers:
-            Content-Disposition:
-              schema:
-                type: string
-          content:
-            text/x-opml:
-              schema:
-                type: string
-                format: binary
-        "500":
-          description: Internal server error
-  /feeds/{id}/playback-options:
-    post:
-      tags: [Playback]
-      summary: Update subscription-level playback options
-      description: Sets the playback speed automatically applied to every episode from this subscription.
-      operationId: updateFeedPlaybackOptions
-      parameters:
-        - $ref: "#/components/parameters/FeedID"
-      requestBody:
-        required: true
-        content:
-          application/x-www-form-urlencoded:
-            schema:
-              type: object
-              required: [playback_speed]
-              properties:
-                playback_speed:
-                  type: number
-                  format: double
-                  minimum: 0.5
-                  maximum: 3.0
-      responses:
-        "303":
-          description: Options saved; redirects to the feed page
-        "400":
-          description: Playback speed is invalid or outside the supported range
-        "403":
-          description: Cross-origin write rejected
-        "404":
-          description: Feed not found
-        "500":
-          description: Internal server error
 components:
   securitySchemes:
     cookieAuth:

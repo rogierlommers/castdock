@@ -2,13 +2,17 @@
 
 ## Current State
 
-- The Go web app and native SwiftUI iOS MVP are runnable. Android and Linux/macOS CLI clients remain scaffolds under `clients/`.
-- The initial product is a single-user, self-hosted podcast library: it ingests external RSS feeds, tracks playback, serves a Go-rendered web UI, and exposes contracts for future native and CLI clients.
+- The Go service, React web client, and native SwiftUI iOS MVP are runnable. Android and Linux/macOS CLI clients remain scaffolds under `clients/`.
+- The initial product is a single-user, self-hosted podcast library: it ingests external RSS feeds, tracks playback, serves an embedded React SPA, and exposes contracts for native and CLI clients.
 - The deployment baseline is one Go service with SQLite under Docker Compose. Treat changes to those choices as architecture decisions, not incidental implementation details.
 
 ## Commands
 
 - Format: `gofmt -w cmd internal migrations web/embed.go`
+- Web install: `npm ci --prefix clients/web`
+- Web checks: `npm --prefix clients/web run check:api`; `npm --prefix clients/web run check`; `npm --prefix clients/web run test`; `npm --prefix clients/web run test:browser`
+- Web build: `npm --prefix clients/web run build` (required before Go compilation from a clean checkout)
+- Web development: `npm --prefix clients/web run dev` with the Go backend listening on `127.0.0.1:8080`
 - Static checks: `go vet ./...`
 - Tests: `go test ./...`; race checks: `go test -race ./...`
 - Focused package/test: `go test ./internal/syndication` or `go test ./internal/syndication -run '^TestName$'`
@@ -16,7 +20,7 @@
 - Validate Compose: `docker compose --env-file .env -f deploy/compose/compose.yaml config`
 - Build iOS: `xcodebuild -project clients/ios/CastDock.xcodeproj -scheme CastDock -sdk iphonesimulator -destination 'platform=iOS Simulator,name=iPhone 18 Pro' build`
 - Test iOS: `xcodebuild -project clients/ios/CastDock.xcodeproj -scheme CastDock -destination 'platform=iOS Simulator,name=iPhone 18 Pro' test`
-- Keep this order for final verification: format, vet, tests, race tests, then Compose validation when Docker is available.
+- Keep this order for final verification: web install, API freshness, web check, web tests, browser tests, web build, format, vet, tests, race tests, then Compose validation when Docker is available.
 
 ## Boundaries
 
@@ -24,8 +28,9 @@
 - `internal/podcast/` and `internal/playback/` own domain rules. They must not import HTTP, SQLite, RSS parser, Docker, or Apple-framework concerns.
 - `internal/syndication/` owns external feed retrieval, parsing, normalization, and refresh scheduling. It may depend on domain contracts; domain packages must not depend on it.
 - `internal/storage/` implements persistence and owns SQLite-specific code. Do not expose SQL rows or migration details to domain or client code.
-- `internal/server/` owns HTTP transport, API handlers, middleware, and web delivery. Keep business rules out of handlers.
-- `web/` belongs to the Go service and is shipped with it; it is not a separate Node application.
+- `internal/server/` owns HTTP transport, API handlers, middleware, and embedded SPA delivery. Keep business rules out of handlers.
+- `clients/web/` owns the React/TypeScript web client. It consumes only HTTP API contracts and builds to ignored `web/dist`.
+- `web/` is the Go embed boundary for the completed production bundle. Production remains one Go binary and has no Node runtime or separate frontend service.
 - Everything under `clients/` communicates through the service API. Clients must not depend on the SQLite schema or duplicate server-owned feed, playback, inbox, archive, or queue rules.
 - The iOS app stores server URL and optional credentials only in Keychain, uses opaque API session cookies, and sends `X-CastDock-Client: ios` on native writes that lack browser Origin metadata.
 - `migrations/` is the ordered history of persistent-schema changes. Never edit an applied migration; add a new one.
@@ -33,7 +38,7 @@
 - `api/openapi.yaml` is the published HTTP contract. Update it with every documented route, request, response, or compatibility change; `/swagger/` must remain self-hosted.
 - Access logs are opt-in through `CASTDOCK_ACCESS_LOG_ENABLED`; do not put per-request noise back under the general debug level. Migration progress and summaries are ordinary startup logs, with already-applied files visible at debug level.
 - The System page uses an explicit configuration allow-list. Never enumerate environment variables or reflect configuration generically; future settings may contain secrets.
-- Authentication is optional only when both credential variables are empty. Never log or render credentials; sessions are opaque, in-memory, HttpOnly, SameSite cookies, and `/healthz` plus login static assets remain public.
+- Authentication is optional only when both credential variables are empty. Never log or render credentials; sessions are opaque, persistent hashed records delivered through HttpOnly, SameSite cookies. The SPA shell, `/api/session`, and `/healthz` remain public so Sign In can render; protected data APIs and Swagger remain Go-enforced.
 
 ## Safety and Operations
 
@@ -49,9 +54,9 @@
 - Episode lifecycle is server-owned: initial feed history and existing migrated rows are `archived`, episodes discovered on later refreshes are `inbox`, and user-selected episodes are `queued`. Feed upserts must preserve an existing episode's state.
 - Queue positions are unique and contiguous. Append, reorder, removal, and completed-playback transitions must remain transactional; completing a queued episode archives it and advances the web player.
 - Marking an episode as played writes completed playback state and archives it in the same transaction; queued episodes must also compact the remaining queue.
-- Up Next is managed on the landing page; `/up-next` is only a compatibility redirect. Drag-and-drop persists through `POST /queue/reorder`, while up/down forms remain the accessible touch and keyboard fallback.
+- Up Next is managed in Listen. Pointer and keyboard reordering persist through `POST /api/queue/reorder`; queue rules and positions remain server-owned.
 - Full-library refreshes are application-owned background work, never request-owned. Manual and scheduled runs share a single-flight guard, shutdown waits for cancellation to settle, and `context.Canceled` must not be persisted as a feed error.
 - Audio comes directly from publisher enclosure URLs. Do not add proxying or downloads without revisiting storage, range requests, SSRF, and backup behavior.
 - Feed requests reject private, loopback, link-local, and carrier-grade NAT destinations by default, including after DNS resolution and redirects. `CASTDOCK_ALLOW_PRIVATE_FEEDS=true` is an explicit opt-out.
 - Browser writes accept `same-origin` fetch metadata directly, reject `cross-site`, and require an exact Origin/Referer host match for `same-site` or missing metadata. Do not treat sibling subdomains as trusted merely because they are same-site.
-- Episode show notes keep a sanitized HTML representation plus plain text for search/fallback. Sanitize publisher markup during ingestion and again at the rendering boundary; never cast raw or merely persisted markup to trusted template HTML.
+- Episode show notes keep a sanitized HTML representation plus plain text for search/fallback. Sanitize publisher markup during ingestion and again in the client immediately before rendering; never trust merely persisted markup.

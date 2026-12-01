@@ -21,9 +21,14 @@ func TestOpenAPIDocumentIsValidYAMLAndCoversJSONEndpoints(t *testing.T) {
 	if document.OpenAPI != "3.0.3" {
 		t.Fatalf("openapi = %q", document.OpenAPI)
 	}
-	for _, path := range []string{"/healthz", "/system/network-events/stream", "/login", "/logout", "/api/session", "/api/home", "/api/episodes/{id}", "/api/episodes/{id}/queue", "/api/episodes/{id}/archive", "/api/episodes/{id}/played", "/api/episodes/{id}/playback", "/api/feeds/{id}/playback-options", "/episodes/{id}/played", "/api/queue/reorder", "/feeds/{id}/playback-options", "/library/import", "/library/export.opml"} {
+	for _, path := range []string{"/healthz", "/api/session", "/api/home", "/api/episodes/{id}", "/api/episodes/{id}/queue", "/api/episodes/{id}/archive", "/api/episodes/{id}/played", "/api/episodes/{id}/playback", "/api/feeds/{id}/playback-options", "/api/queue/reorder", "/api/library/import", "/api/library/export.opml", "/api/system/network-events/stream"} {
 		if _, ok := document.Paths[path]; !ok {
 			t.Errorf("OpenAPI document missing %s", path)
+		}
+	}
+	for _, path := range []string{"/login", "/logout", "/episodes/{id}/played", "/feeds/{id}/playback-options", "/library/import", "/library/export.opml", "/system/network-events/stream"} {
+		if _, ok := document.Paths[path]; ok {
+			t.Errorf("OpenAPI document still publishes removed route %s", path)
 		}
 	}
 }

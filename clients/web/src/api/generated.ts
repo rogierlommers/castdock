@@ -21,23 +21,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/system/network-events/stream": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Stream recent client network event snapshots */
-        get: operations["streamNetworkEvents"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/history": {
         parameters: {
             query?: never;
@@ -98,24 +81,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/login": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Render the login form */
-        get: operations["getLogin"];
-        put?: never;
-        /** Authenticate and create a session */
-        post: operations["login"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/session": {
         parameters: {
             query?: never;
@@ -129,27 +94,10 @@ export interface paths {
          */
         get: operations["getAPISession"];
         put?: never;
-        /** Create a native-client session */
+        /** Create an authenticated session */
         post: operations["createAPISession"];
-        /** Revoke a native-client session */
+        /** Revoke an authenticated session */
         delete: operations["deleteAPISession"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/logout": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Revoke the current session */
-        post: operations["logout"];
-        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -386,26 +334,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/episodes/{id}/played": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Mark an episode as played and archive it
-         * @description Marks playback completed. If the episode is queued, it is removed and the remaining queue is compacted.
-         */
-        post: operations["markEpisodePlayed"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/queue/reorder": {
         parameters: {
             query?: never;
@@ -451,60 +379,6 @@ export interface paths {
         get: operations["exportOPMLAPI"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/library/import": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Import subscriptions from OPML */
-        post: operations["importOPML"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/library/export.opml": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Export all subscriptions as OPML 2.0 */
-        get: operations["exportOPML"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/feeds/{id}/playback-options": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Update subscription-level playback options
-         * @description Sets the playback speed automatically applied to every episode from this subscription.
-         */
-        post: operations["updateFeedPlaybackOptions"];
         delete?: never;
         options?: never;
         head?: never;
@@ -777,33 +651,6 @@ export interface operations {
             };
         };
     };
-    streamNetworkEvents: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Server-Sent Events stream containing newest-first snapshots */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/event-stream": string;
-                };
-            };
-            /** @description Authentication required; redirects to login */
-            303: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     getPlayHistory: {
         parameters: {
             query?: never;
@@ -876,65 +723,6 @@ export interface operations {
                     "application/json": components["schemas"]["APIError"];
                     "text/plain": string;
                 };
-            };
-        };
-    };
-    getLogin: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description HTML login form */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Authentication is disabled or the request already has a valid session */
-            303: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    login: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/x-www-form-urlencoded": {
-                    username: string;
-                    /** Format: password */
-                    password: string;
-                    next?: string;
-                };
-            };
-        };
-        responses: {
-            /** @description Login succeeded; session cookie set */
-            303: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Invalid credentials */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
         };
     };
@@ -1022,24 +810,6 @@ export interface operations {
         responses: {
             /** @description Session revoked */
             204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    logout: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Session revoked and cookie cleared */
-            303: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1560,55 +1330,6 @@ export interface operations {
             };
         };
     };
-    markEpisodePlayed: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Numeric episode ID */
-                id: components["parameters"]["EpisodeID"];
-            };
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/x-www-form-urlencoded": {
-                    /** @description Local path used after the state change */
-                    return_to?: string;
-                };
-            };
-        };
-        responses: {
-            /** @description Episode marked played; redirects to the requested local page */
-            303: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Cross-origin write rejected */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Episode not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Internal server error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     reorderQueue: {
         parameters: {
             query?: never;
@@ -1727,122 +1448,6 @@ export interface operations {
             };
             401: components["responses"]["UnauthorizedAPIError"];
             500: components["responses"]["InternalAPIError"];
-        };
-    };
-    importOPML: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "multipart/form-data": {
-                    /** Format: binary */
-                    opml: string;
-                };
-            };
-        };
-        responses: {
-            /** @description Import completed or validation failed; redirects to Library with a result message */
-            303: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Cross-origin write rejected */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    exportOPML: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OPML subscription document */
-            200: {
-                headers: {
-                    "Content-Disposition"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/x-opml": string;
-                };
-            };
-            /** @description Internal server error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    updateFeedPlaybackOptions: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Numeric feed ID */
-                id: components["parameters"]["FeedID"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/x-www-form-urlencoded": {
-                    /** Format: double */
-                    playback_speed: number;
-                };
-            };
-        };
-        responses: {
-            /** @description Options saved; redirects to the feed page */
-            303: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Playback speed is invalid or outside the supported range */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Cross-origin write rejected */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Feed not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Internal server error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
         };
     };
 }
