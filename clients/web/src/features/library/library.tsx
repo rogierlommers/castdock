@@ -1,7 +1,8 @@
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 
+import { coordinateAuthoritativeRefresh } from "../../api/authoritativeRefresh";
 import { APIClientError, apiRequest, type APIPath } from "../../api/client";
 import type { components } from "../../api/generated";
 import { EpisodeRow, type EpisodeAction } from "../../components/EpisodeRow";
@@ -20,9 +21,14 @@ export function errorMessage(error: unknown, fallback: string) {
 }
 
 export async function refreshLibraryQueries(queryClient: QueryClient, episodeId?: number) {
+  return coordinateAuthoritativeRefresh(queryClient, () => refreshLibraryQueriesRaw(queryClient, episodeId));
+}
+
+async function refreshLibraryQueriesRaw(queryClient: QueryClient, episodeId?: number) {
   const keys: (readonly unknown[])[] = [["feeds"], ["feed"], ["recent"], ["archive"], ["history"], ["home"]];
   if (episodeId !== undefined) keys.push(["episode", episodeId]);
-  await Promise.all(keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })));
+  await Promise.all(keys.map((queryKey) => queryClient.invalidateQueries({ queryKey, refetchType: "none" })));
+  await Promise.all(keys.map((queryKey) => queryClient.refetchQueries({ queryKey, type: "active" }, { cancelRefetch: true })));
 }
 
 export function usePageParameter() {
@@ -90,46 +96,54 @@ export function LibraryEpisodeList({
 }) {
   const queryClient = useQueryClient();
   const player = usePlayer();
-  const [pendingEpisodeId, setPendingEpisodeId] = useState<number>();
+  const [pendingEpisodeIds, setPendingEpisodeIds] = useState<Set<number>>(() => new Set());
+  const pendingEpisodeIdsRef = useRef(new Set<number>());
+  const latestMutation = useRef(0);
 
-  async function mutate(label: string, episode: Episode, operation: () => Promise<void>) {
+  async function mutate(label: string, episode: Episode, operation: () => Promise<void>, refreshAfter = true) {
+    if (pendingEpisodeIdsRef.current.has(episode.id)) return;
+    pendingEpisodeIdsRef.current.add(episode.id);
+    setPendingEpisodeIds((current) => new Set(current).add(episode.id));
+    const mutationToken = ++latestMutation.current;
     setStatus(`${label}…`);
-    setPendingEpisodeId(episode.id);
     try {
       await operation();
-      setStatus(`${label} completed.`);
+      if (latestMutation.current === mutationToken) setStatus(`${label} completed.`);
     } catch (error) {
-      setStatus(errorMessage(error, `${label} couldn’t be completed.`));
+      if (latestMutation.current === mutationToken) setStatus(errorMessage(error, `${label} couldn’t be completed.`));
     } finally {
-      try { await refreshLibraryQueries(queryClient, episode.id); }
-      finally { setPendingEpisodeId(undefined); }
+      try { if (refreshAfter) await refreshLibraryQueries(queryClient, episode.id); }
+      finally {
+        pendingEpisodeIdsRef.current.delete(episode.id);
+        setPendingEpisodeIds((current) => {
+          const next = new Set(current);
+          next.delete(episode.id);
+          return next;
+        });
+      }
     }
   }
 
   function actions(episode: Episode): EpisodeAction[] {
+    const pending = pendingEpisodeIds.has(episode.id);
     const result: EpisodeAction[] = [
-      { label: "Play", disabled: pendingEpisodeId === episode.id, onAction: () => void player.loadEpisode(episode.id, true) },
+      { label: "Play", onAction: () => void player.loadEpisode(episode.id, true) },
     ];
     if (episode.state === "queued") {
-      result.push({ label: "Remove from Up Next", disabled: pendingEpisodeId === episode.id, onAction: () => void mutate("Remove from Up Next", episode, () => apiRequest<void>(episodePath(episode.id, "archive"), { method: "POST" })) });
+      result.push({ label: "Remove from Up Next", disabled: pending, onAction: () => void mutate("Remove from Up Next", episode, () => apiRequest<void>(episodePath(episode.id, "archive"), { method: "POST" })) });
     } else {
-      result.push({ label: "Add to Up Next", disabled: pendingEpisodeId === episode.id, onAction: () => void mutate("Add to Up Next", episode, () => apiRequest<void>(episodePath(episode.id, "queue"), { method: "POST" })) });
+      result.push({ label: "Add to Up Next", disabled: pending, onAction: () => void mutate("Add to Up Next", episode, () => apiRequest<void>(episodePath(episode.id, "queue"), { method: "POST" })) });
     }
     if (archiveEnabled && episode.state === "inbox") {
-      result.push({ label: "Archive", disabled: pendingEpisodeId === episode.id, onAction: () => void mutate("Archive", episode, () => apiRequest<void>(episodePath(episode.id, "archive"), { method: "POST" })) });
+      result.push({ label: "Archive", disabled: pending, onAction: () => void mutate("Archive", episode, () => apiRequest<void>(episodePath(episode.id, "archive"), { method: "POST" })) });
     }
     if (!episode.completed) {
       result.push({
         label: "Mark as played",
-        disabled: pendingEpisodeId === episode.id,
+        disabled: pending,
         onAction: () => {
           if (player.episode?.id === episode.id) {
-            setPendingEpisodeId(episode.id);
-            setStatus("Mark as played…");
-            void player.markPlayed().then(() => refreshLibraryQueries(queryClient, episode.id)).finally(() => {
-              setStatus("");
-              setPendingEpisodeId(undefined);
-            });
+            void mutate("Mark as played", episode, player.markPlayed, false);
           } else {
             void mutate("Mark as played", episode, () => apiRequest<void>(episodePath(episode.id, "played"), { method: "POST" }));
           }

@@ -14,11 +14,11 @@ export function ArchivePage() {
   const [status, setStatus] = useState("");
   const archive = useQuery({
     queryKey: ["archive", query, page],
-    queryFn: () => {
+    queryFn: ({ signal }) => {
       const params = new URLSearchParams();
       if (query) params.set("q", query);
       params.set("page", String(page));
-      return apiRequest<EpisodePage>(`/api/episodes/archive?${params.toString()}` as "/api/episodes/archive");
+      return apiRequest<EpisodePage>(`/api/episodes/archive?${params.toString()}` as "/api/episodes/archive", { signal });
     },
   });
 

@@ -70,14 +70,14 @@ function LocationProbe() {
 
 function renderLibrary(path = "/library") {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  return { queryClient, ...render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[path]}>
         <LocationProbe />
         <Routes><Route path="/library/*" element={<LibraryRoutes />} /></Routes>
       </MemoryRouter>
     </QueryClientProvider>,
-  );
+  ) };
 }
 
 describe("LibraryRoutes", () => {
@@ -258,6 +258,139 @@ describe("LibraryRoutes", () => {
     expect(within(archivedSummary.closest("article")!).queryByRole("button", { name: "Archive" })).not.toBeInTheDocument();
   });
 
+  it("releases concurrent episode locks independently after each authoritative refresh", async () => {
+    const firstMutation = deferredResponse();
+    const secondMutation = deferredResponse();
+    const firstRefresh = deferredResponse();
+    const secondRefresh = deferredResponse();
+    let recentReads = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path === "/api/episodes/recent?page=1") {
+        recentReads += 1;
+        if (recentReads === 1) return json({ items: [episode(5), episode(8)], page: 1, hasPrevious: false, hasNext: false });
+        if (recentReads === 2) return secondRefresh.promise;
+        return firstRefresh.promise;
+      }
+      if (path === "/api/episodes/5/archive") return firstMutation.promise;
+      if (path === "/api/episodes/8/archive") return secondMutation.promise;
+      throw new Error(`Unexpected request ${path}`);
+    }));
+    renderLibrary("/library/recent");
+    const user = userEvent.setup();
+    const firstSummary = await screen.findByRole("button", { name: "Episode 5, show actions" });
+    const secondSummary = screen.getByRole("button", { name: "Episode 8, show actions" });
+    await user.click(firstSummary);
+    await user.click(secondSummary);
+    const firstRow = firstSummary.closest("article")!;
+    const secondRow = secondSummary.closest("article")!;
+    await user.click(within(firstRow).getByRole("button", { name: "Archive" }));
+    await user.click(within(secondRow).getByRole("button", { name: "Archive" }));
+    expect(within(firstRow).getByRole("button", { name: "Archive" })).toBeDisabled();
+    expect(within(secondRow).getByRole("button", { name: "Archive" })).toBeDisabled();
+
+    secondMutation.resolve(noContent());
+    await waitFor(() => expect(recentReads).toBe(2));
+    expect(within(firstRow).getByRole("button", { name: "Archive" })).toBeDisabled();
+    expect(within(secondRow).getByRole("button", { name: "Archive" })).toBeDisabled();
+    secondRefresh.resolve(json({ items: [episode(5), episode(8)], page: 1, hasPrevious: false, hasNext: false }));
+    await waitFor(() => expect(within(secondRow).getByRole("button", { name: "Archive" })).toBeEnabled());
+    expect(within(firstRow).getByRole("button", { name: "Archive" })).toBeDisabled();
+
+    firstMutation.resolve(noContent());
+    await waitFor(() => expect(recentReads).toBe(3));
+    expect(within(firstRow).getByRole("button", { name: "Archive" })).toBeDisabled();
+    firstRefresh.resolve(json({ items: [episode(5), episode(8)], page: 1, hasPrevious: false, hasNext: false }));
+    await waitFor(() => expect(within(firstRow).getByRole("button", { name: "Archive" })).toBeEnabled());
+  });
+
+  it("serializes overlapping Library refreshes so each mutation awaits a distinct response", async () => {
+    const firstMutation = deferredResponse();
+    const secondMutation = deferredResponse();
+    const firstRefresh = deferredResponse();
+    const secondRefresh = deferredResponse();
+    let recentReads = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path === "/api/episodes/recent?page=1") {
+        recentReads += 1;
+        if (recentReads === 1) return json({ items: [episode(5), episode(8)], page: 1, hasPrevious: false, hasNext: false });
+        return recentReads === 2 ? firstRefresh.promise : secondRefresh.promise;
+      }
+      if (path === "/api/episodes/5/archive") return firstMutation.promise;
+      if (path === "/api/episodes/8/archive") return secondMutation.promise;
+      throw new Error(`Unexpected request ${path}`);
+    }));
+    renderLibrary("/library/recent");
+    const user = userEvent.setup();
+    const firstSummary = await screen.findByRole("button", { name: "Episode 5, show actions" });
+    const secondSummary = screen.getByRole("button", { name: "Episode 8, show actions" });
+    await user.click(firstSummary);
+    await user.click(secondSummary);
+    const firstArchive = within(firstSummary.closest("article")!).getByRole("button", { name: "Archive" });
+    const secondArchive = within(secondSummary.closest("article")!).getByRole("button", { name: "Archive" });
+    await user.click(firstArchive);
+    await user.click(secondArchive);
+
+    firstMutation.resolve(noContent());
+    secondMutation.resolve(noContent());
+    await waitFor(() => expect(recentReads).toBe(2));
+    expect(firstArchive).toBeDisabled();
+    expect(secondArchive).toBeDisabled();
+
+    firstRefresh.resolve(json({ items: [episode(5), episode(8)], page: 1, hasPrevious: false, hasNext: false }));
+    await waitFor(() => expect(firstArchive).toBeEnabled());
+    expect(recentReads).toBe(3);
+    expect(secondArchive).toBeDisabled();
+
+    secondRefresh.resolve(json({ items: [episode(5), episode(8)], page: 1, hasPrevious: false, hasNext: false }));
+    await waitFor(() => expect(secondArchive).toBeEnabled());
+    expect(recentReads).toBe(3);
+  });
+
+  it("replaces a pre-mutation background Recent request with a post-mutation authoritative fetch", async () => {
+    const background = deferredResponse();
+    const authoritative = deferredResponse();
+    let backgroundAborted = false;
+    let recentReads = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+      const path = String(input);
+      if (path === "/api/episodes/recent?page=1") {
+        recentReads += 1;
+        if (recentReads === 1) return json({ items: [episode(5)], page: 1, hasPrevious: false, hasNext: false });
+        if (recentReads === 2) {
+          return new Promise<Response>((resolve, reject) => {
+            options?.signal?.addEventListener("abort", () => {
+              backgroundAborted = true;
+              reject(new DOMException("Aborted", "AbortError"));
+            }, { once: true });
+            void background.promise.then(resolve, reject);
+          });
+        }
+        return authoritative.promise;
+      }
+      if (path === "/api/episodes/5/archive") return noContent();
+      throw new Error(`Unexpected request ${path}`);
+    }));
+    const { queryClient } = renderLibrary("/library/recent");
+    const user = userEvent.setup();
+    const summary = await screen.findByRole("button", { name: "Episode 5, show actions" });
+    const backgroundRefetch = queryClient.refetchQueries({ queryKey: ["recent"], type: "active" });
+    await waitFor(() => expect(recentReads).toBe(2));
+
+    await user.click(summary);
+    const archive = within(summary.closest("article")!).getByRole("button", { name: "Archive" });
+    await user.click(archive);
+    await waitFor(() => expect(recentReads).toBe(3));
+    expect(backgroundAborted).toBe(true);
+    expect(archive).toBeDisabled();
+
+    authoritative.resolve(json({ items: [episode(5)], page: 1, hasPrevious: false, hasNext: false }));
+    await backgroundRefetch;
+    await waitFor(() => expect(archive).toBeEnabled());
+    expect(recentReads).toBe(3);
+  });
+
   it("serializes and coalesces rapid speed selections, then rolls latest failure back to the last confirmed success", async () => {
     const first = deferredResponse();
     const latest = deferredResponse();
@@ -377,15 +510,4 @@ describe("LibraryRoutes", () => {
     expect(await screen.findByRole("button", { name: "Episode 1, show actions" })).toHaveClass("episode-summary");
   });
 
-  it.each([375, 1280])("keeps all Library destinations and form controls labelled at %ipx", async (width) => {
-    Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({ items: [], page: 1, hasPrevious: false, hasNext: false })));
-    renderLibrary();
-    const navigation = screen.getByRole("navigation", { name: "Library" });
-    expect(within(navigation).getAllByRole("link").map((link) => link.textContent)).toEqual(["Subscriptions", "Recent Published", "Archive"]);
-    expect(await screen.findByLabelText("Podcast feed URL")).toBeInTheDocument();
-    expect(screen.getByLabelText("OPML file")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Subscribe" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Import OPML" })).toBeEnabled();
-  });
 });

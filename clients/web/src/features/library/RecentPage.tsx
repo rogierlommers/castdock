@@ -8,7 +8,7 @@ import { type EpisodePage, LibraryEpisodeList, MutationStatus, Pagination, usePa
 export function RecentPage() {
   const page = usePageParameter();
   const [status, setStatus] = useState("");
-  const recent = useQuery({ queryKey: ["recent", page], queryFn: () => apiRequest<EpisodePage>(`/api/episodes/recent?page=${page}` as "/api/episodes/recent") });
+  const recent = useQuery({ queryKey: ["recent", page], queryFn: ({ signal }) => apiRequest<EpisodePage>(`/api/episodes/recent?page=${page}` as "/api/episodes/recent", { signal }) });
   return (
     <div className="library-content">
       <header><p className="eyebrow">Across your library</p><h1 id="library-heading" tabIndex={-1}>Recent Published</h1><p>Every episode, ordered from newest to oldest.</p></header>

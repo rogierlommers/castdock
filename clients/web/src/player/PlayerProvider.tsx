@@ -10,6 +10,7 @@ import {
   useState,
 } from "react";
 
+import { coordinateAuthoritativeRefresh } from "../api/authoritativeRefresh";
 import { apiRequest, type APIPath } from "../api/client";
 import type { components } from "../api/generated";
 import { registerAuthCleanup } from "../auth/AuthProvider";
@@ -95,7 +96,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const homeQuery = useQuery({
     queryKey: ["home"],
-    queryFn: () => apiRequest<Home>("/api/home"),
+    queryFn: ({ signal }) => apiRequest<Home>("/api/home", { signal }),
   });
 
   const cancelCompletion = useCallback(() => {
@@ -645,6 +646,15 @@ async function refreshPlayerQueries(
   signal?: AbortSignal,
   shouldApply: () => boolean = () => true,
 ): Promise<Home | undefined> {
+  return coordinateAuthoritativeRefresh(queryClient, () => refreshPlayerQueriesRaw(queryClient, episodeId, signal, shouldApply));
+}
+
+async function refreshPlayerQueriesRaw(
+  queryClient: ReturnType<typeof useQueryClient>,
+  episodeId?: number,
+  signal?: AbortSignal,
+  shouldApply: () => boolean = () => true,
+): Promise<Home | undefined> {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: ["home"], refetchType: "none" }),
     episodeId === undefined ? Promise.resolve() : queryClient.invalidateQueries({ queryKey: ["episode", episodeId], refetchType: "none" }),
@@ -654,18 +664,20 @@ async function refreshPlayerQueries(
   if (!shouldApply()) return undefined;
   if (signal === undefined) {
     await Promise.all([
-      queryClient.refetchQueries({ queryKey: ["home"], type: "active" }),
-      queryClient.refetchQueries({ queryKey: ["feeds"], type: "active" }),
-      queryClient.refetchQueries({ queryKey: ["feed"], type: "active" }),
+      queryClient.refetchQueries({ queryKey: ["home"], type: "active" }, { cancelRefetch: true }),
+      queryClient.refetchQueries({ queryKey: ["feeds"], type: "active" }, { cancelRefetch: true }),
+      queryClient.refetchQueries({ queryKey: ["feed"], type: "active" }, { cancelRefetch: true }),
     ]);
     return shouldApply() ? queryClient.getQueryData<Home>(["home"]) : undefined;
   }
+  await queryClient.cancelQueries({ queryKey: ["home"] });
+  if (!shouldApply()) return undefined;
   const home = await apiRequest<Home>("/api/home", { signal });
   if (!shouldApply()) return undefined;
   queryClient.setQueryData(["home"], home);
   await Promise.all([
-    queryClient.refetchQueries({ queryKey: ["feeds"], type: "active" }),
-    queryClient.refetchQueries({ queryKey: ["feed"], type: "active" }),
+    queryClient.refetchQueries({ queryKey: ["feeds"], type: "active" }, { cancelRefetch: true }),
+    queryClient.refetchQueries({ queryKey: ["feed"], type: "active" }, { cancelRefetch: true }),
   ]);
   return shouldApply() ? home : undefined;
 }

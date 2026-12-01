@@ -11,7 +11,7 @@ type History = components["schemas"]["History"];
 
 export function HistoryPage() {
   const [status, setStatus] = useState("");
-  const history = useQuery({ queryKey: ["history"], queryFn: () => apiRequest<History>("/api/history") });
+  const history = useQuery({ queryKey: ["history"], queryFn: ({ signal }) => apiRequest<History>("/api/history", { signal }) });
 
   return (
     <div className="history-page">

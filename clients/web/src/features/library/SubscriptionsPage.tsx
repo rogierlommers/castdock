@@ -9,7 +9,7 @@ import { errorMessage, type FeedPage, MutationStatus, refreshLibraryQueries, saf
 
 export function SubscriptionsPage() {
   const queryClient = useQueryClient();
-  const feeds = useQuery({ queryKey: ["feeds"], queryFn: () => apiRequest<FeedPage>("/api/feeds") });
+  const feeds = useQuery({ queryKey: ["feeds"], queryFn: ({ signal }) => apiRequest<FeedPage>("/api/feeds", { signal }) });
   const [status, setStatus] = useState("");
   const [subscribing, setSubscribing] = useState(false);
   const [refreshing, setRefreshing] = useState(false);

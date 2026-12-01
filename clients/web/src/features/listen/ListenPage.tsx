@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type DragEvent } from "react";
+import { useRef, useState, type DragEvent } from "react";
 
+import { coordinateAuthoritativeRefresh } from "../../api/authoritativeRefresh";
 import { apiRequest, type APIPath } from "../../api/client";
 import { Button } from "../../components/Control";
 import { EpisodeRow, type EpisodeAction } from "../../components/EpisodeRow";
@@ -15,25 +16,51 @@ export function ListenPage() {
   const [mutationStatus, setMutationStatus] = useState("");
   const [queueAnnouncement, setQueueAnnouncement] = useState("");
   const [draggedId, setDraggedId] = useState<number>();
-  const home = useQuery({ queryKey: ["home"], queryFn: () => apiRequest<Home>("/api/home") });
+  const [pendingEpisodeIds, setPendingEpisodeIds] = useState<Set<number>>(() => new Set());
+  const pendingEpisodeIdsRef = useRef(new Set<number>());
+  const latestMutation = useRef(0);
+  const home = useQuery({ queryKey: ["home"], queryFn: ({ signal }) => apiRequest<Home>("/api/home", { signal }) });
   const visibleQueue = (home.data?.upNext ?? []).filter((episode) => episode.id !== player.episode?.id);
 
   async function refreshAuthoritative(episodeId?: number) {
     await queryClient.invalidateQueries({ queryKey: ["home"], refetchType: "none" });
-    await queryClient.refetchQueries({ queryKey: ["home"], type: "active" });
+    await queryClient.refetchQueries({ queryKey: ["home"], type: "active" }, { cancelRefetch: true });
     if (episodeId !== undefined) {
       await queryClient.invalidateQueries({ queryKey: ["episode", episodeId], refetchType: "none" });
-      await queryClient.refetchQueries({ queryKey: ["episode", episodeId], type: "active" });
+      await queryClient.refetchQueries({ queryKey: ["episode", episodeId], type: "active" }, { cancelRefetch: true });
     }
   }
 
-  async function mutate(label: string, operation: () => Promise<void>, episodeId?: number) {
+  function enqueueAuthoritativeRefresh(episodeId: number) {
+    return coordinateAuthoritativeRefresh(queryClient, () => refreshAuthoritative(episodeId));
+  }
+
+  async function mutate(label: string, operation: () => Promise<void>, episodeId: number, refreshAfter = true) {
+    if (pendingEpisodeIdsRef.current.has(episodeId)) return false;
+    pendingEpisodeIdsRef.current.add(episodeId);
+    setPendingEpisodeIds((current) => new Set(current).add(episodeId));
+    const mutationToken = ++latestMutation.current;
     setMutationStatus(`${label}…`);
     let succeeded = false;
-    try { await operation(); succeeded = true; setMutationStatus(`${label} completed.`); }
-    catch { setMutationStatus(`${label} couldn’t be completed. Server state was reloaded.`); }
-    try { await refreshAuthoritative(episodeId); }
-    catch { setMutationStatus(`${label} finished, but the latest server state couldn’t be reloaded.`); }
+    try {
+      await operation();
+      succeeded = true;
+      if (latestMutation.current === mutationToken) setMutationStatus(`${label} completed.`);
+    } catch {
+      if (latestMutation.current === mutationToken) setMutationStatus(`${label} couldn’t be completed. Server state was reloaded.`);
+    }
+    try {
+      if (refreshAfter) await enqueueAuthoritativeRefresh(episodeId);
+    } catch {
+      if (latestMutation.current === mutationToken) setMutationStatus(`${label} finished, but the latest server state couldn’t be reloaded.`);
+    } finally {
+      pendingEpisodeIdsRef.current.delete(episodeId);
+      setPendingEpisodeIds((current) => {
+        const next = new Set(current);
+        next.delete(episodeId);
+        return next;
+      });
+    }
     return succeeded;
   }
 
@@ -49,18 +76,20 @@ export function ListenPage() {
   }
 
   function inboxActions(episode: Episode): EpisodeAction[] {
+    const pending = pendingEpisodeIds.has(episode.id);
     return [
       { label: "Play", onAction: () => void player.loadEpisode(episode.id, true) },
-      { label: "To top of queue", onAction: () => void mutate("Queue at top", () => apiRequest<void>(episodePath(episode.id, "queue"), {
+      { label: "To top of queue", disabled: pending, onAction: () => void mutate("Queue at top", () => apiRequest<void>(episodePath(episode.id, "queue"), {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ targetPosition: 1 }),
       }), episode.id) },
-      { label: "To bottom of queue", onAction: () => void mutate("Queue at bottom", () => apiRequest<void>(episodePath(episode.id, "queue"), { method: "POST" }), episode.id) },
-      { label: "Archive", onAction: () => void mutate("Archive", () => apiRequest<void>(episodePath(episode.id, "archive"), { method: "POST" }), episode.id) },
+      { label: "To bottom of queue", disabled: pending, onAction: () => void mutate("Queue at bottom", () => apiRequest<void>(episodePath(episode.id, "queue"), { method: "POST" }), episode.id) },
+      { label: "Archive", disabled: pending, onAction: () => void mutate("Archive", () => apiRequest<void>(episodePath(episode.id, "archive"), { method: "POST" }), episode.id) },
       {
         label: "Mark as played",
+        disabled: pending,
         onAction: () => {
           if (player.episode?.id === episode.id) {
-            void player.markPlayed();
+            void mutate("Mark as played", player.markPlayed, episode.id, false);
           } else {
             void mutate("Mark as played", () => apiRequest<void>(episodePath(episode.id, "played"), { method: "POST" }), episode.id);
           }
@@ -70,10 +99,11 @@ export function ListenPage() {
   }
 
   function queueActions(episode: Episode): EpisodeAction[] {
+    const pending = pendingEpisodeIds.has(episode.id);
     return [
       { label: "Play now", onAction: () => void player.loadEpisode(episode.id, true) },
-      { label: "Archive", onAction: () => void mutate("Archive", () => apiRequest<void>(episodePath(episode.id, "archive"), { method: "POST" }), episode.id) },
-      { label: "Mark as played", onAction: () => void mutate("Mark as played", () => apiRequest<void>(episodePath(episode.id, "played"), { method: "POST" }), episode.id) },
+      { label: "Archive", disabled: pending, onAction: () => void mutate("Archive", () => apiRequest<void>(episodePath(episode.id, "archive"), { method: "POST" }), episode.id) },
+      { label: "Mark as played", disabled: pending, onAction: () => void mutate("Mark as played", () => apiRequest<void>(episodePath(episode.id, "played"), { method: "POST" }), episode.id) },
     ];
   }
 
@@ -93,16 +123,19 @@ export function ListenPage() {
       {mutationStatus && <p className={mutationStatus.includes("couldn’t") ? "form-error" : "secondary-text"} role={mutationStatus.includes("couldn’t") ? "alert" : "status"}>{mutationStatus}</p>}
       <p aria-label="Queue update" className="visually-hidden" role="status">{queueAnnouncement}</p>
       <EpisodeSection empty="Inbox zero" episodes={home.data?.inbox ?? []} label={`Inbox · ${home.data?.inbox.length ?? 0}`} render={(episode) => <EpisodeRow actions={inboxActions(episode)} episode={episode} key={episode.id} />} />
-      <EpisodeSection empty="Nothing queued" episodes={visibleQueue} label={`Up Next · ${visibleQueue.length}`} render={(episode, index) => (
+      <EpisodeSection empty="Nothing queued" episodes={visibleQueue} label={`Up Next · ${visibleQueue.length}`} render={(episode, index) => {
+        const pending = pendingEpisodeIds.has(episode.id);
+        return (
         <EpisodeRow
           actions={queueActions(episode)}
-          drag={{ onDragStart: (event) => { setDraggedId(episode.id); event.dataTransfer.setData("text/plain", String(episode.id)); }, onDragOver: (event) => event.preventDefault(), onDrop: (event) => dropOn(event, index + 1) }}
+          drag={pending ? undefined : { onDragStart: (event) => { setDraggedId(episode.id); event.dataTransfer.setData("text/plain", String(episode.id)); }, onDragOver: (event) => event.preventDefault(), onDrop: (event) => dropOn(event, index + 1) }}
           episode={episode}
           key={episode.id}
-          movement={<><button aria-label={`Move ${episode.title} up`} className="control secondary-button" disabled={index === 0} onClick={() => void reorder(episode, index)} type="button">Move up</button><button aria-label={`Move ${episode.title} down`} className="control secondary-button" disabled={index === visibleQueue.length - 1} onClick={() => void reorder(episode, index + 2)} type="button">Move down</button></>}
+          movement={<><button aria-label={`Move ${episode.title} up`} className="control secondary-button" disabled={pending || index === 0} onClick={() => void reorder(episode, index)} type="button">Move up</button><button aria-label={`Move ${episode.title} down`} className="control secondary-button" disabled={pending || index === visibleQueue.length - 1} onClick={() => void reorder(episode, index + 2)} type="button">Move down</button></>}
           testId={`queue-episode-${episode.id}`}
         />
-      )} />
+        );
+      }} />
     </div>
   );
 }

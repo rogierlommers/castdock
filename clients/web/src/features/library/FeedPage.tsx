@@ -36,7 +36,7 @@ export function FeedPage() {
   }
   const detail = useQuery({
     queryKey: ["feed", id, page],
-    queryFn: () => apiRequest<FeedDetail>(`${feedPath(id)}?page=${page}` as ReturnType<typeof feedPath>),
+    queryFn: ({ signal }) => apiRequest<FeedDetail>(`${feedPath(id)}?page=${page}` as ReturnType<typeof feedPath>, { signal }),
     enabled: Number.isSafeInteger(id) && id > 0,
   });
   useEffect(() => {
