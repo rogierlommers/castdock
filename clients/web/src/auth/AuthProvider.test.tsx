@@ -19,7 +19,7 @@ const jsonResponse = (body: unknown, status = 200) =>
   });
 
 function ProtectedContent() {
-  const { signOut } = useAuth();
+  const { signIn, signOut } = useAuth();
   const queryClient = useQueryClient();
 
   return (
@@ -27,6 +27,7 @@ function ProtectedContent() {
       <p>Protected content</p>
       <button onClick={() => queryClient.setQueryData(["protected"], "private value")}>Seed query</button>
       <button onClick={() => void apiRequest("/api/home").catch(() => undefined)}>Protected request</button>
+      <button onClick={() => void signIn("listener", "correct-password")}>Reauthenticate</button>
       <button onClick={() => void signOut()}>Sign out</button>
     </div>
   );
@@ -142,13 +143,14 @@ describe("AuthProvider", () => {
     expect(password).toHaveValue("");
   });
 
-  it("runs registered cleanup, cancels and clears protected query state on a 401", async () => {
+  it("revalidates a current 401 before clearing protected state", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse({ authenticationEnabled: true, authenticated: true }))
       .mockResolvedValueOnce(
         jsonResponse({ error: { code: "unauthorized", message: "Sign in required." } }, 401),
-      );
+      )
+      .mockResolvedValueOnce(jsonResponse({ authenticationEnabled: true, authenticated: false }));
     vi.stubGlobal("fetch", fetchMock);
     const cleanup = vi.fn();
     const unregister = registerAuthCleanup(cleanup);
@@ -163,6 +165,45 @@ describe("AuthProvider", () => {
     expect(cleanup).toHaveBeenCalledOnce();
     expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
     unregister();
+  });
+
+  it("fails closed when 401 revalidation returns invalid boolean fields", async () => {
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ authenticationEnabled: true, authenticated: true }))
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: "unauthorized", message: "Sign in required." } }, 401),
+      )
+      .mockResolvedValueOnce(jsonResponse({ authenticationEnabled: "true", authenticated: false })));
+    renderAuth();
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Protected request" }));
+
+    expect(await screen.findByRole("form", { name: "Sign in" })).toBeInTheDocument();
+  });
+
+  it("ignores an old invalid revalidation after a newer successful sign-in", async () => {
+    let resolveRevalidation: ((response: Response) => void) | undefined;
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ authenticationEnabled: true, authenticated: true }))
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: "unauthorized", message: "Sign in required." } }, 401),
+      )
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveRevalidation = resolve; }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    renderAuth();
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Protected request" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    await user.click(screen.getByRole("button", { name: "Reauthenticate" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
+    resolveRevalidation?.(jsonResponse({ authenticationEnabled: true, authenticated: false }));
+
+    await waitFor(() => expect(screen.getByText("Protected content")).toBeInTheDocument());
+    expect(screen.queryByRole("form", { name: "Sign in" })).not.toBeInTheDocument();
   });
 
   it("deletes the session, clears protected state, and returns to sign in", async () => {
@@ -183,6 +224,26 @@ describe("AuthProvider", () => {
       "/api/session",
       expect.objectContaining({ method: "DELETE" }),
     );
+  });
+
+  it("clears protected state even when deleting the server session fails", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ authenticationEnabled: true, authenticated: true }))
+      .mockRejectedValueOnce(new Error("connection lost"));
+    vi.stubGlobal("fetch", fetchMock);
+    const cleanup = vi.fn();
+    const unregister = registerAuthCleanup(cleanup);
+    const { queryClient } = renderAuth();
+    queryClient.setQueryData(["protected"], "private value");
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Sign out" }));
+
+    expect(await screen.findByRole("form", { name: "Sign in" })).toBeInTheDocument();
+    expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
+    expect(cleanup).toHaveBeenCalledOnce();
+    unregister();
   });
 
   it("can retry a failed startup session check", async () => {

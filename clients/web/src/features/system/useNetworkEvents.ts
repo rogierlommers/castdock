@@ -37,7 +37,37 @@ export function useNetworkEvents(initialEvents: NetworkEvent[] | undefined) {
     };
     const unregisterCleanup = registerAuthCleanup(close);
 
-    const connect = () => {
+    const scheduleRetry = (retry: () => void) => {
+      if (!active || retryIndex >= RETRY_DELAYS_MS.length) return;
+      const delay = RETRY_DELAYS_MS[retryIndex++];
+      retryTimer = setTimeout(retry, delay);
+    };
+
+    const validateSession = (connectImmediately: boolean) => {
+      if (!active || checkingSession) return;
+      checkingSession = true;
+      sessionController = new AbortController();
+      void apiRequest<SessionStatus>("/api/session", { signal: sessionController.signal }).then((session) => {
+        if (!active) return;
+        if (!isSessionStatus(session) || (session.authenticationEnabled && !session.authenticated)) {
+          loseAuthorization();
+          return;
+        }
+        if (connectImmediately) connect();
+        else scheduleRetry(connect);
+      }).catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+        if (active) {
+          setConnection("disconnected");
+          scheduleRetry(() => validateSession(true));
+        }
+      }).finally(() => {
+        checkingSession = false;
+        sessionController = undefined;
+      });
+    };
+
+    function connect() {
       if (!active) return;
       setConnection("connecting");
       const nextSource = new EventSource("/api/system/network-events/stream");
@@ -65,23 +95,9 @@ export function useNetworkEvents(initialEvents: NetworkEvent[] | undefined) {
         nextSource.close();
         source = undefined;
         setConnection("disconnected");
-        checkingSession = true;
-        sessionController = new AbortController();
-        void apiRequest<SessionStatus>("/api/session", { signal: sessionController.signal }).then((session) => {
-          if (!active) return;
-          if (!isSessionStatus(session) || (session.authenticationEnabled && !session.authenticated)) {
-            loseAuthorization();
-            return;
-          }
-          if (retryIndex >= RETRY_DELAYS_MS.length) return;
-          const delay = RETRY_DELAYS_MS[retryIndex++];
-          retryTimer = setTimeout(connect, delay);
-        }).catch((error: unknown) => {
-          if (error instanceof DOMException && error.name === "AbortError") return;
-          if (active) setConnection("disconnected");
-        }).finally(() => { checkingSession = false; });
+        validateSession(false);
       };
-    };
+    }
 
     connect();
     return () => {

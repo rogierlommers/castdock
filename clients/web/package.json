@@ -13,7 +13,7 @@
     "generate:api": "openapi-typescript ../../api/openapi.yaml -o src/api/generated.ts",
     "check:api": "node scripts/check-api.mjs",
     "test": "vitest run --project unit",
-    "test:browser": "vitest run --project browser --passWithNoTests"
+    "test:browser": "vitest run --project browser"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.108.2",

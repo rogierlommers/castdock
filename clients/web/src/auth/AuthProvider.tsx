@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 
@@ -46,6 +47,16 @@ export function AuthProvider({
 }: AuthProviderProps) {
   const queryClient = useQueryClient();
   const [state, setState] = useState<AuthState>("checking");
+  const stateRef = useRef<AuthState>("checking");
+  const generationRef = useRef(0);
+  const mountedRef = useRef(true);
+  const unauthorizedValidationRef = useRef<Promise<void> | null>(null);
+
+  const transitionTo = useCallback((nextState: AuthState) => {
+    generationRef.current += 1;
+    stateRef.current = nextState;
+    if (mountedRef.current) setState(nextState);
+  }, []);
 
   const clearProtectedState = useCallback(() => {
     for (const cleanup of authCleanupHandlers) {
@@ -61,48 +72,77 @@ export function AuthProvider({
 
   const loseAuthorization = useCallback(() => {
     clearProtectedState();
-    setState("signed-out");
-  }, [clearProtectedState]);
+    transitionTo("signed-out");
+  }, [clearProtectedState, transitionTo]);
 
   const checkSession = useCallback(async (signal?: AbortSignal) => {
-    setState("checking");
+    transitionTo("checking");
+    const generation = generationRef.current;
     try {
       const session = await apiRequest<SessionStatus>("/api/session", { signal });
-      if (
-        typeof session.authenticationEnabled !== "boolean" ||
-        typeof session.authenticated !== "boolean"
-      ) {
+      if (!isSessionStatus(session)) {
         throw new Error("The session response is invalid.");
       }
-      setState(!session.authenticationEnabled || session.authenticated ? "authenticated" : "signed-out");
+      if (generation !== generationRef.current) return;
+      transitionTo(!session.authenticationEnabled || session.authenticated ? "authenticated" : "signed-out");
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {
         return;
       }
-      setState("error");
+      if (generation === generationRef.current) transitionTo("error");
     }
-  }, []);
+  }, [transitionTo]);
 
   useEffect(() => {
+    mountedRef.current = true;
     const controller = new AbortController();
     void checkSession(controller.signal);
-    return () => controller.abort();
+    return () => {
+      mountedRef.current = false;
+      controller.abort();
+    };
   }, [checkSession]);
 
-  useEffect(() => onUnauthorized(loseAuthorization), [loseAuthorization]);
+  const revalidateUnauthorized = useCallback(() => {
+    if (stateRef.current !== "authenticated" || unauthorizedValidationRef.current !== null) return;
+    const generation = generationRef.current;
+    const validation = apiRequest<SessionStatus>("/api/session")
+      .then((session) => {
+        if (generation !== generationRef.current || !mountedRef.current) return;
+        if (!isSessionStatus(session) || (session.authenticationEnabled && !session.authenticated)) {
+          loseAuthorization();
+        }
+      })
+      .catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+        if (generation === generationRef.current && mountedRef.current) loseAuthorization();
+      })
+      .finally(() => {
+        if (unauthorizedValidationRef.current === validation) unauthorizedValidationRef.current = null;
+      });
+    unauthorizedValidationRef.current = validation;
+  }, [loseAuthorization]);
+
+  useEffect(() => onUnauthorized(revalidateUnauthorized), [revalidateUnauthorized]);
 
   const signIn = useCallback(async (username: string, password: string) => {
+    generationRef.current += 1;
+    const generation = generationRef.current;
     await apiRequest<void>("/api/session", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ username, password }),
     });
-    setState("authenticated");
-  }, []);
+    if (generation === generationRef.current) transitionTo("authenticated");
+  }, [transitionTo]);
 
   const signOut = useCallback(async () => {
-    await apiRequest<void>("/api/session", { method: "DELETE" });
     loseAuthorization();
+    try {
+      await apiRequest<void>("/api/session", { method: "DELETE" });
+    } catch {
+      // Local sign-out is authoritative; server revocation remains best effort when offline.
+    }
   }, [loseAuthorization]);
 
   const value = useMemo(() => ({ loseAuthorization, signIn, signOut }), [loseAuthorization, signIn, signOut]);
@@ -125,6 +165,13 @@ export function AuthProvider({
       {state === "authenticated" && children}
     </AuthContext.Provider>
   );
+}
+
+function isSessionStatus(value: unknown): value is SessionStatus {
+  if (typeof value !== "object" || value === null) return false;
+  const candidate = value as Record<string, unknown>;
+  return typeof candidate.authenticationEnabled === "boolean"
+    && typeof candidate.authenticated === "boolean";
 }
 
 export function useAuth(): AuthContextValue {

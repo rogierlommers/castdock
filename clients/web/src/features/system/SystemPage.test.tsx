@@ -171,6 +171,62 @@ describe("SystemPage", () => {
     expect(FakeEventSource.instances).toHaveLength(3);
   });
 
+  it("retries rejected session validation before reconnecting", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(json(system()))
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(json({ authenticationEnabled: true, authenticated: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    renderSystem();
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+    await act(async () => { FakeEventSource.instances[0].onerror?.(); await Promise.resolve(); await Promise.resolve(); });
+    expect(FakeEventSource.instances).toHaveLength(1);
+    await act(async () => { vi.advanceTimersByTime(999); });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await act(async () => { vi.advanceTimersByTime(1); await Promise.resolve(); await Promise.resolve(); });
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(FakeEventSource.instances).toHaveLength(2);
+  });
+
+  it("caps rejected session-validation retries", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(json(system()))
+      .mockRejectedValue(new Error("offline"));
+    vi.stubGlobal("fetch", fetchMock);
+    renderSystem();
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+    await act(async () => { FakeEventSource.instances[0].onerror?.(); await Promise.resolve(); await Promise.resolve(); });
+    for (const delay of [1_000, 2_000, 4_000, 8_000, 16_000]) {
+      await act(async () => { vi.advanceTimersByTime(delay); await Promise.resolve(); await Promise.resolve(); });
+    }
+    await act(async () => { vi.runAllTimers(); await Promise.resolve(); });
+
+    expect(fetchMock).toHaveBeenCalledTimes(7);
+    expect(FakeEventSource.instances).toHaveLength(1);
+    expect(screen.getByRole("status")).toHaveTextContent("Disconnected");
+  });
+
+  it("does not retry rejected session validation after cleanup", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(json(system()))
+      .mockRejectedValueOnce(new Error("offline")));
+    renderSystem();
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+    await act(async () => { FakeEventSource.instances[0].onerror?.(); await Promise.resolve(); await Promise.resolve(); });
+    act(() => authCleanup?.());
+    await act(async () => { vi.runAllTimers(); await Promise.resolve(); });
+
+    expect(FakeEventSource.instances).toHaveLength(1);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   it("stops reconnecting after the consecutive retry budget is exhausted", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => String(input) === "/api/system"
