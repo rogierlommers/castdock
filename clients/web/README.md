@@ -34,6 +34,14 @@ queries, while inactive pages fetch again when opened. These reads do not reload
 the page or restart active audio. They refresh query-backed data, not an already
 loaded player's independent playback position or episode selection.
 
+An always-visible bottom bar shows **Last refreshed** in the browser's local
+date/time, including on mobile and while the full player is open. It reports the
+last successful Home response (Inbox and Up Next), not publisher feed-refresh
+times or playback saves. A failed Home refresh displays an error instead until
+a refresh succeeds. The existing query cache owns the timestamp: the footer
+does not add requests, timers, storage, or playback writes, and signing out
+clears it along with the protected query data.
+
 ## Checks and production build
 
 ```sh

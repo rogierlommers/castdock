@@ -4,6 +4,7 @@ import { Link, NavLink, Outlet, useLocation } from "react-router";
 import { useAuth } from "../auth/AuthProvider";
 import { PlayerChrome } from "../player/PlayerSurface";
 import { destinations, routePresentation } from "./router";
+import { RefreshStatus } from "./RefreshStatus";
 
 function PrimaryLinks() {
   return destinations.map((destination) => (
@@ -69,6 +70,7 @@ export function AppShell() {
       </main>
 
       <PlayerChrome />
+      <RefreshStatus />
 
       <nav className="mobile-tabs" aria-label="Tabs"><PrimaryLinks /></nav>
     </div>
