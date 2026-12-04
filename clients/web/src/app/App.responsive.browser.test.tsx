@@ -32,7 +32,7 @@ function expectAccessibleTarget(element: HTMLElement) {
   expect(bounds.height).toBeGreaterThanOrEqual(44);
 }
 
-describe.each([375, 1280])("authenticated shell at %ipx", (width) => {
+describe.each([320, 375, 1280])("authenticated shell at %ipx", (width) => {
   let root: Root | undefined;
   let queryClient: QueryClient | undefined;
 
@@ -49,7 +49,7 @@ describe.each([375, 1280])("authenticated shell at %ipx", (width) => {
 
   it("keeps responsive navigation, episode actions, subscription form, and player controls operable", async () => {
     expect(document.querySelector("[data-testid=castdock-audio]")).toBeNull();
-    await page.viewport(width, 900);
+    await page.viewport(width, width === 320 ? 568 : 900);
     const fetchMock = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
       const path = String(input);
       if (path === "/api/session") return Response.json({ authenticationEnabled: false, authenticated: true });
@@ -69,9 +69,24 @@ describe.each([375, 1280])("authenticated shell at %ipx", (width) => {
 
     const sidebar = await vi.waitUntil(() => document.querySelector<HTMLElement>('[aria-label="Sidebar"]'));
     const tabs = document.querySelector<HTMLElement>('[aria-label="Tabs"]');
+    const mobile = width <= 375;
     expect(visible(sidebar)).toBe(width === 1280);
-    expect(visible(tabs)).toBe(width === 375);
-    const primaryNav = width === 375 ? tabs! : sidebar;
+    expect(visible(tabs)).toBe(mobile);
+    const footer = await vi.waitUntil(() => document.querySelector<HTMLElement>('[aria-label="Library refresh status"] time')?.closest("footer"));
+    const expectFooterVisible = () => {
+      const bounds = footer.getBoundingClientRect();
+      expect(visible(footer)).toBe(true);
+      expect(bounds.top).toBeGreaterThanOrEqual(0);
+      expect(bounds.bottom).toBeLessThanOrEqual(window.innerHeight + 1);
+      expect(footer.contains(document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2))).toBe(true);
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+    };
+    expectFooterVisible();
+    if (mobile) expect(tabs!.getBoundingClientRect().bottom).toBeLessThanOrEqual(footer.getBoundingClientRect().top);
+    window.scrollTo(0, document.documentElement.scrollHeight);
+    expectFooterVisible();
+    window.scrollTo(0, 0);
+    const primaryNav = mobile ? tabs! : sidebar;
     const libraryLink = primaryNav.querySelector<HTMLAnchorElement>('a[href="/library"]')!;
     expectAccessibleTarget(libraryLink);
 
@@ -81,8 +96,12 @@ describe.each([375, 1280])("authenticated shell at %ipx", (width) => {
     play.click();
     const openPlayer = await vi.waitUntil(() => document.querySelector<HTMLButtonElement>('[aria-label="Open full player"]'));
     expectAccessibleTarget(openPlayer);
+    expectFooterVisible();
+    expect(openPlayer.closest(".mini-player")!.getBoundingClientRect().bottom).toBeLessThanOrEqual((mobile ? tabs! : footer).getBoundingClientRect().top);
     openPlayer.click();
     const dialog = await vi.waitUntil(() => document.querySelector<HTMLElement>('[role="dialog"]'));
+    expectFooterVisible();
+    expect(dialog.getBoundingClientRect().bottom).toBeLessThanOrEqual(footer.getBoundingClientRect().top);
     for (const label of ["Close full player", "Rewind 15 seconds", "Play", "Forward 15 seconds", "Playback position"]) {
       const control = dialog.querySelector<HTMLElement>(`[aria-label="${label}"]`);
       expect(visible(control)).toBe(true);
@@ -97,6 +116,7 @@ describe.each([375, 1280])("authenticated shell at %ipx", (width) => {
 
     libraryLink.click();
     await vi.waitFor(() => expect(location.pathname).toBe("/library"));
+    expectFooterVisible();
     const input = await vi.waitUntil(() => document.querySelector<HTMLInputElement>("#feed-url"));
     const subscribe = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent === "Subscribe")!;
     expect(visible(input)).toBe(true);

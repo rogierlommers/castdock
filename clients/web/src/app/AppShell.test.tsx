@@ -107,4 +107,30 @@ describe("adaptive application shell", () => {
     expect(screen.getByRole("link", { name: "Return to Listen" })).toHaveAttribute("href", "/");
     expect(document.title).toBe("Page not found — CastDock");
   });
+
+  it("keeps refresh status across routes without a loaded episode and removes it on sign-out", async () => {
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined);
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+      if (options?.method === "DELETE") return new Response(null, { status: 204 });
+      if (String(input) === "/api/session") return Response.json({ authenticationEnabled: false, authenticated: true });
+      if (String(input) === "/api/home") return Response.json({ inbox: [], upNext: [] });
+      return Response.json({ items: [] });
+    }));
+    renderApp();
+    const user = userEvent.setup();
+    const footer = await screen.findByRole("contentinfo", { name: "Library refresh status" });
+    await within(footer).findByText("Last refreshed:");
+    const timestamp = footer.querySelector("time")?.dateTime;
+    expect(screen.queryByRole("region", { name: "Now playing" })).toBeNull();
+
+    const sidebar = screen.getByRole("navigation", { name: "Sidebar" });
+    await user.click(within(sidebar).getByRole("link", { name: "Library" }));
+    expect(screen.getByRole("contentinfo", { name: "Library refresh status" })).toBe(footer);
+    expect(footer.querySelector("time")?.dateTime).toBe(timestamp);
+
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(screen.queryByRole("contentinfo", { name: "Library refresh status" })).toBeNull();
+  });
 });

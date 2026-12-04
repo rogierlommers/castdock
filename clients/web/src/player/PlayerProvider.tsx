@@ -42,6 +42,8 @@ interface PlayerContextValue {
   error: string;
   rateError: string;
   isExpanded: boolean;
+  lastRefreshAt: number;
+  refreshFailed: boolean;
   miniPlayerRef: React.RefObject<HTMLButtonElement | null>;
   loadEpisode: (id: number, autoplay?: boolean) => Promise<void>;
   loadCanonicalEpisode: (episode: Episode, autoplay?: boolean) => Promise<void>;
@@ -610,9 +612,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<PlayerContextValue>(() => ({
     audioRef, episode, isPlaying, currentTime, duration, playbackRate, error, rateError, isExpanded,
+    lastRefreshAt: homeQuery.dataUpdatedAt,
+    refreshFailed: homeQuery.isError,
     miniPlayerRef, loadEpisode, loadCanonicalEpisode, togglePlayback, seekBy, setPlaybackRate, applyConfirmedFeedRate, markPlayed,
     openExpanded, closeExpanded, stop,
-  }), [episode, isPlaying, currentTime, duration, playbackRate, error, rateError, isExpanded, loadEpisode, loadCanonicalEpisode, togglePlayback, seekBy, setPlaybackRate, applyConfirmedFeedRate, markPlayed, openExpanded, closeExpanded, stop]);
+  }), [episode, isPlaying, currentTime, duration, playbackRate, error, rateError, isExpanded, homeQuery.dataUpdatedAt, homeQuery.isError, loadEpisode, loadCanonicalEpisode, togglePlayback, seekBy, setPlaybackRate, applyConfirmedFeedRate, markPlayed, openExpanded, closeExpanded, stop]);
 
   return (
     <PlayerContext.Provider value={value}>
