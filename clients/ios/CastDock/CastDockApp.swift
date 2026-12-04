@@ -16,12 +16,8 @@ struct CastDockApp: App {
             }
             .environmentObject(model)
             .tint(.orange)
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
-                Task { await model.refresh() }
-            } else {
-                Task { await model.player.sync() }
+            .onChange(of: scenePhase, initial: true) { previousPhase, phase in
+                Task { await model.handleScenePhaseChange(from: previousPhase, to: phase) }
             }
         }
     }

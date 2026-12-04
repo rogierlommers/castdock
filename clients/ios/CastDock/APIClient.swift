@@ -126,7 +126,7 @@ actor APIClient {
 
     private func request(path: String, method: String = "GET", body: Data? = nil) async throws -> (Data, HTTPURLResponse) {
         guard let url = URL(string: path, relativeTo: configuration.serverURL) else { throw APIError.invalidServerURL }
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.httpMethod = method
         request.setValue("ios", forHTTPHeaderField: "X-CastDock-Client")
         request.setValue("application/json", forHTTPHeaderField: "Accept")

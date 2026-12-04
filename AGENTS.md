@@ -5,6 +5,7 @@
 - The Go service, React web client, and native SwiftUI iOS MVP are runnable. Android and Linux/macOS CLI clients remain scaffolds under `clients/`.
 - The initial product is a single-user, self-hosted podcast library: it ingests external RSS feeds, tracks playback, serves an embedded React SPA, and exposes contracts for native and CLI clients.
 - The deployment baseline is one Go service with SQLite under Docker Compose. Treat changes to those choices as architecture decisions, not incidental implementation details.
+- `docs/solutions/` contains lessons from previous fixes, organized by category with YAML frontmatter (`module`, `tags`, `problem_type`). These are relevant when implementing or debugging related behavior.
 
 ## Commands
 

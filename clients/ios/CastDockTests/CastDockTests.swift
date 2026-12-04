@@ -1,7 +1,383 @@
 import XCTest
+import AVFoundation
+import Combine
+import os
 @testable import CastDock
 
 final class CastDockTests: XCTestCase {
+    @MainActor
+    func testReturningFromBackgroundDoesNotOverwriteWebPlaybackBeforeRefreshing() async throws {
+        let client = try makeClient()
+        let player = PlayerController(player: StubAVPlayer())
+        let model = AppModel(configuration: nil, client: client, player: player)
+        // Avoid media-cache work and external media requests in lifecycle tests.
+        player.cachedMediaURL = nil
+        await player.load(try makeEpisode(), client: client)
+        let requests = OSAllocatedUnfairLock(initialState: [String]())
+        TestURLProtocol.requestHandler = { request in
+            requests.withLock { $0.append("\(request.httpMethod ?? "GET") \(request.url!.path)") }
+            let body = request.url!.path == "/api/home"
+                ? #"{"inbox":[],"upNext":[]}"#
+                : #"{}"#
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+        }
+        defer { TestURLProtocol.requestHandler = nil; player.stop() }
+
+        await model.handleScenePhaseChange(from: .background, to: .inactive)
+        await model.handleScenePhaseChange(from: .active, to: .inactive)
+        await model.handleScenePhaseChange(from: .inactive, to: .background)
+
+        XCTAssertEqual(requests.withLock { $0 }, [], "Returning to the app must not POST stale playback over web changes.")
+    }
+
+    @MainActor
+    func testForegroundRefreshClearsAnEpisodeCompletedOnTheWeb() async throws {
+        let client = try makeClient()
+        let player = PlayerController(player: StubAVPlayer())
+        let model = AppModel(configuration: nil, client: client, player: player)
+        player.cachedMediaURL = nil
+        await player.load(try makeEpisode(), client: client)
+        let completedEpisode = episodeJSON(completed: true)
+        let requests = OSAllocatedUnfairLock(initialState: [String]())
+        TestURLProtocol.requestHandler = { request in
+            requests.withLock { $0.append(request.url!.path) }
+            let body = request.url!.path == "/api/home"
+                ? #"{"inbox":[],"upNext":[]}"#
+                : completedEpisode
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+        }
+        defer { TestURLProtocol.requestHandler = nil; player.stop() }
+
+        await model.handleScenePhaseChange(from: .inactive, to: .active)
+
+        XCTAssertNil(player.episode, "Now Playing must not retain an episode completed on another client.")
+        XCTAssertEqual(requests.withLock { $0 }, ["/api/home", "/api/episodes/1"])
+        XCTAssertTrue(model.inbox.isEmpty)
+        XCTAssertTrue(model.upNext.isEmpty)
+    }
+
+    @MainActor
+    func testForegroundRefreshAdoptsPausedPlaybackAndLatestLists() async throws {
+        let client = try makeClient()
+        let engine = StubAVPlayer()
+        let player = PlayerController(player: engine)
+        let model = AppModel(configuration: nil, client: client, player: player)
+        player.cachedMediaURL = nil
+        await player.load(try makeEpisode(), client: client)
+        let latestEpisode = episodeJSON(position: 42, speed: 2)
+        let latestHome = #"{"inbox":[\#(latestEpisode)],"upNext":[]}"#
+        TestURLProtocol.requestHandler = { request in
+            let body = request.url!.path == "/api/home" ? latestHome : latestEpisode
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+        }
+        defer { TestURLProtocol.requestHandler = nil; player.stop() }
+
+        await model.handleScenePhaseChange(from: .inactive, to: .active)
+
+        XCTAssertEqual(model.inbox.map(\.id), [1])
+        XCTAssertEqual(player.currentTime, 42)
+        XCTAssertEqual(engine.lastSeekTime?.seconds, 42)
+        XCTAssertEqual(player.playbackRate, 2)
+        XCTAssertFalse(player.isPlaying)
+    }
+
+    @MainActor
+    func testForegroundRefreshDoesNotRepositionOrStopActivePlayback() async throws {
+        let client = try makeClient()
+        let player = PlayerController(player: StubAVPlayer())
+        let model = AppModel(configuration: nil, client: client, player: player)
+        player.cachedMediaURL = nil
+        await player.load(try makeEpisode(), client: client, autoplay: true)
+        let requests = OSAllocatedUnfairLock(initialState: [String]())
+        TestURLProtocol.requestHandler = { request in
+            requests.withLock { $0.append(request.url!.path) }
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(#"{"inbox":[],"upNext":[]}"#.utf8))
+        }
+        defer { TestURLProtocol.requestHandler = nil; player.stop() }
+
+        await model.handleScenePhaseChange(from: .inactive, to: .active)
+
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(player.episode?.id, 1)
+        XCTAssertEqual(player.currentTime, 12)
+        XCTAssertEqual(requests.withLock { $0 }, ["/api/home"])
+    }
+
+    @MainActor
+    func testPlayerObservesExternalPausesAndKeepsPauseAvailableWhileBuffering() async throws {
+        let engine = StubAVPlayer()
+        let player = PlayerController(player: engine)
+        await player.load(try makeEpisode(), client: try makeClient(), autoplay: true)
+        defer { player.stop() }
+        engine.simulateStatus(.waitingToPlayAtSpecifiedRate)
+        player.reconcilePlaybackState()
+        XCTAssertTrue(player.isPlaying, "Buffering must still allow the user to pause playback.")
+        let paused = expectation(description: "AVPlayer's external pause updates the button")
+        let observation = player.$isPlaying.dropFirst().filter { !$0 }.prefix(1).sink { _ in paused.fulfill() }
+        defer { observation.cancel() }
+
+        engine.simulateStatus(.paused)
+
+        await fulfillment(of: [paused], timeout: 2)
+        XCTAssertFalse(player.isPlaying)
+    }
+
+    @MainActor
+    func testAudioInterruptionUpdatesThePlayButtonWithoutAutoResuming() async throws {
+        let engine = StubAVPlayer()
+        let player = PlayerController(player: engine)
+        await player.load(try makeEpisode(), client: try makeClient(), autoplay: true)
+        defer { player.stop() }
+        XCTAssertTrue(player.isPlaying)
+        let paused = expectation(description: "Interruption changes the button to Play")
+        let saved = expectation(description: "Interrupted playback saves its paused state")
+        TestURLProtocol.requestHandler = { request in
+            XCTAssertEqual(request.httpMethod, "POST")
+            XCTAssertEqual(request.url?.path, "/api/episodes/1/playback")
+            saved.fulfill()
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(#"{}"#.utf8))
+        }
+        defer { TestURLProtocol.requestHandler = nil }
+        let observation = player.$isPlaying.dropFirst().filter { !$0 }.prefix(1).sink { _ in paused.fulfill() }
+        defer { observation.cancel() }
+
+        NotificationCenter.default.post(
+            name: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            userInfo: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue]
+        )
+        await fulfillment(of: [paused, saved], timeout: 2)
+        XCTAssertFalse(player.isPlaying)
+        NotificationCenter.default.post(
+            name: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            userInfo: [
+                AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.ended.rawValue,
+                AVAudioSessionInterruptionOptionKey: AVAudioSession.InterruptionOptions.shouldResume.rawValue,
+            ]
+        )
+        await Task.yield()
+        XCTAssertFalse(player.isPlaying, "Returning to CastDock must not take audio back automatically.")
+    }
+
+    @MainActor
+    func testInterruptionWhileAlreadyPausedDoesNotWriteStalePlayback() async throws {
+        let player = PlayerController(player: StubAVPlayer())
+        await player.load(try makeEpisode(), client: try makeClient())
+        defer { player.stop() }
+        let staleWrite = expectation(description: "An unchanged paused episode must not be posted")
+        staleWrite.isInverted = true
+        TestURLProtocol.requestHandler = { request in
+            staleWrite.fulfill()
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(#"{}"#.utf8))
+        }
+        defer { TestURLProtocol.requestHandler = nil }
+
+        postInterruption()
+
+        await fulfillment(of: [staleWrite], timeout: 0.3)
+        XCTAssertFalse(player.isPlaying)
+    }
+
+    @MainActor
+    func testInterruptionStillSavesWhenAVPlayerPausesBeforeTheNotification() async throws {
+        let engine = StubAVPlayer()
+        let player = PlayerController(player: engine)
+        await player.load(try makeEpisode(), client: try makeClient(), autoplay: true)
+        defer { player.stop() }
+        let saved = expectation(description: "AVPlayer's interrupted pause is persisted")
+        TestURLProtocol.requestHandler = { request in
+            saved.fulfill()
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(#"{}"#.utf8))
+        }
+        defer { TestURLProtocol.requestHandler = nil }
+
+        engine.simulateStatus(.paused)
+        player.reconcilePlaybackState()
+        XCTAssertFalse(player.isPlaying)
+        postInterruption()
+
+        await fulfillment(of: [saved], timeout: 2)
+    }
+
+    @MainActor
+    func testDelayedForegroundResponseDoesNotUndoAConfirmedSpeedChange() async throws {
+        let client = try makeClient()
+        let player = PlayerController(player: StubAVPlayer())
+        let model = AppModel(configuration: nil, client: client, player: player)
+        player.cachedMediaURL = nil
+        await player.load(try makeEpisode(), client: client)
+        let oldEpisode = episodeJSON()
+        let requested = expectation(description: "The paused episode refresh is in flight")
+        let delayedResponse = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
+        TestURLProtocol.responseDelivery = { request, deliver in
+            if request.url?.path == "/api/episodes/1" {
+                delayedResponse.withLock { $0 = deliver }
+                requested.fulfill()
+            } else {
+                deliver()
+            }
+        }
+        TestURLProtocol.requestHandler = { request in
+            let body = request.url!.path == "/api/home" ? #"{"inbox":[],"upNext":[]}"# : oldEpisode
+            let status = request.httpMethod == "POST" ? 204 : 200
+            return (HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+        }
+        defer {
+            TestURLProtocol.responseDelivery = nil
+            TestURLProtocol.requestHandler = nil
+            player.stop()
+        }
+
+        let refresh = Task { await model.refresh() }
+        await fulfillment(of: [requested], timeout: 2)
+        await player.setPlaybackRate(2)?.value
+        let deliver = try XCTUnwrap(delayedResponse.withLock { $0 })
+        deliver()
+        await refresh.value
+
+        XCTAssertEqual(player.playbackRate, 2, "An older GET must not replace the speed the backend just accepted.")
+        XCTAssertNil(player.playbackRateError)
+    }
+
+    @MainActor
+    func testRefreshStartedDuringSpeedWriteDoesNotUndoItsConfirmation() async throws {
+        let client = try makeClient()
+        let player = PlayerController(player: StubAVPlayer())
+        let model = AppModel(configuration: nil, client: client, player: player)
+        player.cachedMediaURL = nil
+        await player.load(try makeEpisode(), client: client)
+        let oldEpisode = episodeJSON()
+        let speedRequested = expectation(description: "The speed POST is in flight before refresh")
+        let episodeRequested = expectation(description: "The old episode GET is in flight")
+        let speedResponse = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
+        let episodeResponse = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
+        TestURLProtocol.responseDelivery = { request, deliver in
+            if request.httpMethod == "POST" {
+                speedResponse.withLock { $0 = deliver }
+                speedRequested.fulfill()
+            } else if request.url?.path == "/api/episodes/1" {
+                episodeResponse.withLock { $0 = deliver }
+                episodeRequested.fulfill()
+            } else {
+                deliver()
+            }
+        }
+        TestURLProtocol.requestHandler = { request in
+            let body = request.url!.path == "/api/home" ? #"{"inbox":[],"upNext":[]}"# : oldEpisode
+            let status = request.httpMethod == "POST" ? 204 : 200
+            return (HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+        }
+        defer {
+            TestURLProtocol.responseDelivery = nil
+            TestURLProtocol.requestHandler = nil
+            player.stop()
+        }
+
+        let speedUpdate = player.setPlaybackRate(2)
+        await fulfillment(of: [speedRequested], timeout: 2)
+        let refresh = Task { await model.refresh() }
+        await fulfillment(of: [episodeRequested], timeout: 2)
+        let confirmSpeed = try XCTUnwrap(speedResponse.withLock { $0 })
+        confirmSpeed()
+        await speedUpdate?.value
+        let deliverEpisode = try XCTUnwrap(episodeResponse.withLock { $0 })
+        deliverEpisode()
+        await refresh.value
+
+        XCTAssertEqual(player.playbackRate, 2, "A refresh overlapping a pending speed write must not undo its confirmation.")
+        XCTAssertNil(player.playbackRateError)
+    }
+
+    private func postInterruption() {
+        NotificationCenter.default.post(
+            name: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            userInfo: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue]
+        )
+    }
+
+    @MainActor
+    func testPendingPlayDoesNotRestartAfterStop() async throws {
+        let engine = StubAVPlayer()
+        let player = PlayerController(player: engine)
+        await player.load(try makeEpisode(), client: try makeClient())
+
+        let pendingPlay = player.play()
+        player.stop()
+        await pendingPlay?.value
+
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertNil(player.episode)
+        XCTAssertNil(engine.currentItem)
+        XCTAssertEqual(engine.timeControlStatus, .paused)
+    }
+
+    @MainActor
+    func testStopDuringAudioActivationRelinquishesTheSessionWithoutStartingPlayback() async throws {
+        let began = expectation(description: "Audio activation has started")
+        let relinquished = expectation(description: "Canceled activation relinquishes audio control")
+        let releaseActivation = DispatchSemaphore(value: 0)
+        let events = OSAllocatedUnfairLock(initialState: [String]())
+        let audioSession = PlaybackAudioSession(
+            activate: {
+                began.fulfill()
+                guard releaseActivation.wait(timeout: .now() + 2) == .success else { throw APIError.invalidResponse }
+                events.withLock { $0.append("activated") }
+            },
+            deactivate: {
+                events.withLock { $0.append("deactivated") }
+                relinquished.fulfill()
+            }
+        )
+        let player = PlayerController(player: StubAVPlayer(), audioSession: audioSession)
+        await player.load(try makeEpisode(), client: try makeClient())
+
+        let pendingPlay = player.play()
+        await fulfillment(of: [began], timeout: 2)
+        player.stop()
+        releaseActivation.signal()
+        await pendingPlay?.value
+        await fulfillment(of: [relinquished], timeout: 2)
+
+        XCTAssertEqual(events.withLock { $0 }, ["activated", "deactivated"])
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertNil(player.episode)
+    }
+
+    func testReleasingAnOldAudioRequestCannotDeactivateANewerStart() async throws {
+        let events = OSAllocatedUnfairLock(initialState: [String]())
+        let audioSession = PlaybackAudioSession(
+            activate: { events.withLock { $0.append("activated") } },
+            deactivate: { events.withLock { $0.append("deactivated") } }
+        )
+        let oldRequest = UUID()
+        let currentRequest = UUID()
+
+        try await audioSession.activate(for: oldRequest)
+        try await audioSession.activate(for: currentRequest)
+        await audioSession.deactivate(for: oldRequest)
+
+        XCTAssertEqual(events.withLock { $0 }, ["activated", "activated"])
+        await audioSession.deactivate(for: currentRequest)
+        XCTAssertEqual(events.withLock { $0 }, ["activated", "activated", "deactivated"])
+    }
+
+    private func makeClient() throws -> APIClient {
+        let sessionConfiguration = URLSessionConfiguration.ephemeral
+        sessionConfiguration.protocolClasses = [TestURLProtocol.self]
+        let configuration = try ServerConfiguration.make(url: "https://castdock.example", username: "", password: "")
+        return APIClient(configuration: configuration, session: URLSession(configuration: sessionConfiguration))
+    }
+
+    private func episodeJSON(completed: Bool = false, position: Double = 12, speed: Double = 1.5) -> String {
+        #"{"id":1,"feedId":2,"podcastTitle":"Show","title":"Episode","description":"","durationSeconds":60,"enclosureUrl":"https://example.com/episode.mp3","enclosureType":"audio/mpeg","state":"archived","positionSeconds":\#(position),"playedDuration":60,"completed":\#(completed),"playbackSpeed":\#(speed)}"#
+    }
+
+    private func makeEpisode() throws -> Episode {
+        try JSONDecoder().decode(Episode.self, from: Data(episodeJSON().utf8))
+    }
+
     func testServerConfigurationNormalizesURL() throws {
         let configuration = try ServerConfiguration.make(url: "castdock.local:8080/", username: "listener", password: "secret")
         XCTAssertEqual(configuration.serverURL.absoluteString, "http://castdock.local:8080")
@@ -22,13 +398,13 @@ final class CastDockTests: XCTestCase {
             username: "listener",
             password: "secret"
         )
-        let lock = NSLock()
-        var requests: [String] = []
+        let requests = OSAllocatedUnfairLock(initialState: [String]())
         TestURLProtocol.requestHandler = { request in
+            XCTAssertEqual(request.cachePolicy, .reloadIgnoringLocalCacheData, "API refreshes must fetch current server data.")
             let requestDescription = "\(request.httpMethod ?? "GET") \(request.url?.path ?? "")"
-            let homeRequestCount = lock.withLock {
-                requests.append(requestDescription)
-                return requests.filter { $0 == "GET /api/home" }.count
+            let homeRequestCount = requests.withLock {
+                $0.append(requestDescription)
+                return $0.filter { $0 == "GET /api/home" }.count
             }
 
             let statusCode: Int
@@ -61,7 +437,7 @@ final class CastDockTests: XCTestCase {
         let home = try await client.home()
         XCTAssertTrue(home.inbox.isEmpty)
         XCTAssertTrue(home.upNext.isEmpty)
-        let completedRequests = lock.withLock { requests }
+        let completedRequests = requests.withLock { $0 }
         XCTAssertEqual(completedRequests, ["GET /api/home", "POST /api/session", "GET /api/home"])
     }
 
@@ -184,13 +560,48 @@ final class CastDockTests: XCTestCase {
     }
 }
 
-private final class TestURLProtocol: URLProtocol {
-    nonisolated(unsafe) static var requestHandler: ((URLRequest) throws -> (HTTPURLResponse, Data))?
+private final class StubAVPlayer: AVPlayer {
+    private struct State: @unchecked Sendable {
+        var item: AVPlayerItem?
+        var playbackStatus: AVPlayer.TimeControlStatus = .paused
+        var lastSeekTime: CMTime?
+    }
+
+    nonisolated private let state = OSAllocatedUnfairLock(initialState: State())
+    nonisolated var lastSeekTime: CMTime? { state.withLock { $0.lastSeekTime } }
+
+    override var currentItem: AVPlayerItem? { state.withLock { $0.item } }
+    override var timeControlStatus: AVPlayer.TimeControlStatus { state.withLock { $0.playbackStatus } }
+
+    override func replaceCurrentItem(with item: AVPlayerItem?) { state.withLock { $0.item = item } }
+    override func seek(to time: CMTime, toleranceBefore: CMTime, toleranceAfter: CMTime) async -> Bool { true }
+    override func seek(to time: CMTime) { state.withLock { $0.lastSeekTime = time } }
+    override func playImmediately(atRate rate: Float) { simulateStatus(.playing) }
+    override func pause() { simulateStatus(.paused) }
+
+    nonisolated func simulateStatus(_ status: AVPlayer.TimeControlStatus) {
+        willChangeValue(forKey: "timeControlStatus")
+        state.withLock { $0.playbackStatus = status }
+        didChangeValue(forKey: "timeControlStatus")
+    }
+}
+
+private final class TestURLProtocol: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var requestHandler: (@Sendable (URLRequest) throws -> (HTTPURLResponse, Data))?
+    nonisolated(unsafe) static var responseDelivery: (@Sendable (URLRequest, @escaping @Sendable () -> Void) -> Void)?
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
+        if let deliver = Self.responseDelivery {
+            deliver(request) { [self] in respond() }
+        } else {
+            respond()
+        }
+    }
+
+    private func respond() {
         guard let handler = Self.requestHandler else {
             client?.urlProtocol(self, didFailWithError: APIError.invalidResponse)
             return
