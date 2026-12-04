@@ -65,6 +65,7 @@ final class PlayerController: ObservableObject {
     static let availablePlaybackRates: [Double] = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]
     var onPlaybackCompleted: ((Int64) -> Void)?
     var onEpisodeLoaded: ((Int64) -> Void)?
+    var onSyncCompleted: ((APIClient, String?) -> Void)?
     var cachedMediaURL: ((Episode) async -> URL?)?
 
     private let player: AVPlayer
@@ -353,6 +354,7 @@ final class PlayerController: ObservableObject {
                 clientUpdatedAt: ISO8601DateFormatter().string(from: Date())
             )
             let response = try await client.savePlayback(episodeID: episode.id, update: update)
+            onSyncCompleted?(client, nil)
             savedPlaybackSyncRevision = max(savedPlaybackSyncRevision, revision)
             errors.clearConnectivity()
             if completed { onPlaybackCompleted?(episode.id) }
@@ -364,6 +366,7 @@ final class PlayerController: ObservableObject {
             }
         } catch {
             errors.connectivity = error.localizedDescription
+            onSyncCompleted?(client, error.localizedDescription)
         }
     }
 
