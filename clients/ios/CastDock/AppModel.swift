@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 @MainActor
 final class AppModel: ObservableObject {
@@ -11,7 +12,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var cachedAudioURLs: [Int64: URL] = [:]
     @Published private(set) var cachedFiles: [CachedMediaFile] = []
 
-    let player = PlayerController()
+    let player: PlayerController
 
     private let keychain = KeychainStore()
     private let mediaCache = EpisodeMediaCache()
@@ -19,9 +20,14 @@ final class AppModel: ObservableObject {
     private var mediaCacheTask: Task<Void, Never>?
     private var completeUpNext: [Episode] = []
 
-    init() {
-        configuration = keychain.load()
-        if let configuration { apiClient = APIClient(configuration: configuration) }
+    init(
+        configuration: ServerConfiguration? = KeychainStore().load(),
+        client: APIClient? = nil,
+        player: PlayerController = PlayerController()
+    ) {
+        self.configuration = configuration
+        self.player = player
+        apiClient = client ?? configuration.map { APIClient(configuration: $0) }
         player.cachedMediaURL = { [weak self] episode in
             guard let self else { return nil }
             let cachedURL = await self.mediaCache.cachedAudioURL(for: episode)
@@ -71,6 +77,16 @@ final class AppModel: ObservableObject {
         _ = await refreshFromServer()
     }
 
+    func handleScenePhaseChange(from previousPhase: ScenePhase, to phase: ScenePhase) async {
+        if phase == .active {
+            player.reconcilePlaybackState()
+            await refresh()
+        } else if previousPhase == .active {
+            // Returning through .inactive must not give stale, paused state a new write timestamp.
+            await player.sync()
+        }
+    }
+
     func syncNow() async -> Bool {
         await refreshFromServer()
     }
@@ -80,14 +96,14 @@ final class AppModel: ObservableObject {
         isLoading = true
         defer { isLoading = false }
         do {
-            apply(try await apiClient.home())
+            try await fetchLatestState(using: apiClient)
             errorMessage = nil
             player.clearConnectivityError()
             return true
         } catch APIError.unauthorized {
             do {
                 try await apiClient.login()
-                apply(try await apiClient.home())
+                try await fetchLatestState(using: apiClient)
                 errorMessage = nil
                 player.clearConnectivityError()
                 return true
@@ -100,6 +116,20 @@ final class AppModel: ObservableObject {
             errorMessage = error.localizedDescription
             return false
         }
+    }
+
+    private func fetchLatestState(using client: APIClient) async throws {
+        let playbackRevision = player.playbackRevision
+        let home = try await client.home()
+        guard apiClient === client else { return }
+        apply(home)
+
+        guard let episode = player.episode, !player.isPlaying,
+              player.playbackRevision == playbackRevision else { return }
+        let latestEpisode = try await client.episode(id: episode.id)
+        // A foreground request must not undo playback started or sought while it was in flight.
+        guard apiClient === client, player.playbackRevision == playbackRevision else { return }
+        player.reconcileEpisode(latestEpisode)
     }
 
     func queue(_ episode: Episode) async { _ = await mutate { try await $0.queue(id: episode.id) } }

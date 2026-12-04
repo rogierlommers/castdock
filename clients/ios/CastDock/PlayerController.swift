@@ -1,5 +1,6 @@
 @preconcurrency import AVFoundation
 import MediaPlayer
+import Combine
 
 struct PlayerErrorState {
     var media: String?
@@ -9,6 +10,43 @@ struct PlayerErrorState {
 
     mutating func clearConnectivity() {
         connectivity = nil
+    }
+}
+
+actor PlaybackAudioSession {
+    private let activateSession: @Sendable () throws -> Void
+    private let deactivateSession: @Sendable () throws -> Void
+    private var activeRequestID: UUID?
+
+    init(
+        activate: @escaping @Sendable () throws -> Void = {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, mode: .spokenAudio)
+            try Task.checkCancellation()
+            try session.setActive(true)
+        },
+        deactivate: @escaping @Sendable () throws -> Void = {
+            try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+    ) {
+        activateSession = activate
+        deactivateSession = deactivate
+    }
+
+    func activate(for requestID: UUID) throws {
+        try Task.checkCancellation()
+        try activateSession()
+        activeRequestID = requestID
+        if Task.isCancelled {
+            deactivate(for: requestID)
+            throw CancellationError()
+        }
+    }
+
+    func deactivate(for requestID: UUID) {
+        guard activeRequestID == requestID else { return }
+        try? deactivateSession()
+        activeRequestID = nil
     }
 }
 
@@ -29,24 +67,45 @@ final class PlayerController: ObservableObject {
     var onEpisodeLoaded: ((Int64) -> Void)?
     var cachedMediaURL: ((Episode) async -> URL?)?
 
-    private let player = AVPlayer()
+    private let player: AVPlayer
     private var client: APIClient?
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
+    private var playbackStateObservation: NSKeyValueObservation?
+    private var interruptionObserver: AnyCancellable?
+    private var startPlaybackTask: Task<Void, Never>?
+    private let audioSession: PlaybackAudioSession
+    private var pendingAudioRequestID: UUID?
     private var speedUpdateTask: Task<Void, Never>?
     private var speedUpdateGeneration = 0
     private var confirmedPlaybackRate: Double = 1
     private var pendingPlaybackRate: Double?
     private var lastPeriodicSync = Date.distantPast
     private var suppressPlaybackSync = false
+    // Speed changes invalidate reads, but only position/play-state changes need playback writes.
+    private(set) var playbackRevision = 0
+    private var playbackSyncRevision = 0
+    private var savedPlaybackSyncRevision = 0
 
-    init() {
-        configureAudioSession()
+    init(player: AVPlayer = AVPlayer(), audioSession: PlaybackAudioSession = PlaybackAudioSession()) {
+        self.player = player
+        self.audioSession = audioSession
         configureRemoteCommands()
+        playbackStateObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor [weak self] in self?.reconcilePlaybackState() }
+        }
+        interruptionObserver = NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)
+            .sink { [weak self] notification in
+                guard let type = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                      type == AVAudioSession.InterruptionType.began.rawValue else { return }
+                Task { @MainActor [weak self] in self?.pause() }
+            }
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1, preferredTimescale: 2), queue: .main) { [weak self] time in
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                self.currentTime = max(time.seconds, 0)
+                let position = max(time.seconds, 0)
+                if self.isPlaying, self.currentTime != position { self.recordPlaybackChange() }
+                self.currentTime = position
                 self.duration = self.player.currentItem?.duration.seconds.isFinite == true ? self.player.currentItem!.duration.seconds : 0
                 self.updateNowPlaying()
                 if self.isPlaying && Date().timeIntervalSince(self.lastPeriodicSync) >= 5 {
@@ -58,6 +117,9 @@ final class PlayerController: ObservableObject {
     }
 
     func load(_ episode: Episode, client: APIClient, autoplay: Bool = false) async {
+        cancelPlaybackStart()
+        playbackRevision += 1
+        savedPlaybackSyncRevision = playbackSyncRevision
         speedUpdateGeneration += 1
         speedUpdateTask?.cancel()
         speedUpdateTask = nil
@@ -87,21 +149,90 @@ final class PlayerController: ObservableObject {
         let resumeAt = CMTime(seconds: episode.positionSeconds, preferredTimescale: 600)
         await player.seek(to: resumeAt, toleranceBefore: .zero, toleranceAfter: .zero)
         updateNowPlaying()
-        if autoplay { play() }
+        if autoplay { await play()?.value }
     }
 
     func togglePlayback() {
-        isPlaying ? pause() : play()
+        if isPlaying || startPlaybackTask != nil {
+            pause()
+        } else {
+            play()
+        }
     }
 
-    func play() {
-        guard player.currentItem != nil else { return }
-        player.playImmediately(atRate: Float(playbackRate))
-        isPlaying = true
+    @discardableResult
+    func play() -> Task<Void, Never>? {
+        guard player.currentItem != nil else { return nil }
+        if let startPlaybackTask { return startPlaybackTask }
+        recordPlaybackChange()
+        let requestID = UUID()
+        let audioSession = audioSession
+        pendingAudioRequestID = requestID
+        startPlaybackTask = Task { [weak self] in
+            guard !Task.isCancelled else { return }
+            do {
+                try await audioSession.activate(for: requestID)
+                guard !Task.isCancelled, let self else {
+                    await audioSession.deactivate(for: requestID)
+                    return
+                }
+                self.startPlaybackTask = nil
+                self.pendingAudioRequestID = nil
+                self.player.playImmediately(atRate: Float(self.playbackRate))
+                self.reconcilePlaybackState()
+            } catch {
+                guard !Task.isCancelled, let self else {
+                    await audioSession.deactivate(for: requestID)
+                    return
+                }
+                self.startPlaybackTask = nil
+                self.pendingAudioRequestID = nil
+                self.errors.media = error.localizedDescription
+            }
+        }
+        return startPlaybackTask
+    }
+
+    private func cancelPlaybackStart() {
+        startPlaybackTask?.cancel()
+        startPlaybackTask = nil
+        if let requestID = pendingAudioRequestID {
+            let audioSession = audioSession
+            Task { await audioSession.deactivate(for: requestID) }
+        }
+        pendingAudioRequestID = nil
+    }
+
+    func reconcilePlaybackState() {
+        // Waiting for buffered media still has playback intent and should offer Pause.
+        let playing = player.currentItem != nil && player.timeControlStatus != .paused
+        if isPlaying && !playing { recordPlaybackChange() }
+        if isPlaying != playing { isPlaying = playing }
+        updateNowPlaying()
+    }
+
+    func reconcileEpisode(_ latest: Episode) {
+        guard episode?.id == latest.id, !isPlaying, startPlaybackTask == nil, !suppressPlaybackSync else { return }
+        if latest.completed {
+            stop()
+            return
+        }
+        playbackRevision += 1
+        savedPlaybackSyncRevision = playbackSyncRevision
+        episode = latest
+        currentTime = latest.positionSeconds
+        duration = Double(latest.durationSeconds)
+        player.seek(to: CMTime(seconds: currentTime, preferredTimescale: 600))
+        if speedUpdateTask == nil {
+            playbackRate = min(max(latest.playbackSpeed, 0.5), 3)
+            confirmedPlaybackRate = playbackRate
+        }
         updateNowPlaying()
     }
 
     func pause() {
+        if isPlaying || startPlaybackTask != nil { recordPlaybackChange() }
+        cancelPlaybackStart()
         player.pause()
         isPlaying = false
         updateNowPlaying()
@@ -109,6 +240,7 @@ final class PlayerController: ObservableObject {
     }
 
     func seek(by seconds: Double) {
+        recordPlaybackChange()
         let maximum = duration > 0 ? duration : currentTime + max(seconds, 0)
         let target = min(max(currentTime + seconds, 0), maximum)
         player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
@@ -116,25 +248,31 @@ final class PlayerController: ObservableObject {
         Task { await sync() }
     }
 
-    func setPlaybackRate(_ rate: Double) {
+    @discardableResult
+    func setPlaybackRate(_ rate: Double) -> Task<Void, Never>? {
         let rate = min(max(rate, 0.5), 3)
-        guard rate != playbackRate else { return }
+        guard rate != playbackRate else { return speedUpdateTask }
+        playbackRevision += 1
         playbackRate = rate
         if isPlaying { player.rate = Float(rate) }
         updateNowPlaying()
 
-        guard let episode, let client else { return }
+        guard let episode, let client else { return nil }
         playbackRateError = nil
         pendingPlaybackRate = rate
-        guard speedUpdateTask == nil else { return }
+        guard speedUpdateTask == nil else { return speedUpdateTask }
         let generation = speedUpdateGeneration
         speedUpdateTask = Task { [weak self] in
             guard let self else { return }
             await persistPlaybackRates(feedID: episode.feedId, client: client, generation: generation)
         }
+        return speedUpdateTask
     }
 
     func stop() {
+        cancelPlaybackStart()
+        playbackRevision += 1
+        savedPlaybackSyncRevision = playbackSyncRevision
         speedUpdateGeneration += 1
         speedUpdateTask?.cancel()
         speedUpdateTask = nil
@@ -158,12 +296,14 @@ final class PlayerController: ObservableObject {
             do {
                 try await client.updatePlaybackSpeed(feedID: feedID, speed: rate)
                 guard !Task.isCancelled, generation == speedUpdateGeneration else { return }
+                playbackRevision += 1
                 confirmedPlaybackRate = rate
                 playbackRateError = nil
             } catch is CancellationError {
                 return
             } catch {
                 guard !Task.isCancelled, generation == speedUpdateGeneration else { return }
+                playbackRevision += 1
                 guard pendingPlaybackRate == nil else { continue }
                 playbackRate = confirmedPlaybackRate
                 if isPlaying { player.rate = Float(confirmedPlaybackRate) }
@@ -174,11 +314,18 @@ final class PlayerController: ObservableObject {
     }
 
     func sync() async {
-        guard !suppressPlaybackSync else { return }
+        guard !suppressPlaybackSync, playbackSyncRevision != savedPlaybackSyncRevision else { return }
         await save(completed: false)
     }
 
+    private func recordPlaybackChange() {
+        playbackRevision += 1
+        playbackSyncRevision += 1
+    }
+
     func pauseForPlayedTransition() {
+        cancelPlaybackStart()
+        playbackRevision += 1
         suppressPlaybackSync = true
         player.pause()
         isPlaying = false
@@ -196,6 +343,7 @@ final class PlayerController: ObservableObject {
 
     private func save(completed: Bool) async {
         guard let episode, let client else { return }
+        let revision = playbackSyncRevision
         do {
             let update = PlaybackUpdate(
                 position: completed ? max(duration, currentTime) : currentTime,
@@ -205,6 +353,7 @@ final class PlayerController: ObservableObject {
                 clientUpdatedAt: ISO8601DateFormatter().string(from: Date())
             )
             let response = try await client.savePlayback(episodeID: episode.id, update: update)
+            savedPlaybackSyncRevision = max(savedPlaybackSyncRevision, revision)
             errors.clearConnectivity()
             if completed { onPlaybackCompleted?(episode.id) }
             if completed,
@@ -220,17 +369,6 @@ final class PlayerController: ObservableObject {
 
     func clearConnectivityError() {
         errors.clearConnectivity()
-    }
-
-    private func configureAudioSession() {
-        Task.detached(priority: .userInitiated) {
-            do {
-                try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
-                try AVAudioSession.sharedInstance().setActive(true)
-            } catch {
-                // The player surface reports media-specific failures when playback starts.
-            }
-        }
     }
 
     private func configureRemoteCommands() {

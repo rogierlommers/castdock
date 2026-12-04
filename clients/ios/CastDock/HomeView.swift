@@ -71,7 +71,6 @@ struct HomeView: View {
                 }
             }
             .overlay { if model.isLoading && model.inbox.isEmpty && model.upNext.isEmpty { ProgressView() } }
-            .task { await model.refresh() }
             .fullScreenCover(isPresented: $showsSettings) {
                 SettingsView().environmentObject(model)
             }
