@@ -6,6 +6,83 @@ import os
 
 final class CastDockTests: XCTestCase {
     @MainActor
+    func testSyncStatusRecordsSuccessFailureAndRecovery() async throws {
+        let model = AppModel(configuration: nil, client: try makeClient(), player: PlayerController(player: StubAVPlayer()))
+        defer { TestURLProtocol.requestHandler = nil; model.player.stop() }
+        XCTAssertNil(model.lastSyncAt)
+        XCTAssertNil(model.lastSyncError)
+
+        TestURLProtocol.requestHandler = { _ in throw URLError(.notConnectedToInternet) }
+        let firstResult = await model.syncNow()
+        XCTAssertFalse(firstResult)
+        XCTAssertNil(model.lastSyncAt, "A failed first sync must not invent a successful timestamp.")
+        XCTAssertNotNil(model.lastSyncError)
+
+        TestURLProtocol.requestHandler = { request in
+            (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(#"{"inbox":[],"upNext":[]}"#.utf8))
+        }
+        let beforeSync = Date()
+        let recovered = await model.syncNow()
+        XCTAssertTrue(recovered)
+        let lastSuccess = try XCTUnwrap(model.lastSyncAt)
+        XCTAssertGreaterThanOrEqual(lastSuccess, beforeSync)
+        XCTAssertLessThanOrEqual(lastSuccess, Date())
+        XCTAssertNil(model.lastSyncError)
+
+        TestURLProtocol.requestHandler = { _ in throw URLError(.timedOut) }
+        await model.refresh()
+        XCTAssertEqual(model.lastSyncAt, lastSuccess, "A failed refresh must preserve the previous success time.")
+        XCTAssertEqual(model.lastSyncError, URLError(.timedOut).localizedDescription)
+
+        await model.disconnect()
+        XCTAssertNil(model.lastSyncAt)
+        XCTAssertNil(model.lastSyncError)
+    }
+
+    @MainActor
+    func testSyncStatusWaitsForPausedEpisodeReconciliation() async throws {
+        let client = try makeClient()
+        let player = PlayerController(player: StubAVPlayer())
+        let model = AppModel(configuration: nil, client: client, player: player)
+        player.cachedMediaURL = nil
+        await player.load(try makeEpisode(), client: client)
+        TestURLProtocol.requestHandler = { request in
+            if request.url?.path == "/api/episodes/1" { throw URLError(.timedOut) }
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(#"{"inbox":[],"upNext":[]}"#.utf8))
+        }
+        defer { TestURLProtocol.requestHandler = nil; player.stop() }
+
+        let succeeded = await model.syncNow()
+
+        XCTAssertFalse(succeeded)
+        XCTAssertNil(model.lastSyncAt, "Loading Home alone is not a successful full refresh.")
+        XCTAssertNotNil(model.lastSyncError)
+    }
+
+    @MainActor
+    func testPlaybackSyncUpdatesFooterAndRecoversFromErrors() async throws {
+        let client = try makeClient()
+        let player = PlayerController(player: StubAVPlayer())
+        let model = AppModel(configuration: nil, client: client, player: player)
+        player.cachedMediaURL = nil
+        await player.load(try makeEpisode(), client: client, autoplay: true)
+        defer { TestURLProtocol.requestHandler = nil; player.stop() }
+        TestURLProtocol.requestHandler = { _ in throw URLError(.notConnectedToInternet) }
+
+        await player.sync()
+        XCTAssertNotNil(model.lastSyncError)
+        XCTAssertNil(model.lastSyncAt)
+
+        TestURLProtocol.requestHandler = { request in
+            XCTAssertEqual(request.url?.path, "/api/episodes/1/playback")
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(#"{}"#.utf8))
+        }
+        await player.sync()
+        XCTAssertNil(model.lastSyncError)
+        XCTAssertNotNil(model.lastSyncAt)
+    }
+
+    @MainActor
     func testReturningFromBackgroundDoesNotOverwriteWebPlaybackBeforeRefreshing() async throws {
         let client = try makeClient()
         let player = PlayerController(player: StubAVPlayer())

@@ -16,6 +16,7 @@ The first launch asks for a server URL and optional CastDock credentials. Connec
 - Immediate Up Next removal after a completed playback update is accepted by the server
 - The loaded Now Playing episode is hidden from Up Next before completion without changing its server-owned queue state
 - Manual Sync action with confirmation only after the latest Home response is received, decoded, and applied
+- A persistent small-text Home footer shows the last successful library refresh or playback sync in the device's local date/time. A failed sync replaces the timestamp with the latest error until a subsequent sync succeeds. Status is kept for the current connection in memory and resets on disconnect or app restart; media downloads and playback-speed changes do not update it.
 - Automatic server refresh whenever the app becomes active. Inbox and Up Next reload, and a paused Now Playing episode adopts the server's position and playback speed or clears if it was completed on another client. Active local playback is not restarted or repositioned by the refresh.
 - Cached artwork for active episodes and automatic Up Next audio downloads over Wi-Fi or cellular
 - Offline playback from cached audio, with cached artwork and audio deleted when an episode is archived

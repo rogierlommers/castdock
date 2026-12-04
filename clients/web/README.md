@@ -20,6 +20,20 @@ Open the Vite URL shown in the terminal. The development server proxies
 `/api`, `/healthz`, and `/swagger` to the Go backend so cookies and browser
 write-origin checks use same-origin requests.
 
+## Data freshness
+
+All web API requests bypass the browser HTTP cache (`cache: "no-store"`), and
+the service sends `Cache-Control: no-store` on all `/api/` responses, including
+errors and the network-event stream. This prevents browsers and compliant
+reverse proxies from storing API data; the client also bypasses responses cached
+before this policy was introduced. Fingerprinted static assets remain cached.
+
+The in-memory query cache is new on each full page load. Queries are immediately
+stale: returning to a visible tab or reconnecting automatically refetches observed
+queries, while inactive pages fetch again when opened. These reads do not reload
+the page or restart active audio. They refresh query-backed data, not an already
+loaded player's independent playback position or episode selection.
+
 ## Checks and production build
 
 ```sh

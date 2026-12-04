@@ -6,6 +6,8 @@ info:
     HTTP endpoints used by CastDock's web player and subscription tooling.
     CastDock is a single-user, self-hosted application with optional
     cookie-based authentication. Keep unauthenticated deployments on a trusted network.
+    All /api/ responses use Cache-Control: no-store, including errors and event
+    streams. Clients and reverse proxies must not cache these responses.
 servers:
   - url: /
 security:

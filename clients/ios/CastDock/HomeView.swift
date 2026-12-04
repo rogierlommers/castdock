@@ -51,6 +51,27 @@ struct HomeView: View {
                 }
             }
             .navigationTitle("CastDock")
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 2) {
+                    if let error = model.lastSyncError {
+                        Text("Last sync error: \(error)")
+                            .foregroundStyle(.red)
+                    } else if let date = model.lastSyncAt {
+                        Text("Last synced: \(date.formatted(date: .abbreviated, time: .standard))")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("Not synced yet")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .font(.caption2)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal)
+                .padding(.vertical, 6)
+                .background(.bar)
+            }
             .refreshable { await model.refresh() }
             .toolbar {
                 ToolbarItemGroup(placement: .topBarLeading) {

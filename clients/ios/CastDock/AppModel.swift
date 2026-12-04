@@ -8,6 +8,8 @@ final class AppModel: ObservableObject {
     @Published var upNext: [Episode] = []
     @Published var isLoading = false
     @Published var errorMessage: String?
+    @Published private(set) var lastSyncAt: Date?
+    @Published private(set) var lastSyncError: String?
     @Published private(set) var cachedArtworkURLs: [Int64: URL] = [:]
     @Published private(set) var cachedAudioURLs: [Int64: URL] = [:]
     @Published private(set) var cachedFiles: [CachedMediaFile] = []
@@ -28,6 +30,10 @@ final class AppModel: ObservableObject {
         self.configuration = configuration
         self.player = player
         apiClient = client ?? configuration.map { APIClient(configuration: $0) }
+        player.onSyncCompleted = { [weak self] client, error in
+            guard let self, self.apiClient === client else { return }
+            self.recordSync(error: error)
+        }
         player.cachedMediaURL = { [weak self] episode in
             guard let self else { return nil }
             let cachedURL = await self.mediaCache.cachedAudioURL(for: episode)
@@ -66,6 +72,7 @@ final class AppModel: ObservableObject {
             self.configuration = configuration
             apiClient = client
             apply(home)
+            recordSync(error: nil)
             return true
         } catch {
             errorMessage = error.localizedDescription
@@ -97,25 +104,37 @@ final class AppModel: ObservableObject {
         defer { isLoading = false }
         do {
             try await fetchLatestState(using: apiClient)
+            guard self.apiClient === apiClient else { return false }
             errorMessage = nil
             player.clearConnectivityError()
+            recordSync(error: nil)
             return true
         } catch APIError.unauthorized {
             do {
                 try await apiClient.login()
                 try await fetchLatestState(using: apiClient)
+                guard self.apiClient === apiClient else { return false }
                 errorMessage = nil
                 player.clearConnectivityError()
+                recordSync(error: nil)
                 return true
             } catch {
+                guard self.apiClient === apiClient else { return false }
                 errorMessage = error.localizedDescription
                 await disconnect()
                 return false
             }
         } catch {
+            guard self.apiClient === apiClient else { return false }
             errorMessage = error.localizedDescription
+            recordSync(error: error.localizedDescription)
             return false
         }
+    }
+
+    private func recordSync(error: String?) {
+        lastSyncError = error
+        if error == nil { lastSyncAt = Date() }
     }
 
     private func fetchLatestState(using client: APIClient) async throws {
@@ -226,6 +245,8 @@ final class AppModel: ObservableObject {
         HTTPCookieStorage.shared.cookies?.forEach(HTTPCookieStorage.shared.deleteCookie)
         configuration = nil
         apiClient = nil
+        lastSyncAt = nil
+        lastSyncError = nil
         inbox = []
         upNext = []
         completeUpNext = []

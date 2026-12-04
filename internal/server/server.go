@@ -127,6 +127,9 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 		response.Header().Set("Referrer-Policy", "same-origin")
 		response.Header().Set("X-Content-Type-Options", "nosniff")
 		response.Header().Set("X-Frame-Options", "DENY")
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			response.Header().Set("Cache-Control", "no-store")
+		}
 		defer func() {
 			if recovered := recover(); recovered != nil {
 				s.logger.Error("request panic", "panic", recovered, "method", r.Method, "path", r.URL.Path)
@@ -516,7 +519,6 @@ func (s *Server) networkEventsStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Accel-Buffering", "no")
 
 	updates, unsubscribe := s.networkEvents.subscribe()

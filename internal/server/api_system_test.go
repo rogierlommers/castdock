@@ -166,6 +166,9 @@ func TestAPISystemRoutesRequireAuthentication(t *testing.T) {
 			response := httptest.NewRecorder()
 			server.Handler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "http://castdock.test"+path, nil))
 			assertAPIError(t, response, http.StatusUnauthorized, "authentication_required")
+			if got := response.Header().Get("Cache-Control"); got != "no-store" {
+				t.Fatalf("Cache-Control = %q, want no-store", got)
+			}
 		})
 	}
 }
