@@ -35,6 +35,7 @@ export async function apiRequest<T>(
 
   const response = await fetch(requestPath, {
     ...options,
+    cache: "no-store",
     credentials: "same-origin",
     headers,
   });

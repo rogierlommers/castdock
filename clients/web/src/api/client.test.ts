@@ -26,7 +26,19 @@ describe("apiRequest", () => {
     ).resolves.toEqual({ authenticated: true });
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/session",
-      expect.objectContaining({ credentials: "same-origin" }),
+      expect.objectContaining({ credentials: "same-origin", cache: "no-store" }),
+    );
+  });
+
+  it("bypasses cached API data even when a caller requests caching", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ inbox: [], upNext: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await apiRequest("/api/home", { cache: "force-cache" });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/home",
+      expect.objectContaining({ cache: "no-store" }),
     );
   });
 
