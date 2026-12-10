@@ -6,6 +6,12 @@ Native SwiftUI client for the CastDock self-hosted podcast server.
 
 Open `CastDock.xcodeproj`, select the `CastDock` scheme and an iPhone simulator, then run. The project targets iOS 17 and has no third-party dependencies.
 
+For a physical iPhone, keep the **CastDock** scheme selected and use automatic
+signing with your own team, including a Personal Team. Its Debug and Release
+configurations do not request the restricted CarPlay entitlement. The separate
+**CastDock CarPlay** scheme opts into CarPlay signing; use it only with an approved
+developer team and matching profile as described below.
+
 The first launch asks for a server URL and optional CastDock credentials. Connection details are stored in Keychain, and the active hostname is shown in Settings. HTTP servers are supported for private self-hosting, but HTTPS is strongly recommended because credentials, session cookies, and playback state otherwise travel in plaintext. If a backend restart invalidates its in-memory session, the client automatically signs in again and retries the protected request.
 
 ## MVP scope
@@ -22,9 +28,128 @@ The first launch asks for a server URL and optional CastDock credentials. Connec
 - Offline playback from cached audio, with cached artwork and audio deleted when an episode is archived
 - A Settings cache overview listing every cached file, its episode, and its size
 - Background audio, Now Playing metadata and lock-screen controls
+- CarPlay audio templates for Up Next and Inbox, with shared playback and system Now Playing controls (requires Apple's CarPlay audio entitlement)
 - Play/pause controls follow AVPlayer state and audio interruptions. If another app takes audio control, CastDock stays paused until you explicitly resume; returning to the app does not take audio back.
 
 Library management, Archive, Recent Published, Play History and OPML remain web-only in this milestone.
+
+## CarPlay
+
+The CarPlay scene and the SwiftUI phone scene use one process-wide `AppModel`
+and `PlayerController`. CarPlay can launch the app without first opening the phone
+UI. Its root presents **Up Next** and **Inbox** tabs and installs before any server
+refresh. Connecting or activating the CarPlay scene refreshes the existing API
+state; it does not start playback automatically or post unchanged paused playback.
+
+Selecting an episode uses the same Play Now action as the phone: fetch the latest
+episode position and subscription speed, start the shared player, then show
+Apple's Now Playing template. Selecting Inbox content does not enqueue it. The
+Now Playing **Up Next** button opens the upcoming queue, excluding the loaded
+episode just as the phone does. Sync and Now Playing are also available from the
+list navigation bar. **More episodes** and **Previous** page within the system's
+list-item limit without changing server queue order.
+
+An unconfigured app asks for setup on the iPhone while parked. Empty lists show
+loading or sync-error messages as appropriate; already loaded lists remain
+browsable after a failed refresh and are labeled as stale. Failed episode
+selection displays an alert and ends the selection spinner. Disconnecting CarPlay
+cancels display-owned work and removes observers without stopping ongoing phone
+audio. A canceled selection also cancels its own pending audio-session activation,
+and newer selections invalidate older media lookups even when resuming the current
+episode. Cached playback already loaded by the phone can continue, but selecting a
+different episode still requires a successful API read. The service must be
+reachable from the phone while away from home; CarPlay does not change credentials
+or expose your server publicly.
+
+This MVP does not add Siri media intents, artwork on the car display, queue
+editing, server setup, show notes, or custom playback-speed controls in CarPlay.
+Configure the server and manage the library on the phone while parked.
+
+### Entitlement and signing
+
+1. Request the **CarPlay Audio** entitlement through [Apple's CarPlay application
+   form](https://developer.apple.com/contact/carplay/). Approval is separate from
+   implementing the interface.
+2. Enable the approved capability for your app's identifier in Certificates,
+   Identifiers & Profiles. The repository's default bundle identifier is
+   `org.rogierlommers.castdock`; use the identifier associated with your own account
+   if building under a different team.
+3. Generate and download a provisioning profile for that identifier containing
+   `com.apple.developer.carplay-audio`.
+4. Select the **CastDock CarPlay** scheme. In the CastDock target's **Build
+   Settings**, configure your team and provisioning profile specifically for
+   **CarPlay Debug** and **CarPlay Release**, not **All** configurations. These
+   configurations use manual signing and `CastDock/CarPlay.entitlements`; its
+   audio entitlement must match your profile. Verify **CarPlay Audio** in
+   **Signing & Capabilities** for the CarPlay configurations. Leave the ordinary
+   Debug and Release configurations on automatic signing without entitlements.
+
+| Scheme | Run / Test / Analyze | Profile / Archive | App signing |
+| --- | --- | --- | --- |
+| CastDock | Debug | Release | Automatic; no CarPlay entitlement |
+| CastDock CarPlay | CarPlay Debug | CarPlay Release | Manual; CarPlay audio entitlement |
+
+Both schemes build the same app and use the same bundle identifier, so installing
+one replaces the other rather than creating a second app. Selecting a scheme does
+not select your Apple developer team or generate an approved profile.
+
+The scene manifest registers `CarPlaySceneDelegate` under
+`CPTemplateApplicationSceneSessionRoleApplication` and enables multiple scenes.
+The phone's `WindowGroup` stays SwiftUI-managed. No separate application target,
+server endpoint, or persistence schema is required.
+
+Simulator build/unit tests can validate the code without an approved device
+profile; they do **not** establish entitlement approval or actual CarPlay UI
+behavior. Use the ordinary **CastDock** scheme while awaiting approval; no local
+entitlement edits are needed. It retains the CarPlay code but will not appear as a
+dedicated CarPlay app. Select **CastDock CarPlay** after provisioning is ready.
+
+See Apple's [development setup](https://developer.apple.com/documentation/carplay/preparing-your-ios-app-for-carplay-development)
+and [scene/template guide](https://developer.apple.com/documentation/carplay/building-your-apps-initial-carplay-interface).
+
+### Validation
+
+Run the existing simulator build and unit tests:
+
+```sh
+xcodebuild -project clients/ios/CastDock.xcodeproj -scheme CastDock -sdk iphonesimulator -destination 'platform=iOS Simulator,name=iPhone 18 Pro' build
+xcodebuild -project clients/ios/CastDock.xcodeproj -scheme CastDock -destination 'platform=iOS Simulator,name=iPhone 18 Pro' test
+python3 clients/ios/scripts/check-signing.py
+```
+
+The signing check resolves all four device build configurations and validates
+scheme action mappings without creating profiles or installing on a phone. To
+compile the opt-in variant on an iPhone simulator, use `-scheme 'CastDock CarPlay'`;
+its Run/Test configuration is CarPlay Debug, and Archive uses CarPlay Release.
+
+For actual CarPlay validation on iOS 27+, Apple requires a connected iPhone and
+the Mac **CarPlay Simulator** app, not the iPhone Simulator used for unit tests.
+Select **CastDock CarPlay**, build/run the approved signed app on your connected iPhone, then open **Device
+Hub → Device → CarPlay Simulator**. If the option is missing, download CarPlay
+Simulator from [Additional Tools for Xcode](https://developer.apple.com/download/all/?q=additional%20tools%20for%20xcode).
+See [Apple's testing instructions](https://developer.apple.com/documentation/carplay/testing-your-app-in-carplay-simulator).
+
+Check in CarPlay Simulator and then a real vehicle/head unit, while parked:
+
+1. Launch with no server configured: both tabs direct setup to the iPhone. Connect
+   through the phone and verify the lists become available in the car.
+2. Launch from CarPlay with the phone UI closed: verify the root appears promptly,
+   refresh completes, and existing paused playback is not overwritten or resumed.
+3. Select an episode from each tab: verify title, server position, feed speed,
+   play/pause, and ±15-second remote seeking. Return to the phone and confirm it
+   reflects the same playback; complete a queued episode and confirm advancement.
+4. Open Now Playing's Up Next button repeatedly, select another episode, and
+   navigate back. Verify no duplicate-template or navigation-depth errors.
+5. With a library larger than the list limit, use More episodes and Previous;
+   verify order remains unchanged. Check different display sizes, light/dark
+   appearance, and touch/rotary controls.
+6. Lose server connectivity: check empty-list error messages, stale loaded lists,
+   selection failure, and recovery through Sync. Already loaded cached audio
+   should continue; new selections are not guaranteed offline.
+7. Disconnect/reconnect CarPlay during playback and during an episode request:
+   ongoing audio should continue, canceled requests should not start an old
+   selection, and reconnection should install a fresh interface. Also sign out on
+   the phone while the car is connected and verify setup replaces the library.
 
 ## Playback handoff checks
 

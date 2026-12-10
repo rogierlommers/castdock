@@ -21,6 +21,7 @@ final class AppModel: ObservableObject {
     private(set) var apiClient: APIClient?
     private var mediaCacheTask: Task<Void, Never>?
     private var completeUpNext: [Episode] = []
+    private var playRequestGeneration = 0
 
     init(
         configuration: ServerConfiguration? = KeychainStore().load(),
@@ -104,28 +105,29 @@ final class AppModel: ObservableObject {
         defer { isLoading = false }
         do {
             try await fetchLatestState(using: apiClient)
-            guard self.apiClient === apiClient else { return false }
+            guard !Task.isCancelled, self.apiClient === apiClient else { return false }
             errorMessage = nil
             player.clearConnectivityError()
             recordSync(error: nil)
             return true
         } catch APIError.unauthorized {
+            guard !Task.isCancelled, self.apiClient === apiClient else { return false }
             do {
                 try await apiClient.login()
                 try await fetchLatestState(using: apiClient)
-                guard self.apiClient === apiClient else { return false }
+                guard !Task.isCancelled, self.apiClient === apiClient else { return false }
                 errorMessage = nil
                 player.clearConnectivityError()
                 recordSync(error: nil)
                 return true
             } catch {
-                guard self.apiClient === apiClient else { return false }
+                guard !Task.isCancelled, self.apiClient === apiClient else { return false }
                 errorMessage = error.localizedDescription
                 await disconnect()
                 return false
             }
         } catch {
-            guard self.apiClient === apiClient else { return false }
+            guard !Task.isCancelled, self.apiClient === apiClient else { return false }
             errorMessage = error.localizedDescription
             recordSync(error: error.localizedDescription)
             return false
@@ -199,18 +201,33 @@ final class AppModel: ObservableObject {
         await refresh()
     }
 
-    func playNow(_ episode: Episode) async {
+    @discardableResult
+    func playNow(_ episode: Episode) async -> Bool {
+        guard !Task.isCancelled else { return false }
+        playRequestGeneration += 1
+        let generation = playRequestGeneration
+        player.beginPlaybackSelection()
         if player.episode?.id == episode.id {
-            player.play()
-            return
+            await player.playForSelection()
+            return !Task.isCancelled && playRequestGeneration == generation && player.isPlaying
         }
-        guard let apiClient else { return }
+        guard let apiClient else { return false }
         await player.sync()
+        guard !Task.isCancelled, playRequestGeneration == generation, self.apiClient === apiClient else { return false }
         do {
-            await player.load(try await apiClient.episode(id: episode.id), client: apiClient, autoplay: true)
+            let latest = try await apiClient.episode(id: episode.id)
+            try Task.checkCancellation()
+            guard self.apiClient === apiClient, playRequestGeneration == generation else { return false }
+            await player.load(latest, client: apiClient, autoplay: true)
+            guard !Task.isCancelled, self.apiClient === apiClient, playRequestGeneration == generation else { return false }
             errorMessage = nil
+            return player.episode?.id == episode.id && player.isPlaying
+        } catch is CancellationError {
+            return false
         } catch {
+            guard !Task.isCancelled, self.apiClient === apiClient, playRequestGeneration == generation else { return false }
             errorMessage = error.localizedDescription
+            return false
         }
     }
 
@@ -237,6 +254,7 @@ final class AppModel: ObservableObject {
     }
 
     func disconnect() async {
+        playRequestGeneration += 1
         player.stop()
         mediaCacheTask?.cancel()
         mediaCacheTask = nil

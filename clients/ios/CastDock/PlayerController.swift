@@ -87,6 +87,7 @@ final class PlayerController: ObservableObject {
     private(set) var playbackRevision = 0
     private var playbackSyncRevision = 0
     private var savedPlaybackSyncRevision = 0
+    private var mediaLoadGeneration = 0
 
     init(player: AVPlayer = AVPlayer(), audioSession: PlaybackAudioSession = PlaybackAudioSession()) {
         self.player = player
@@ -118,7 +119,12 @@ final class PlayerController: ObservableObject {
     }
 
     func load(_ episode: Episode, client: APIClient, autoplay: Bool = false) async {
+        guard !Task.isCancelled else { return }
         cancelPlaybackStart()
+        mediaLoadGeneration += 1
+        let loadGeneration = mediaLoadGeneration
+        let localMediaURL = await cachedMediaURL?(episode)
+        guard !Task.isCancelled, mediaLoadGeneration == loadGeneration else { return }
         playbackRevision += 1
         savedPlaybackSyncRevision = playbackSyncRevision
         speedUpdateGeneration += 1
@@ -136,7 +142,6 @@ final class PlayerController: ObservableObject {
         confirmedPlaybackRate = playbackRate
         lastPeriodicSync = .distantPast
         suppressPlaybackSync = false
-        let localMediaURL = await cachedMediaURL?(episode)
         guard let url = localMediaURL ?? episode.enclosureURL else {
             errors.media = "This episode does not contain a playable audio URL."
             return
@@ -149,8 +154,9 @@ final class PlayerController: ObservableObject {
         }
         let resumeAt = CMTime(seconds: episode.positionSeconds, preferredTimescale: 600)
         await player.seek(to: resumeAt, toleranceBefore: .zero, toleranceAfter: .zero)
+        guard !Task.isCancelled, mediaLoadGeneration == loadGeneration else { return }
         updateNowPlaying()
-        if autoplay { await play()?.value }
+        if autoplay { await playForSelection() }
     }
 
     func togglePlayback() {
@@ -192,6 +198,26 @@ final class PlayerController: ObservableObject {
             }
         }
         return startPlaybackTask
+    }
+
+    func beginPlaybackSelection() {
+        mediaLoadGeneration += 1
+        cancelPlaybackStart()
+    }
+
+    func playForSelection() async {
+        guard !Task.isCancelled, let start = play() else { return }
+        let requestID = pendingAudioRequestID
+        await withTaskCancellationHandler {
+            await start.value
+        } onCancel: { [weak self] in
+            // Task.value does not propagate cancellation to an unstructured task.
+            start.cancel()
+            Task { @MainActor [weak self] in
+                guard let self, self.pendingAudioRequestID == requestID else { return }
+                self.cancelPlaybackStart()
+            }
+        }
     }
 
     private func cancelPlaybackStart() {
@@ -272,6 +298,7 @@ final class PlayerController: ObservableObject {
 
     func stop() {
         cancelPlaybackStart()
+        mediaLoadGeneration += 1
         playbackRevision += 1
         savedPlaybackSyncRevision = playbackSyncRevision
         speedUpdateGeneration += 1

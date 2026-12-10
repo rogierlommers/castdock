@@ -2,7 +2,8 @@ import SwiftUI
 
 @main
 struct CastDockApp: App {
-    @StateObject private var model = AppModel()
+    @UIApplicationDelegateAdaptor(CastDockAppDelegate.self) private var appDelegate
+    @StateObject private var model = CastDockAppDelegate.sharedModel
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
