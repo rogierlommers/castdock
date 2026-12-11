@@ -275,6 +275,12 @@ final class PlayerController: ObservableObject {
         Task { await sync() }
     }
 
+    /// Jumps to an absolute position, such as a chapter start.
+    func seek(to seconds: Double) {
+        guard seconds.isFinite else { return }
+        seek(by: seconds - currentTime)
+    }
+
     @discardableResult
     func setPlaybackRate(_ rate: Double) -> Task<Void, Never>? {
         let rate = min(max(rate, 0.5), 3)

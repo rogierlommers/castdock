@@ -7,8 +7,16 @@ struct NowPlayingSection: View {
     let showNotes: (Episode) -> Void
     let openSubscription: (Episode) -> Void
     let markAsPlayed: () async -> Bool
+    /// Loads an episode's chapters; nil or a thrown error shows none.
+    var loadChapters: (Int64) async throws -> EpisodeChapters? = { _ in nil }
 
     @State private var scrubPosition: Double?
+    @State private var chapters: [Chapter] = []
+    @State private var showsChapters = false
+
+    /// Poll a pending lookup every few seconds, for about a minute.
+    private static let chapterPollInterval: Duration = .seconds(5)
+    private static let chapterPollLimit = 12
     @State private var confirmsMarkPlayed = false
     @State private var isMarkingPlayed = false
 
@@ -23,6 +31,17 @@ struct NowPlayingSection: View {
                 }
                 .padding(.vertical, 6)
                 .onChange(of: episode.id) { _, _ in scrubPosition = nil }
+                .task(id: episode.id) { await refreshChapters(for: episode.id) }
+                .sheet(isPresented: $showsChapters) {
+                    ChapterListSheet(
+                        chapters: chapters,
+                        currentIndex: currentChapterIndex,
+                        select: { start in
+                            player.seek(to: start)
+                            showsChapters = false
+                        }
+                    )
+                }
 
                 if let error = player.errorMessage {
                     Text(error).foregroundStyle(.red).font(.callout)
@@ -62,6 +81,20 @@ struct NowPlayingSection: View {
                     .font(.headline)
                     .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
+
+                if let index = currentChapterIndex {
+                    Button { showsChapters = true } label: {
+                        (Text("Chapter \(index + 1) of \(chapters.count)  ").foregroundStyle(.secondary)
+                            + Text(Self.chapterTitle(chapters[index], index: index)))
+                            .font(.subheadline)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                    }
+                    .buttonStyle(.borderless)
+                    .tint(.primary)
+                    .accessibilityLabel("Chapter \(index + 1) of \(chapters.count): \(Self.chapterTitle(chapters[index], index: index))")
+                    .accessibilityHint("Shows all chapters")
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -105,6 +138,14 @@ struct NowPlayingSection: View {
 
     private var transportControls: some View {
         HStack {
+            if !chapters.isEmpty {
+                let previous = ChapterNavigation.previousStart(in: chapters, at: player.currentTime)
+                Button { if let previous { player.seek(to: previous) } } label: {
+                    Image(systemName: "backward.end.fill").font(.title2)
+                }
+                .disabled(previous == nil)
+                .accessibilityLabel("Previous chapter")
+            }
             Spacer()
             Button { player.seek(by: -15) } label: {
                 Image(systemName: "gobackward.15").font(.title)
@@ -123,8 +164,39 @@ struct NowPlayingSection: View {
             }
             .accessibilityLabel("Forward 15 seconds")
             Spacer()
+            if !chapters.isEmpty {
+                let next = ChapterNavigation.nextStart(in: chapters, at: player.currentTime)
+                Button { if let next { player.seek(to: next) } } label: {
+                    Image(systemName: "forward.end.fill").font(.title2)
+                }
+                .disabled(next == nil)
+                .accessibilityLabel("Next chapter")
+            }
         }
         .buttonStyle(.borderless)
+    }
+
+    // MARK: Chapters
+
+    private var currentChapterIndex: Int? {
+        ChapterNavigation.currentIndex(in: chapters, at: scrubPosition ?? player.currentTime)
+    }
+
+    /// Loads chapters for the shown episode, polling briefly while the server is still looking them up.
+    private func refreshChapters(for episodeID: Int64) async {
+        chapters = []
+        for attempt in 0..<Self.chapterPollLimit {
+            if attempt > 0 {
+                do { try await Task.sleep(for: Self.chapterPollInterval) } catch { return }
+            }
+            guard let result = try? await loadChapters(episodeID), !Task.isCancelled else { return }
+            chapters = result.listed
+            if !result.isPending { return }
+        }
+    }
+
+    static func chapterTitle(_ chapter: Chapter, index: Int) -> String {
+        chapter.title.isEmpty ? "Chapter \(index + 1)" : chapter.title
     }
 
     // MARK: Secondary actions
@@ -152,6 +224,13 @@ struct NowPlayingSection: View {
                 ActionBarLabel(title: "Notes") { Image(systemName: "doc.text") }
             }
             .accessibilityLabel("Show notes")
+
+            if !chapters.isEmpty {
+                Button { showsChapters = true } label: {
+                    ActionBarLabel(title: "Chapters") { Image(systemName: "list.bullet") }
+                }
+                .accessibilityLabel("Chapters, \(chapters.count)")
+            }
 
             Button { openSubscription(episode) } label: {
                 ActionBarLabel(title: "Podcast") { Image(systemName: "square.stack") }
@@ -219,5 +298,60 @@ private struct ActionBarLabel<Icon: View>: View {
         }
         .frame(maxWidth: .infinity, minHeight: 44)
         .contentShape(Rectangle())
+    }
+}
+
+private struct ChapterListSheet: View {
+    let chapters: [Chapter]
+    let currentIndex: Int?
+    let select: (Double) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollViewReader { proxy in
+                List(Array(chapters.enumerated()), id: \.offset) { index, chapter in
+                    let title = NowPlayingSection.chapterTitle(chapter, index: index)
+                    let isCurrent = index == currentIndex
+                    HStack(spacing: 12) {
+                        Button { select(chapter.startSeconds) } label: {
+                            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                                Text(NowPlayingSection.clock(chapter.startSeconds))
+                                    .font(.subheadline.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                    .frame(minWidth: 56, alignment: .leading)
+                                Text(title)
+                                    .fontWeight(isCurrent ? .semibold : .regular)
+                                    .foregroundStyle(isCurrent ? Color.accentColor : Color.primary)
+                                    .multilineTextAlignment(.leading)
+                                Spacer(minLength: 0)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Play from \(NowPlayingSection.clock(chapter.startSeconds)): \(title)")
+                        .accessibilityAddTraits(isCurrent ? .isSelected : [])
+
+                        if let link = chapter.linkURL {
+                            Link(destination: link) {
+                                Image(systemName: "arrow.up.right.square")
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("Open link for \(title)")
+                        }
+                    }
+                    .id(index)
+                }
+                .listStyle(.plain)
+                .onAppear { if let currentIndex { proxy.scrollTo(currentIndex, anchor: .center) } }
+            }
+            .navigationTitle("Chapters")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 }

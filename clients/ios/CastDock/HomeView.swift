@@ -18,7 +18,8 @@ struct HomeView: View {
                     artworkURL: model.player.episode.flatMap { model.artworkURL(for: $0) },
                     showNotes: { notesEpisode = $0 },
                     openSubscription: { openSubscription(for: $0) },
-                    markAsPlayed: { await model.markNowPlayingAsPlayed() }
+                    markAsPlayed: { await model.markNowPlayingAsPlayed() },
+                    loadChapters: { try await model.chapters(for: $0) }
                 )
                 Section("Inbox · \(model.inbox.count)") {
                     if model.inbox.isEmpty { CompactEmptyRow(systemImage: "checkmark.circle", text: "All caught up") }

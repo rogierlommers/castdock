@@ -81,6 +81,12 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Chapters for an episode; nil without a connection.
+    func chapters(for episodeID: Int64) async throws -> EpisodeChapters? {
+        guard let apiClient else { return nil }
+        return try await apiClient.chapters(episodeID: episodeID)
+    }
+
     func refresh() async {
         _ = await refreshFromServer()
     }

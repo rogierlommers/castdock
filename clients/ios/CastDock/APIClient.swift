@@ -75,6 +75,10 @@ actor APIClient {
         return try decoder.decode(Episode.self, from: data)
     }
 
+    func chapters(episodeID: Int64) async throws -> EpisodeChapters {
+        try await decoded(path: "/api/episodes/\(episodeID)/chapters")
+    }
+
     func feed(id: Int64, page: Int = 1) async throws -> FeedDetail {
         let (data, response) = try await authenticatedRequest(path: "/api/feeds/\(id)?page=\(max(page, 1))")
         guard response.statusCode == 200 else { throw APIError.server(response.statusCode) }
