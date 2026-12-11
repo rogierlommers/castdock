@@ -79,10 +79,10 @@ export function ListenPage() {
     const pending = pendingEpisodeIds.has(episode.id);
     return [
       { label: "Play", onAction: () => void player.loadEpisode(episode.id, true) },
-      { label: "To top of queue", disabled: pending, onAction: () => void mutate("Queue at top", () => apiRequest<void>(episodePath(episode.id, "queue"), {
+      { label: "Play Next", disabled: pending, onAction: () => void mutate("Play next", () => apiRequest<void>(episodePath(episode.id, "queue"), {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ targetPosition: 1 }),
       }), episode.id) },
-      { label: "To bottom of queue", disabled: pending, onAction: () => void mutate("Queue at bottom", () => apiRequest<void>(episodePath(episode.id, "queue"), { method: "POST" }), episode.id) },
+      { label: "Play Last", disabled: pending, onAction: () => void mutate("Play last", () => apiRequest<void>(episodePath(episode.id, "queue"), { method: "POST" }), episode.id) },
       { label: "Archive", disabled: pending, onAction: () => void mutate("Archive", () => apiRequest<void>(episodePath(episode.id, "archive"), { method: "POST" }), episode.id) },
       {
         label: "Mark as played",

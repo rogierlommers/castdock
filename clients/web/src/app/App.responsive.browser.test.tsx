@@ -173,7 +173,7 @@ describe.each([320, 375, 1280])("authenticated shell at %ipx", (width) => {
     }
     dialog.querySelector<HTMLButtonElement>('[aria-label="Close full player"]')!.click();
 
-    const queue = await vi.waitUntil(() => Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent === "To bottom of queue"));
+    const queue = await vi.waitUntil(() => Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent === "Play Last"));
     expect(visible(queue)).toBe(true);
     queue.click();
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/episodes/7/queue", expect.objectContaining({ method: "POST" })));
