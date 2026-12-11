@@ -228,6 +228,17 @@ p {
 .player-artwork { border-radius: var(--radius-medium); height: min(42vw, 18rem); justify-self: center; object-fit: cover; width: min(42vw, 18rem); }
 .player-controls, .player-times { align-items: center; display: flex; justify-content: space-between; }
 .player-play { min-width: 6rem; }
+.player-controls .icon-control:disabled { cursor: default; opacity: .4; }
+.player-current-chapter { overflow-wrap: anywhere; }
+.player-chapters > summary { cursor: pointer; }
+.chapter-list { display: grid; gap: var(--space-1); list-style: none; margin: var(--space-2) 0 0; padding: 0; }
+.chapter-list li { align-items: center; display: flex; gap: var(--space-1); }
+.chapter-seek { align-items: center; background: transparent; border: 0; border-radius: var(--radius-small); color: inherit; cursor: pointer; display: flex; flex: 1; gap: var(--space-3); min-height: var(--control-min-size); min-width: 0; padding: var(--space-1) var(--space-2); text-align: start; }
+.chapter-seek:hover { background: var(--color-surface-muted); }
+.chapter-seek[aria-current="true"] { background: var(--color-surface-muted); color: var(--color-accent); font-weight: 600; }
+.chapter-time { color: var(--color-text-secondary); flex: 0 0 4.5rem; font-variant-numeric: tabular-nums; }
+.chapter-title { overflow-wrap: anywhere; }
+.chapter-link { align-items: center; border-radius: var(--radius-small); display: inline-flex; justify-content: center; min-height: var(--control-min-size); min-width: var(--control-min-size); text-decoration: none; }
 .system-section { background: var(--color-surface); border-radius: var(--radius-medium); padding: var(--space-4); }
 .configuration-list { display: grid; gap: 0; margin: 0; }
 .configuration-list > div { align-items: baseline; border-block-start: 1px solid var(--color-border); display: grid; gap: var(--space-3); grid-template-columns: minmax(10rem, 1fr) minmax(0, 2fr); padding-block: var(--space-3); }

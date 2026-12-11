@@ -49,6 +49,7 @@ interface PlayerContextValue {
   loadCanonicalEpisode: (episode: Episode, autoplay?: boolean) => Promise<void>;
   togglePlayback: () => Promise<void>;
   seekBy: (seconds: number) => void;
+  seekTo: (seconds: number) => void;
   setPlaybackRate: (rate: number) => Promise<void>;
   applyConfirmedFeedRate: (feedId: number, rate: number) => void;
   markPlayed: () => Promise<void>;
@@ -473,6 +474,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     void savePlayback(false);
   }, [savePlayback]);
 
+  const seekTo = useCallback((seconds: number) => {
+    const audio = audioRef.current;
+    if (!audio || !Number.isFinite(seconds)) return;
+    const maximum = Number.isFinite(audio.duration) ? audio.duration : Math.max(seconds, 0);
+    audio.currentTime = Math.max(0, Math.min(maximum, seconds));
+    currentTimeRef.current = audio.currentTime;
+    setCurrentTime(audio.currentTime);
+    void savePlayback(false);
+  }, [savePlayback]);
+
   const readPendingRateUpdate = useCallback((): RateUpdate | undefined => pendingRateUpdate.current, []);
 
   const processRateUpdates = useCallback(async () => {
@@ -614,9 +625,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     audioRef, episode, isPlaying, currentTime, duration, playbackRate, error, rateError, isExpanded,
     lastRefreshAt: homeQuery.dataUpdatedAt,
     refreshFailed: homeQuery.isError,
-    miniPlayerRef, loadEpisode, loadCanonicalEpisode, togglePlayback, seekBy, setPlaybackRate, applyConfirmedFeedRate, markPlayed,
+    miniPlayerRef, loadEpisode, loadCanonicalEpisode, togglePlayback, seekBy, seekTo, setPlaybackRate, applyConfirmedFeedRate, markPlayed,
     openExpanded, closeExpanded, stop,
-  }), [episode, isPlaying, currentTime, duration, playbackRate, error, rateError, isExpanded, homeQuery.dataUpdatedAt, homeQuery.isError, loadEpisode, loadCanonicalEpisode, togglePlayback, seekBy, setPlaybackRate, applyConfirmedFeedRate, markPlayed, openExpanded, closeExpanded, stop]);
+  }), [episode, isPlaying, currentTime, duration, playbackRate, error, rateError, isExpanded, homeQuery.dataUpdatedAt, homeQuery.isError, loadEpisode, loadCanonicalEpisode, togglePlayback, seekBy, seekTo, setPlaybackRate, applyConfirmedFeedRate, markPlayed, openExpanded, closeExpanded, stop]);
 
   return (
     <PlayerContext.Provider value={value}>
