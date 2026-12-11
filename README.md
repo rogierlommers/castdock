@@ -1,12 +1,70 @@
 # CastDock
 
 [![Test and publish container](https://github.com/rogierlommers/castdock/actions/workflows/ci-docker.yml/badge.svg?branch=main)](https://github.com/rogierlommers/castdock/actions/workflows/ci-docker.yml)
+[![Docker Hub](https://img.shields.io/docker/pulls/rogierlommers/castdock)](https://hub.docker.com/r/rogierlommers/castdock)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-CastDock is a self-hosted, single-user podcast library and web player. The Go service imports RSS/Atom feeds and OPML subscription lists, stores the library and playback state in SQLite, refreshes feeds on a schedule, and serves an embedded React application with persistent playback.
+**A self-hosted podcast library and player for one person.** CastDock is a single Go binary with SQLite that subscribes to your podcasts, keeps an Inbox and an Up Next queue, remembers where you stopped, and plays everything in the browser or a native iPhone and CarPlay app.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/listen-light.png">
+  <img alt="CastDock's Listen page with Inbox, Up Next, and the episode action bar" src="docs/images/listen-dark.png">
+</picture>
+
+## Features
+
+- **Inbox → Up Next → Archive.** New episodes land in the Inbox; queue them, reorder by drag or keyboard, and finished episodes archive themselves.
+- **Playback that follows you.** Positions sync every few seconds between the web player and the iOS app; the newest write wins.
+- **Chapters.** Read from Podlove Simple Chapters, Podcasting 2.0 JSON, or the MP3's own ID3 tags, with previous/next buttons and a seekable chapter list.
+- **Per-podcast playback speed** from 0.5× to 3×, stored on the server and applied on every device.
+- **Search** across podcast names, episode titles, and show notes, archived episodes included.
+- **OPML import and export**, with background fetching and a progress bar for large imports.
+- **Native iOS app** with offline downloads for Up Next, lock-screen controls, and CarPlay.
+- **Small and private.** One container, one SQLite file, no media storage, optional login, and a self-hosted OpenAPI/Swagger contract.
+
+| Full player with chapters | Library | Phone |
+| --- | --- | --- |
+| ![Full player showing a chapter list](docs/images/player-chapters.png) | ![Library subscriptions grid](docs/images/library.png) | ![Listen page on a phone](docs/images/mobile.png) |
+
+## Quick start
+
+Try it without keeping any data:
+
+```sh
+docker run --rm --publish 8080:8080 rogierlommers/castdock:latest
+```
+
+Then open <http://localhost:8080> and subscribe to a feed URL or import an OPML file.
+
+For a permanent install, use Docker Compose and keep the database on a volume:
+
+```yaml
+services:
+  castdock:
+    image: rogierlommers/castdock:latest
+    user: "1000:1000"
+    ports:
+      - "8080:8080"
+    volumes:
+      - /your_data/castdock:/data
+    environment:
+      CASTDOCK_DATABASE_PATH: "/data/castdock.db"
+      CASTDOCK_AUTH_USERNAME: "me"
+      CASTDOCK_AUTH_PASSWORD: "change-me"
+      CASTDOCK_SESSION_SECRET: "output of: openssl rand -base64 48"
+    restart: unless-stopped
+```
+
+All settings are listed under [Configuration](#configuration). See [`deploy/compose/README.md`](deploy/compose/README.md) for exposure, backup, and restore guidance.
+
+> [!WARNING]
+> Authentication is optional and disabled when credentials are empty. Keep unauthenticated deployments on a trusted private network. Even with login enabled, prefer HTTPS through a trusted reverse proxy or private overlay network so credentials and session cookies are not sent over plaintext HTTP.
 
 ## Opinionated by design
 
 CastDock is deliberately focused on personal self-hosting, not multi-tenant SaaS or broad podcast-platform compatibility. It assumes one trusted user, one service, SQLite, direct publisher audio streaming, and the Inbox → Up Next → Archive workflow described below. Defaults favor a small private deployment, understandable operations, and portable data over cloud scale or extensive customization. If those constraints match how you want to listen, CastDock aims to provide a coherent experience rather than a collection of interchangeable modes.
+
+## How it works
 
 Audio streams directly from each podcast publisher. CastDock stores metadata and playback state, not media files.
 
@@ -20,57 +78,14 @@ The responsive web client provides **Listen**, **Library**, **Play History**, an
 
 The read-only **System** page shows runtime and build information, library and database statistics, the 50 most recent client network events for the current process, and an explicit allow-list of effective configuration values. Network events update live while the page is open and include only the client label, request method and path, response status, and server timestamp; they are cleared on restart. The page never dumps the process environment, so future secret settings are not exposed automatically.
 
+**Refresh all** starts one application-owned background refresh and returns to the Library immediately. Manual and scheduled full-library refreshes share a single-flight guard, so they cannot overlap; an in-progress refresh is canceled cleanly during application shutdown rather than being recorded as a feed failure.
+
 ## Native iOS client
 
 The first native SwiftUI client lives in [`clients/ios`](clients/ios). It connects to the same JSON API as the web player and mirrors its **Listen**, **Library**, **Play History**, and **System** areas in a bottom tab bar, with a mini player outside Listen. It supports Inbox, Up Next, lifecycle actions, subscription pages, library search, OPML import/export, play-time-left estimates, feed playback speed, ±15-second seeking, chapter navigation, five-second playback synchronization, background audio and lock-screen controls. It caches active episode artwork and automatically downloads Up Next audio for offline playback over any available network. Cached files have no application-level size cap, are listed with their sizes under **System**, and are deleted when their episode is archived. Completed episodes are removed from the visible Up Next list as soon as the server accepts the completion update. Open `clients/ios/CastDock.xcodeproj` in Xcode; setup and scope details are in the [iOS README](clients/ios/CastDock/README.md).
 
 The iOS client also includes a CarPlay audio interface with Up Next and Inbox browsing, episode selection, and the system Now Playing controls. It shares the iPhone's player and server-backed state. The default **CastDock** scheme supports ordinary iPhone signing without CarPlay entitlements; the opt-in **CastDock CarPlay** scheme requires Apple's audio-app entitlement approval and a matching manually selected provisioning profile. See the [CarPlay setup and validation instructions](clients/ios/CastDock/README.md#carplay).
 
-**Refresh all** starts one application-owned background refresh and returns to the Library immediately. Manual and scheduled full-library refreshes share a single-flight guard, so they cannot overlap; an in-progress refresh is canceled cleanly during application shutdown rather than being recorded as a feed failure.
-
-> [!WARNING]
-> Authentication is optional and disabled when credentials are empty. Keep unauthenticated deployments on a trusted private network. Even with login enabled, prefer HTTPS through a trusted reverse proxy or private overlay network so credentials and session cookies are not sent over plaintext HTTP.
-
-## Run with docker
-
-If you want a quick check how it looks, use this:
-
-```
-docker run --rm --name castdock --publish 8080:8080 rogierlommers/castdock:latest
-```
-
-And open http://localhost:8080 to see the GUI.
-
-## Run with docker-compose
-
-To run the app using docker-compose, use the following:
-
-```
-  castdock:
-    container_name: castdock
-    image: rogierlommers/castdock:latest
-    user: "1000:1000"
-    ports:
-      - "8080:8080"
-    volumes:
-      - /your_data/castdock:/data
-    environment:
-      CASTDOCK_LISTEN_ADDR: ":8080"
-      CASTDOCK_DATABASE_PATH: "/data/castdock.db"
-      CASTDOCK_REFRESH_INTERVAL: "1h"
-      CASTDOCK_REFRESH_CONCURRENCY: "4"
-      CASTDOCK_HTTP_TIMEOUT: "20s"
-      CASTDOCK_MAX_FEED_BYTES: "33554432"
-      CASTDOCK_MAX_OPML_BYTES: "5242880"
-      CASTDOCK_MAX_OPML_FEEDS: "500"
-      CASTDOCK_ALLOW_PRIVATE_FEEDS: "false"
-      CASTDOCK_LOG_LEVEL: "debug"
-      CASTDOCK_ACCESS_LOG_ENABLED: "false"
-      CASTDOCK_AUTH_USERNAME: ""
-      CASTDOCK_AUTH_PASSWORD: ""
-      CASTDOCK_SESSION_SECRET: ""
-    restart: unless-stopped
-```
 
 ## Run locally
 
@@ -83,7 +98,7 @@ cp .env.example .env
 
 `run.sh` loads `.env`, installs web dependencies when `clients/web/package-lock.json` has changed, rebuilds the embedded web bundle, and starts the Go service. Open <http://localhost:8080>. Runtime configuration is environment-variable-only; `.env` is a local shell convenience and is ignored by Git.
 
-## Run with Docker Compose
+## Build and run with Docker Compose
 
 ```sh
 cp .env.example .env
@@ -154,11 +169,11 @@ At startup, CastDock logs the database migration check, every migration applied 
 
 ## GitHub CI and Docker Hub publishing
 
-`.github/workflows/ci-docker.yml` installs Node.js 24, verifies generated API types, runs frontend checks and Chromium tests, builds the embedded bundle, and then runs Go formatting, static analysis, and race-enabled tests before building a `linux/amd64` and `linux/arm64` container. Pull requests build without publishing. Pushes to `main`, `v*` tags, and manually dispatched runs publish to [`rlommers/castdock`](https://hub.docker.com/r/rlommers/castdock).
+`.github/workflows/ci-docker.yml` installs Node.js 24, verifies generated API types, runs frontend checks and Chromium tests, builds the embedded bundle, and then runs Go formatting, static analysis, and race-enabled tests before building a `linux/amd64` and `linux/arm64` container. Pull requests build without publishing. Pushes to `main`, `v*` tags, and manually dispatched runs publish to [`rogierlommers/castdock`](https://hub.docker.com/r/rogierlommers/castdock).
 
 Configure these GitHub repository secrets before the first publishing run:
 
-- `DOCKERHUB_USERNAME` — Docker Hub account name with write access to `rlommers/castdock`
+- `DOCKERHUB_USERNAME` — Docker Hub account name with write access to `rogierlommers/castdock`
 - `DOCKERHUB_TOKEN` — Docker Hub access token; do not use an account password
 
 `main` publishes `latest` and a commit-SHA tag. Version tags such as `v1.2.3` additionally publish `1.2.3` and `1.2`. Dependabot checks Go modules, the Docker base image, and GitHub Actions every Monday. Updates are grouped per ecosystem, producing at most one normal Go PR, one Docker PR, and one GitHub Actions PR per run instead of one PR per dependency.
@@ -180,6 +195,10 @@ Configure these GitHub repository secrets before the first publishing run:
 | `deploy/compose/` | Container image and Compose deployment |
 | `.github/` | CI, Docker Hub publishing, and Dependabot configuration |
 | `clients/` | Web, iOS, Android, and Linux/macOS clients that consume the HTTP API |
+
+## Contributing
+
+Issues and pull requests are welcome; read [CONTRIBUTING.md](CONTRIBUTING.md) first. Report security problems privately as described in [SECURITY.md](SECURITY.md).
 
 ## License
 
