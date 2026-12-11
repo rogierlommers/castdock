@@ -1,68 +1,39 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
-import { Link } from "react-router";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
+import { Link, useSearchParams } from "react-router";
 
 import { apiRequest } from "../../api/client";
-import type { components } from "../../api/generated";
 import { Button } from "../../components/Control";
 import { formatDate } from "../../lib/formatters";
-import { errorMessage, type FeedPage, MutationStatus, refreshLibraryQueries, safeHTTPURL, type SubscribeResult } from "./library";
+import { plural } from "./ImportExportPage";
+import { type EpisodePage, errorMessage, type FeedPage, LibraryEpisodeList, MutationStatus, Pagination, refreshLibraryQueries, safeHTTPURL, type SubscribeResult, usePageParameter } from "./library";
+import { useOPMLImport } from "./opmlImport";
 
-type OPMLImport = components["schemas"]["OPMLImport"];
-type OPMLImportStatus = components["schemas"]["OPMLImportStatus"];
-
-const importQueryKey = ["library-import"] as const;
-const importPollMilliseconds = 1000;
-const importFeedsRefreshMilliseconds = 3000;
-const dismissedImportStorageKey = "castdock.dismissedImportId";
-
-function readDismissedImport() {
-  try { return window.localStorage.getItem(dismissedImportStorageKey) ?? ""; } catch { return ""; }
-}
-
-function storeDismissedImport(id: string) {
-  try { window.localStorage.setItem(dismissedImportStorageKey, id); } catch { /* Dismissal still applies for this page. */ }
-}
+const searchDebounceMilliseconds = 250;
+const minimumEpisodeSearchLength = 2;
 
 export function SubscriptionsPage() {
   const queryClient = useQueryClient();
   const feeds = useQuery({ queryKey: ["feeds"], queryFn: ({ signal }) => apiRequest<FeedPage>("/api/feeds", { signal }) });
-  const importStatus = useQuery({
-    queryKey: importQueryKey,
-    queryFn: ({ signal }) => apiRequest<OPMLImportStatus>("/api/library/import", { signal }),
-    refetchInterval: (query) => query.state.data?.job?.state === "running" ? importPollMilliseconds : false,
-  });
-  const job = importStatus.data?.job;
-  const importRunning = job?.state === "running";
-  const [dismissedImport, setDismissedImport] = useState(readDismissedImport);
-  const observedImportState = useRef<{ id: string; state: OPMLImport["state"] } | undefined>(undefined);
+  const { job, running: importRunning } = useOPMLImport();
   const [status, setStatus] = useState("");
   const [subscribing, setSubscribing] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [importing, setImporting] = useState(false);
-  const [importMessage, setImportMessage] = useState("");
-  const fileInput = useRef<HTMLInputElement>(null);
   const items = feeds.data?.items ?? [];
 
-  const feedsRefreshedAt = useRef({ processed: -1, at: 0 });
+  const [searchParams, setSearchParams] = useSearchParams();
+  const query = searchParams.get("q") ?? "";
+  const term = query.trim();
+  const [draft, setDraft] = useState(query);
+  useEffect(() => setDraft(query), [query]);
   useEffect(() => {
-    if (job?.state !== "running") return;
-    const last = feedsRefreshedAt.current;
-    if (job.processed === last.processed || Date.now() - last.at < importFeedsRefreshMilliseconds) return;
-    feedsRefreshedAt.current = { processed: job.processed, at: Date.now() };
-    void queryClient.invalidateQueries({ queryKey: ["feeds"] });
-  }, [job, queryClient]);
-
-  useEffect(() => {
-    const previous = observedImportState.current;
-    observedImportState.current = job ? { id: job.id, state: job.state } : undefined;
-    if (job && previous?.id === job.id && previous.state === "running" && job.state !== "running") void refreshLibraryQueries(queryClient);
-  }, [job, queryClient]);
-
-  function dismissImport(id: string) {
-    storeDismissedImport(id);
-    setDismissedImport(id);
-  }
+    if (draft === query) return;
+    const timer = window.setTimeout(() => {
+      // A new search starts again at the first page of episode matches.
+      setSearchParams(draft.trim() ? { q: draft } : {}, { replace: true });
+    }, searchDebounceMilliseconds);
+    return () => window.clearTimeout(timer);
+  }, [draft, query, setSearchParams]);
 
   async function subscribe(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -98,90 +69,66 @@ export function SubscriptionsPage() {
     }
   }
 
-  async function importOPML(event: ChangeEvent<HTMLInputElement>) {
-    const input = event.currentTarget;
-    const file = input.files?.[0];
-    if (!file) return;
-    setImporting(true);
-    setImportMessage(`Uploading ${file.name}…`);
-    const body = new FormData();
-    body.append("opml", file);
-    try {
-      const accepted = await apiRequest<OPMLImport>("/api/library/import", { method: "POST", body });
-      setImportMessage("");
-      queryClient.setQueryData<OPMLImportStatus>(importQueryKey, { job: accepted });
-      await refreshLibraryQueries(queryClient);
-    } catch (error) {
-      setImportMessage(errorMessage(error, "The OPML file couldn’t be imported."));
-    } finally {
-      input.value = "";
-      setImporting(false);
-    }
-  }
-
   return (
     <div className="library-content">
       <header className="library-heading"><div><p className="eyebrow">Subscriptions</p><h1 id="library-heading" tabIndex={-1}>Library</h1><p>Add podcasts and manage feed refreshes.</p></div>{items.length > 0 && <button className="control secondary-button" disabled={refreshing} onClick={() => void refreshAll()} type="button">Refresh all</button>}</header>
       <MutationStatus value={status} />
+      {importRunning && job && <p className="import-banner" role="status"><span><strong>Importing subscriptions</strong> <span className="secondary-text">{job.processed} of {job.total} feeds processed</span></span><Link to="/library/import-export">View progress</Link></p>}
       <form className="list-section library-form" onSubmit={(event) => void subscribe(event)}>
         <label className="field" htmlFor="feed-url">Podcast feed URL<input id="feed-url" name="url" placeholder="https://example.com/feed.xml" required type="url" /></label>
         <Button disabled={subscribing} type="submit">Subscribe</Button>
       </form>
-      <section aria-labelledby="opml-heading" className="list-section opml-tools">
-        <div><p className="eyebrow">Move subscriptions</p><h2 id="opml-heading">Switch apps or back up</h2><p>Podcast apps use OPML files to move subscriptions between each other.</p></div>
-        <div className="opml-actions">
-          <section aria-labelledby="opml-import-heading" className="opml-action">
-            <h3 id="opml-import-heading">Import from another app</h3>
-            <p className="secondary-text">Choose an OPML file exported from your previous podcast app. Podcasts you already follow are skipped.</p>
-            <label className="visually-hidden" htmlFor="opml-file">OPML file</label>
-            <input accept=".opml,.xml,text/x-opml,application/xml,text/xml" className="visually-hidden" disabled={importing || importRunning} id="opml-file" onChange={(event) => void importOPML(event)} ref={fileInput} tabIndex={-1} type="file" />
-            <Button disabled={importing || importRunning} onClick={() => fileInput.current?.click()} type="button">{importing ? "Uploading…" : importRunning ? "Import in progress…" : "Choose OPML file…"}</Button>
-            <MutationStatus value={importMessage} />
-            {job && (importRunning || job.id !== dismissedImport) && <ImportProgress job={job} onDismiss={() => dismissImport(job.id)} />}
-          </section>
-          <section aria-labelledby="opml-export-heading" className="opml-action">
-            <h3 id="opml-export-heading">Back up your subscriptions</h3>
-            <p className="secondary-text">Download every subscription as an OPML file to keep as a backup or open in another app.</p>
-            <a className="control secondary-button link-button" download href="/api/library/export.opml">Download OPML</a>
-          </section>
-        </div>
-      </section>
       {feeds.isPending && <div className="list-section" role="status">Loading subscriptions…</div>}
       {feeds.isError && <div className="list-section"><p role="alert">We couldn’t load subscriptions.</p><Button onClick={() => void feeds.refetch()} type="button">Try again</Button></div>}
       {feeds.data && (items.length === 0
-        ? <div className="empty-state" role="status"><h2>No subscriptions yet</h2><p>Add a feed above or import an OPML file.</p></div>
-        : <div className="feed-grid">{items.map((feed) => <FeedCard feed={feed} importRunning={importRunning} key={feed.id} />)}</div>)}
+        ? <div className="empty-state" role="status"><h2>No subscriptions yet</h2><p>Add a feed above or <Link to="/library/import-export">import an OPML file</Link>.</p></div>
+        : <>
+          <form className="library-search" onSubmit={(event) => event.preventDefault()} role="search">
+            <label className="visually-hidden" htmlFor="library-search">Search subscriptions and episodes</label>
+            <input autoComplete="off" id="library-search" onChange={(event) => setDraft(event.currentTarget.value)} onKeyDown={(event) => { if (event.key === "Escape") setDraft(""); }} placeholder="Search podcasts, episode titles and show notes" type="search" value={draft} />
+          </form>
+          {term
+            ? <SearchResults feeds={items} importRunning={importRunning} setStatus={setStatus} term={term} />
+            : <div className="feed-grid">{items.map((feed) => <FeedCard feed={feed} importRunning={importRunning} key={feed.id} />)}</div>}
+        </>)}
     </div>
   );
 }
 
-function ImportProgress({ job, onDismiss }: { job: OPMLImport; onDismiss: () => void }) {
-  if (job.state === "running") {
-    return (
-      <div className="import-progress" role="status">
-        <p><strong>Importing subscriptions</strong> <span className="secondary-text">{job.processed} of {job.total} feeds processed</span></p>
-        <progress aria-label="OPML import progress" max={Math.max(job.total, 1)} value={job.processed} />
-        <p className="secondary-text">You can keep using CastDock. Podcasts below fill in as they’re fetched.</p>
-      </div>
-    );
-  }
-  const omitted = job.failuresOmitted;
+function SearchResults({ term, feeds, importRunning, setStatus }: { term: string; feeds: Feed[]; importRunning: boolean; setStatus: Dispatch<SetStateAction<string>> }) {
+  const page = usePageParameter();
+  const needle = term.toLocaleLowerCase();
+  const matchingFeeds = feeds.filter((feed) => (feed.title || feed.url).toLocaleLowerCase().includes(needle));
+  const searchEpisodes = term.length >= minimumEpisodeSearchLength;
+  const episodes = useQuery({
+    queryKey: ["episode-search", term, page],
+    queryFn: ({ signal }) => {
+      const params = new URLSearchParams({ q: term, page: String(page) });
+      return apiRequest<EpisodePage>(`/api/episodes/search?${params.toString()}` as "/api/episodes/search", { signal });
+    },
+    enabled: searchEpisodes,
+    placeholderData: keepPreviousData,
+  });
+
   return (
-    <div className="import-progress" role="status">
-      <p><strong>{job.state === "canceled" ? "Import stopped before it finished" : "Import finished"}</strong></p>
-      <ul className="import-summary">
-        <li>{plural(job.imported, "new subscription")}{job.imported > 0 && ` (${job.refreshed} loaded)`}</li>
-        <li>{job.skipped} already in your library</li>
-        {job.failed > 0 && <li className="form-error">{job.failed} failed</li>}
-        {job.canceled > 0 && <li>{job.canceled} not fetched yet; they load on the next scheduled refresh</li>}
-      </ul>
-      {job.failures.length > 0 && <details>
-        <summary>Show failed feeds</summary>
-        <ul className="import-failures">{job.failures.map((failure, index) => <li key={`${index}-${failure.url}`}><span className="import-failure-url">{failure.url}</span><span className="secondary-text">{failure.message}</span></li>)}</ul>
-        {omitted > 0 && <p className="secondary-text">…and {omitted} more.</p>}
-      </details>}
-      <div><button className="control secondary-button" onClick={onDismiss} type="button">Dismiss</button></div>
-    </div>
+    <>
+      <section aria-labelledby="subscription-results-heading" className="list-section search-results">
+        <h2 id="subscription-results-heading">Subscriptions <span className="secondary-text">{matchingFeeds.length}</span></h2>
+        {matchingFeeds.length > 0
+          ? <div className="feed-grid">{matchingFeeds.map((feed) => <FeedCard feed={feed} importRunning={importRunning} key={feed.id} />)}</div>
+          : <p className="secondary-text">No subscriptions match “{term}”.</p>}
+      </section>
+      <section aria-busy={episodes.isFetching} aria-labelledby="episode-results-heading" className="list-section search-results">
+        <h2 id="episode-results-heading">Episodes</h2>
+        {!searchEpisodes && <p className="secondary-text">Type at least {minimumEpisodeSearchLength} characters to search episodes.</p>}
+        {searchEpisodes && episodes.isPending && <p role="status">Searching episodes…</p>}
+        {searchEpisodes && episodes.isError && <><p role="alert">{errorMessage(episodes.error, "We couldn’t search episodes.")}</p><Button onClick={() => void episodes.refetch()} type="button">Try again</Button></>}
+        {searchEpisodes && episodes.data && <>
+          <LibraryEpisodeList emptyDetail="Try another word from the episode title or show notes." emptyTitle={`No episodes match “${term}”`} episodes={episodes.data.items} setStatus={setStatus} />
+          <Pagination basePath="/library" hasNext={episodes.data.hasNext} hasPrevious={episodes.data.hasPrevious} page={page} query={term} />
+        </>}
+      </section>
+    </>
   );
 }
 
@@ -213,8 +160,4 @@ function FeedCard({ feed, importRunning }: { feed: Feed; importRunning: boolean 
 
 function feedHost(url: string) {
   try { return new URL(url).host || url; } catch { return url; }
-}
-
-function plural(count: number, noun: string) {
-  return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }

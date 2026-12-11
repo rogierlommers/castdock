@@ -47,7 +47,7 @@ describe.each([320, 375, 1280])("authenticated shell at %ipx", (width) => {
     history.replaceState({}, "", "/");
   });
 
-  it("lays out OPML import and export separately and keeps subscription cards inside their grid cells", async () => {
+  it("keeps subscription cards and search inside the layout and lays out Import/export separately", async () => {
     await page.viewport(width, width === 320 ? 568 : 900);
     const longURL = "https://rss.beehiiv.com/podcasts/019d2587-e790-7b44-bb7a-6eebcaae225c-0611459-sounds-feed-with-a-very-long-path.xml";
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
@@ -91,7 +91,16 @@ describe.each([320, 375, 1280])("authenticated shell at %ipx", (width) => {
     expect(cards[1].textContent).toMatch(/Waiting for first refresh/);
     expect(cards[2].textContent).toMatch(/First fetch failed/);
 
-    const [importCard, exportCard] = [...document.querySelectorAll<HTMLElement>(".opml-action")];
+    const search = document.querySelector<HTMLElement>("#library-search")!;
+    expectAccessibleTarget(search);
+    expect(search.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
+
+    const importExportLink = [...document.querySelectorAll<HTMLElement>(".library-nav-link")].find((link) => link.textContent === "Import/export")!;
+    await act(async () => importExportLink.click());
+    const [importCard, exportCard] = await vi.waitUntil(() => {
+      const found = [...document.querySelectorAll<HTMLElement>(".opml-action")];
+      return found.length === 2 ? found : undefined;
+    });
     const importBounds = importCard.getBoundingClientRect();
     const exportBounds = exportCard.getBoundingClientRect();
     if (width === 1280) expect(Math.abs(exportBounds.top - importBounds.top)).toBeLessThanOrEqual(1);

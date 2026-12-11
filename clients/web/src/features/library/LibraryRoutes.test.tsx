@@ -153,7 +153,7 @@ describe("LibraryRoutes", () => {
     expect(await screen.findByRole("status")).toHaveTextContent("already in progress");
   });
 
-  it("imports as soon as an OPML file is chosen, keeps export separate, and reports limits in the import card", async () => {
+  it("imports on Import/export as soon as an OPML file is chosen, keeps export separate, and reports limits in the import card", async () => {
     let failImport = false;
     let posts = 0;
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
@@ -168,7 +168,7 @@ describe("LibraryRoutes", () => {
       }
       throw new Error(`Unexpected request ${path}`);
     }));
-    renderLibrary();
+    renderLibrary("/library/import-export");
     const user = userEvent.setup();
     const exportCard = await screen.findByRole("region", { name: "Back up your subscriptions" });
     expect(within(exportCard).getByRole("link", { name: "Download OPML" })).toHaveAttribute("href", "/api/library/export.opml");
@@ -185,55 +185,51 @@ describe("LibraryRoutes", () => {
     expect(within(importCard).getByText("0 of 6 feeds processed")).toBeInTheDocument();
     expect(within(importCard).getByRole("button", { name: "Import in progress…" })).toBeDisabled();
     failImport = true;
-    cleanupAndRender();
+    cleanupAndRender("/library/import-export");
     const retryCard = await screen.findByRole("region", { name: "Import from another app" });
     await user.upload(within(retryCard).getByLabelText("OPML file"), new File(["<opml />"], "subscriptions.opml", { type: "text/x-opml" }));
     expect(await within(retryCard).findByRole("alert")).toHaveTextContent("configured limit is 500");
   });
 
-  it("polls import progress, reloads the library when done, and summarizes failures until dismissed", async () => {
+  it("polls import progress and summarizes failures until dismissed", async () => {
     window.localStorage.clear();
     const statuses = [
       importJob({ processed: 2 }),
       importJob({ processed: 4 }),
       importJob({ state: "completed", processed: 6, refreshed: 2, failed: 1, failures: [{ url: "https://broken.example/feed.xml", message: "unexpected status 500" }], finishedAt: "2026-12-11T10:01:00Z" }),
     ];
-    let feedRequests = 0;
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const path = String(input);
-      if (path === "/api/feeds") { feedRequests++; return json({ items: [], page: 1, hasPrevious: false, hasNext: false }); }
       if (path === "/api/library/import") return json({ job: statuses.length > 1 ? statuses.shift() : statuses[0] });
       throw new Error(`Unexpected request ${path}`);
     }));
-    renderLibrary();
+    renderLibrary("/library/import-export");
     const user = userEvent.setup();
     expect(await screen.findByText("2 of 6 feeds processed")).toBeInTheDocument();
-    await waitFor(() => expect(feedRequests).toBeGreaterThan(1));
     expect(screen.queryByText("Import finished")).not.toBeInTheDocument();
-    const requestsWhileRunning = feedRequests;
     expect(await screen.findByText("4 of 6 feeds processed", undefined, { timeout: 3000 })).toBeInTheDocument();
     expect(await screen.findByText("Import finished", undefined, { timeout: 3000 })).toBeInTheDocument();
     expect(screen.getByText("3 new subscriptions (2 loaded)")).toBeInTheDocument();
     expect(screen.getByText("3 already in your library")).toBeInTheDocument();
     expect(screen.getByText("1 failed")).toBeInTheDocument();
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
-    await waitFor(() => expect(feedRequests).toBeGreaterThan(requestsWhileRunning));
     await user.click(screen.getByText("Show failed feeds"));
     expect(screen.getByText("https://broken.example/feed.xml")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /broken\.example/ })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByText("Import finished")).not.toBeInTheDocument();
-    cleanupAndRender();
+    cleanupAndRender("/library/import-export");
     expect(await screen.findByRole("link", { name: "Download OPML" })).toBeInTheDocument();
-    await waitFor(() => expect(feedRequests).toBeGreaterThan(2));
     expect(screen.queryByText("Import finished")).not.toBeInTheDocument();
   });
 
-  it("shows unfetched subscriptions as pending cards instead of empty statistics", async () => {
+  it("shows unfetched subscriptions as pending cards and keeps reloading them during an import", async () => {
+    let feedRequests = 0;
     const longURL = "https://rss.beehiiv.com/podcasts/019d2587-e790-7b44-bb7a-6eebcaae225c-0611459-sounds-feed-with-a-very-long-path.xml";
     let running = true;
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const path = String(input);
+      if (path === "/api/feeds") feedRequests++;
       if (path === "/api/feeds") return json({ items: [
         { ...feed, lastError: undefined, lastSuccess: "2026-12-10T10:00:00Z", lastChecked: "2026-12-10T10:00:00Z" },
         { ...feed, id: 10, title: "", url: longURL, imageUrl: undefined, lastError: undefined, episodeCount: 0 },
@@ -254,6 +250,9 @@ describe("LibraryRoutes", () => {
     expect(pending).not.toHaveTextContent("Unknown date");
     const failed = screen.getByRole("link", { name: /broken\.example/ });
     expect(within(failed).getByText("First fetch failed")).toBeInTheDocument();
+    expect(screen.getByText("1 of 6 feeds processed")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "View progress" })).toHaveAttribute("href", "/library/import-export");
+    await waitFor(() => expect(feedRequests).toBeGreaterThan(1));
 
     running = false;
     cleanupAndRender();
@@ -268,7 +267,7 @@ describe("LibraryRoutes", () => {
       if (path === "/api/library/import") return json({});
       throw new Error(`Unexpected request ${path}`);
     }));
-    renderLibrary();
+    renderLibrary("/library/import-export");
     const user = userEvent.setup();
     await user.upload(await screen.findByLabelText("OPML file"), new File(["<opml />"], "subscriptions.opml", { type: "text/x-opml" }));
     expect(await screen.findByText(/Another OPML import is still running/)).toBeInTheDocument();
@@ -600,24 +599,17 @@ describe("LibraryRoutes", () => {
     expect(screen.queryByText("Playback speed saved at 1.5×.")).not.toBeInTheDocument();
   });
 
-  it("keeps Archive search and page in the URL and returns an episode to Up Next", async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+  it("sends old Archive links to Subscriptions, where search now covers archived episodes", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const path = String(input);
-      if (path === "/api/episodes/archive?q=space+show&page=2") return json({ items: [episode(7, "archived")], page: 2, hasPrevious: true, hasNext: false });
-      if (path === "/api/episodes/7/queue" && options?.method === "POST") return noContent();
-      if (path === "/api/episodes/archive?q=new+query&page=1") return json({ items: [], page: 1, hasPrevious: false, hasNext: false });
+      if (path === "/api/feeds") return json({ items: [feed], page: 1, hasPrevious: false, hasNext: false });
+      if (path === "/api/library/import") return json({});
       throw new Error(`Unexpected request ${path}`);
-    });
-    vi.stubGlobal("fetch", fetchMock);
-    renderLibrary("/library/archive?q=space%20show&page=2");
-    const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Episode 7, show actions" }));
-    await user.click(screen.getByRole("button", { name: "Add to Up Next" }));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/episodes/7/queue", expect.objectContaining({ method: "POST" })));
-    await user.clear(screen.getByLabelText("Search archived episodes"));
-    await user.type(screen.getByLabelText("Search archived episodes"), "new query");
-    await user.click(screen.getByRole("button", { name: "Search" }));
-    expect(await screen.findByLabelText("Current location")).toHaveTextContent("/library/archive?q=new+query&page=1");
+    }));
+    renderLibrary("/library/archive?q=old&page=2");
+    expect(await screen.findByRole("searchbox", { name: "Search subscriptions and episodes" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Current location").textContent).toBe("/library");
+    expect(within(screen.getByRole("navigation", { name: "Library" })).queryByRole("link", { name: "Archive" })).not.toBeInTheDocument();
   });
 
   it("cleans invalid page parameters and keeps equivalent keyboard-labelled controls", async () => {
@@ -629,6 +621,67 @@ describe("LibraryRoutes", () => {
     expect(await screen.findByLabelText("Current location")).toHaveTextContent("/library/recent?page=1");
     expect(screen.getByRole("navigation", { name: "Library" })).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Episode 1, show actions" })).toHaveClass("episode-summary");
+  });
+
+  it("filters subscriptions locally and searches episode titles through the API as you type", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+      const path = String(input);
+      if (path === "/api/feeds") return json({ items: [feed, { ...feed, id: 10, title: "Another Podcast" }], page: 1, hasPrevious: false, hasNext: false });
+      if (path === "/api/library/import") return json({});
+      if (path === "/api/episodes/search?q=Example&page=1") return json({ items: [episode(3, "archived")], page: 1, hasPrevious: false, hasNext: true });
+      if (path === "/api/episodes/search?q=Example&page=2") return json({ items: [episode(4, "archived")], page: 2, hasPrevious: true, hasNext: false });
+      if (path === "/api/episodes/3/queue" && options?.method === "POST") return noContent();
+      if (path === "/api/episodes/search?q=zzz&page=1") return json({ items: [], page: 1, hasPrevious: false, hasNext: false });
+      throw new Error(`Unexpected request ${path}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderLibrary();
+    const user = userEvent.setup();
+    const search = await screen.findByRole("searchbox", { name: "Search subscriptions and episodes" });
+    expect(screen.getByRole("link", { name: /Another Podcast/ })).toBeInTheDocument();
+
+    await user.type(search, "e");
+    expect(await screen.findByText("Type at least 2 characters to search episodes.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Current location")).toHaveTextContent("/library?q=e");
+    expect(fetchMock.mock.calls.some(([input]) => String(input).startsWith("/api/episodes/search"))).toBe(false);
+
+    await user.clear(search);
+    await user.type(search, "Example");
+    await waitFor(() => expect(screen.getByLabelText("Current location")).toHaveTextContent("/library?q=Example"));
+    const subscriptions = screen.getByRole("region", { name: /Subscriptions/ });
+    expect(within(subscriptions).getByRole("link", { name: /The Example Show/ })).toBeInTheDocument();
+    expect(within(subscriptions).queryByRole("link", { name: /Another Podcast/ })).not.toBeInTheDocument();
+    const episodes = screen.getByRole("region", { name: "Episodes" });
+    await user.click(await within(episodes).findByRole("button", { name: "Episode 3, show actions" }));
+    await user.click(within(episodes).getByRole("button", { name: "Add to Up Next" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/episodes/3/queue", expect.objectContaining({ method: "POST" })));
+    await user.click(within(episodes).getByRole("link", { name: "Older" }));
+    expect(await within(episodes).findByRole("button", { name: "Episode 4, show actions" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Current location")).toHaveTextContent("/library?q=Example&page=2");
+
+    await user.clear(search);
+    await user.type(search, "zzz");
+    expect(await screen.findByText("No subscriptions match “zzz”.")).toBeInTheDocument();
+    expect(await screen.findByText("No episodes match “zzz”")).toBeInTheDocument();
+    await user.clear(search);
+    await waitFor(() => expect(screen.getByLabelText("Current location").textContent).toBe("/library"));
+    expect(screen.getByRole("link", { name: /Another Podcast/ })).toBeInTheDocument();
+  });
+
+  it("offers Import/export as its own Library section", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path === "/api/feeds") return json({ items: [], page: 1, hasPrevious: false, hasNext: false });
+      if (path === "/api/library/import") return json({});
+      throw new Error(`Unexpected request ${path}`);
+    }));
+    renderLibrary();
+    const user = userEvent.setup();
+    expect(await screen.findByText("No subscriptions yet")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Download OPML" })).not.toBeInTheDocument();
+    await user.click(within(screen.getByRole("navigation", { name: "Library" })).getByRole("link", { name: "Import/export" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Import/export" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Download OPML" })).toBeInTheDocument();
   });
 
 });

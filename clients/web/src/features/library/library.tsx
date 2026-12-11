@@ -25,7 +25,7 @@ export async function refreshLibraryQueries(queryClient: QueryClient, episodeId?
 }
 
 async function refreshLibraryQueriesRaw(queryClient: QueryClient, episodeId?: number) {
-  const keys: (readonly unknown[])[] = [["feeds"], ["feed"], ["recent"], ["archive"], ["history"], ["home"]];
+  const keys: (readonly unknown[])[] = [["feeds"], ["feed"], ["recent"], ["episode-search"], ["history"], ["home"]];
   if (episodeId !== undefined) keys.push(["episode", episodeId]);
   await Promise.all(keys.map((queryKey) => queryClient.invalidateQueries({ queryKey, refetchType: "none" })));
   await Promise.all(keys.map((queryKey) => queryClient.refetchQueries({ queryKey, type: "active" }, { cancelRefetch: true })));
@@ -82,7 +82,6 @@ export function LibraryEpisodeList({
   emptyTitle,
   emptyDetail,
   setStatus,
-  archiveEnabled = true,
   episodeSupplement,
   incompleteLabel,
 }: {
@@ -90,7 +89,6 @@ export function LibraryEpisodeList({
   emptyTitle: string;
   emptyDetail: string;
   setStatus: Dispatch<SetStateAction<string>>;
-  archiveEnabled?: boolean;
   episodeSupplement?: (episode: Episode) => ReactNode;
   incompleteLabel?: string;
 }) {
@@ -134,7 +132,7 @@ export function LibraryEpisodeList({
     } else {
       result.push({ label: "Add to Up Next", disabled: pending, onAction: () => void mutate("Add to Up Next", episode, () => apiRequest<void>(episodePath(episode.id, "queue"), { method: "POST" })) });
     }
-    if (archiveEnabled && episode.state === "inbox") {
+    if (episode.state === "inbox") {
       result.push({ label: "Archive", disabled: pending, onAction: () => void mutate("Archive", episode, () => apiRequest<void>(episodePath(episode.id, "archive"), { method: "POST" })) });
     }
     if (!episode.completed) {
