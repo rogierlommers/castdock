@@ -76,13 +76,10 @@ Requirements: Go 1.27 or newer and Node.js 22.22 or newer (Node.js 24 is the CI 
 
 ```sh
 cp .env.example .env
-mkdir -p data
-npm ci --prefix clients/web
-npm --prefix clients/web run build
 ./run.sh
 ```
 
-Open <http://localhost:8080>. Runtime configuration is environment-variable-only; `.env` is a local shell convenience and is ignored by Git.
+`run.sh` loads `.env`, installs web dependencies when `clients/web/package-lock.json` has changed, rebuilds the embedded web bundle, and starts the Go service. Open <http://localhost:8080>. Runtime configuration is environment-variable-only; `.env` is a local shell convenience and is ignored by Git.
 
 ## Run with Docker Compose
 
