@@ -1,0 +1,22 @@
+name: Feature request
+description: Suggest an improvement for CastDock
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: CastDock is deliberately single-user and self-hosted; see "Opinionated by design" in the README.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Describe how you listen today and where CastDock gets in the way.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered
