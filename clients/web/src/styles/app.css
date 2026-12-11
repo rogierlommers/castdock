@@ -211,8 +211,16 @@ p {
 .state-badge { background: var(--color-surface-muted); border-radius: 999px; color: var(--color-text-secondary); font-size: .75rem; padding: .2rem .5rem; text-transform: capitalize; }
 .state-badge.played { color: var(--color-accent); }
 .episode-details { display: grid; gap: var(--space-3); padding: 0 var(--space-2) var(--space-3) calc(var(--artwork-size) + var(--space-5)); }
-.episode-movement { display: flex; gap: var(--space-2); padding: 0 var(--space-2) var(--space-2) calc(var(--artwork-size) + var(--space-5)); }
-.episode-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.episode-actions { display: flex; gap: 6px; }
+.episode-action { align-items: center; background: var(--color-action-tile); border: 0; border-radius: 10px; color: var(--color-action); cursor: pointer; display: flex; flex: 1 1 0; flex-direction: column; font: inherit; font-size: .72rem; font-weight: 600; gap: 3px; justify-content: center; max-width: 5.5rem; min-height: 52px; min-width: 0; padding: 6px 4px; transition: background-color var(--motion-fast) ease, transform var(--motion-fast) ease; }
+.episode-action span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.episode-action:hover:not(:disabled) { background: var(--color-action-tile-hover); }
+.episode-action.prominent { background: var(--color-action-fill); color: var(--color-on-action-fill); }
+.episode-action.prominent:hover:not(:disabled) { background: var(--color-action-fill); filter: brightness(1.08); }
+.episode-action:active:not(:disabled) { transform: scale(.96); }
+.episode-action:disabled { cursor: default; opacity: .4; }
+.episode-action:focus-visible { outline: 3px solid var(--color-focus); outline-offset: 2px; }
+.action-icon { flex: none; }
 .show-notes { line-height: 1.5; overflow-wrap: anywhere; }
 .show-notes a { text-decoration: underline; }
 .mini-player { align-items: center; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-medium); bottom: calc(var(--space-4) + var(--refresh-status-height)); box-shadow: 0 8px 30px rgb(0 0 0 / 18%); display: flex; flex-wrap: wrap; gap: var(--space-2); left: calc(15rem + var(--space-4)); padding: var(--space-2); position: fixed; right: var(--space-4); z-index: 20; }
@@ -362,7 +370,9 @@ p {
   .player-global-error { bottom: calc(var(--control-min-size) + var(--space-2) + var(--refresh-status-height)); left: var(--space-2); right: var(--space-2); }
   .player-backdrop { padding: 0; }
   .expanded-player { border-radius: 0; height: 100%; max-height: 100%; max-width: none; }
-  .episode-details, .episode-movement { padding-inline-start: var(--space-2); }
+  .episode-details { padding-inline: 0; }
+  .episode-actions { gap: 4px; }
+  .episode-action { font-size: .68rem; letter-spacing: -.01em; max-width: none; padding-inline: 2px; }
   .library-heading { display: grid; }
   .library-form, .playback-options { align-items: stretch; grid-template-columns: 1fr; }
   .podcast-header { grid-template-columns: 5rem minmax(0, 1fr); }
@@ -380,4 +390,10 @@ p {
   .sign-in-card {
     box-shadow: none;
   }
+}
+
+/* The narrowest phones: give episode actions the section padding so six 44px tiles still fit on one row. */
+@media (max-width: 359px) {
+  .list-section { padding-inline: var(--space-2); }
+  .episode-actions { gap: 2px; }
 }

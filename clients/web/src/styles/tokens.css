@@ -10,6 +10,12 @@
   --color-border: #c7c7cc;
   --color-focus: #0a66c2;
   --color-danger: #b42318;
+  /* Episode actions follow the iOS app's orange tint; captions use a deeper shade to stay readable on light tiles. */
+  --color-action: #a65200;
+  --color-action-fill: #ff9500;
+  --color-on-action-fill: #1c1c1e;
+  --color-action-tile: rgb(118 118 128 / 12%);
+  --color-action-tile-hover: rgb(118 118 128 / 20%);
   --control-min-size: 44px;
   --artwork-size: 56px;
   --radius-small: 9px;
@@ -40,5 +46,10 @@
     --color-border: #48484a;
     --color-focus: #64b5f6;
     --color-danger: #ff6961;
+    --color-action: #ff9f0a;
+    --color-action-fill: #ff9f0a;
+    --color-on-action-fill: #1c1c1e;
+    --color-action-tile: rgb(118 118 128 / 24%);
+    --color-action-tile-hover: rgb(118 118 128 / 34%);
   }
 }

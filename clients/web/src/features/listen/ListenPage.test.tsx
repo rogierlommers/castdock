@@ -251,11 +251,41 @@ describe("ListenPage", () => {
     renderListen();
     const user = userEvent.setup();
     const upNext = await screen.findByRole("region", { name: "Up Next · 2" });
+    expect(within(upNext).queryByRole("button", { name: "Move Episode 2 down" })).not.toBeInTheDocument();
+    await user.click(within(upNext).getByRole("button", { name: "Episode 2, show actions" }));
     expect(within(upNext).getByRole("button", { name: "Move Episode 2 up" })).toBeDisabled();
     await user.click(within(upNext).getByRole("button", { name: "Move Episode 2 down" }));
 
     expect(await screen.findByRole("status", { name: "Queue update" })).toHaveTextContent("Episode 2 moved to position 2");
     expect(fetchMock).toHaveBeenCalledWith("/api/queue/reorder", expect.objectContaining({ body: JSON.stringify({ episodeId: 2, targetPosition: 2 }) }));
+  });
+
+  it("shows expanded actions as one labelled row with the primary action first", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(home)));
+    renderListen();
+    const user = userEvent.setup();
+    const row = await screen.findByTestId("queue-episode-2");
+    await user.click(within(row).getByRole("button", { name: "Episode 2, show actions" }));
+
+    const group = within(row).getByRole("group", { name: "Actions for Episode 2" });
+    const buttons = within(group).getAllByRole("button");
+    expect(buttons.map((button) => button.textContent)).toEqual(["Play", "Up", "Down", "Archive", "Played", "Notes"]);
+    expect(buttons[0]).toHaveAccessibleName("Play now");
+    expect(buttons[0]).toHaveClass("prominent");
+    expect(within(group).getByRole("button", { name: "Mark as played" })).toHaveAttribute("title", "Mark as played");
+    await user.click(within(group).getByRole("button", { name: "Show notes" }));
+    expect(within(group).getByRole("button", { name: "Hide show notes" })).toHaveTextContent("Notes");
+  });
+
+  it("leaves out queue moves when Up Next holds a single episode", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({ inbox: [], upNext: [makeEpisode(2, "queued", 1)] })));
+    renderListen();
+    const user = userEvent.setup();
+    const row = await screen.findByTestId("queue-episode-2");
+    await user.click(within(row).getByRole("button", { name: "Episode 2, show actions" }));
+
+    expect(within(row).getByRole("button", { name: "Play now" })).toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: /^Move Episode 2/ })).not.toBeInTheDocument();
   });
 
   it("reorders with pointer drag using the dropped absolute target", async () => {
@@ -282,11 +312,11 @@ describe("ListenPage", () => {
     renderListen();
     const user = userEvent.setup();
     const row = await screen.findByTestId("queue-episode-2");
+    await user.click(within(row).getByRole("button", { name: "Episode 2, show actions" }));
     await user.click(within(row).getByRole("button", { name: "Move Episode 2 down" }));
 
     expect(within(row).getByRole("button", { name: "Move Episode 2 down" })).toBeDisabled();
     expect(row).toHaveAttribute("draggable", "false");
-    await user.click(within(row).getByRole("button", { name: "Episode 2, show actions" }));
     expect(within(row).getByRole("button", { name: "Archive" })).toBeDisabled();
 
     reorder.resolve(new Response(null, { status: 204 }));

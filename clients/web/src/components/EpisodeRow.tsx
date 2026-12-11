@@ -1,13 +1,21 @@
 import { useState, type DragEvent, type ReactNode } from "react";
 
+import { ActionIcon, type ActionIconName } from "./ActionIcon";
+
 import type { Episode } from "../player/PlayerProvider";
 import { formatDate, formatPlayTimeLeft } from "../lib/formatters";
 import { ShowNotes } from "./ShowNotes";
 
 export interface EpisodeAction {
+  /** The accessible name; it must contain the visible shortLabel. */
   label: string;
+  /** The compact caption shown under the icon; defaults to label. */
+  shortLabel?: string;
+  icon: ActionIconName;
   onAction: () => void;
   disabled?: boolean;
+  /** The primary action, filled with the accent color like the iOS app. */
+  prominent?: boolean;
 }
 
 export function EpisodeRow({
@@ -22,7 +30,8 @@ export function EpisodeRow({
 }: {
   episode: Episode;
   actions: EpisodeAction[];
-  movement?: ReactNode;
+  /** Queue moves, shown after the primary action while the row is expanded. */
+  movement?: EpisodeAction[];
   drag?: { onDragStart: (event: DragEvent) => void; onDragOver: (event: DragEvent) => void; onDrop: (event: DragEvent) => void };
   testId?: string;
   showStatus?: boolean;
@@ -55,16 +64,37 @@ export function EpisodeRow({
         </span>
         <span aria-hidden="true">{expanded ? "⌃" : "⌄"}</span>
       </button>
-      {movement && <div className="episode-movement">{movement}</div>}
       {expanded && (
         <div className="episode-details">
-          <div className="episode-actions">
-            {actions.map((action) => <button className="control secondary-button" disabled={action.disabled} key={action.label} onClick={action.onAction} type="button">{action.label}</button>)}
-            <button className="control secondary-button" onClick={() => setNotesVisible((value) => !value)} type="button">{notesVisible ? "Hide show notes" : "Show notes"}</button>
+          <div className="episode-actions" role="group" aria-label={`Actions for ${episode.title}`}>
+            {[...actions.slice(0, 1), ...(movement ?? []), ...actions.slice(1)].map((action) => <ActionButton action={action} key={action.label} />)}
+            <ActionButton action={{
+              label: notesVisible ? "Hide show notes" : "Show notes",
+              shortLabel: "Notes",
+              icon: "notes",
+              onAction: () => setNotesVisible((value) => !value),
+            }} />
           </div>
           {notesVisible && <ShowNotes fallback={episode.description} html={episode.descriptionHtml} />}
         </div>
       )}
     </article>
+  );
+}
+
+function ActionButton({ action }: { action: EpisodeAction }) {
+  const caption = action.shortLabel ?? action.label;
+  return (
+    <button
+      aria-label={caption === action.label ? undefined : action.label}
+      className={`episode-action${action.prominent ? " prominent" : ""}`}
+      disabled={action.disabled}
+      onClick={action.onAction}
+      title={caption === action.label ? undefined : action.label}
+      type="button"
+    >
+      <ActionIcon name={action.icon} />
+      <span>{caption}</span>
+    </button>
   );
 }

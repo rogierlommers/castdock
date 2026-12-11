@@ -36,7 +36,7 @@ describe("persistent player browser integration", () => {
 
     const playNow = await vi.waitUntil(() => document.querySelector<HTMLButtonElement>('[aria-label="Persistent players, show actions"]'));
     playNow.click();
-    (await vi.waitUntil(() => Array.from(document.querySelectorAll("button")).find((button) => button.textContent === "Play now"))).click();
+    (await vi.waitUntil(() => document.querySelector<HTMLButtonElement>('button[aria-label="Play now"]'))).click();
     const mini = await vi.waitUntil(() => document.querySelector<HTMLButtonElement>('[aria-label="Open full player"]'));
     const audio = await vi.waitUntil(() => document.querySelector<HTMLAudioElement>("audio[data-testid=castdock-audio]"));
     audio.currentTime = 21;
