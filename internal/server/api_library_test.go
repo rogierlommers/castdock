@@ -34,6 +34,16 @@ type libraryAPIRepository struct {
 	state                     podcast.EpisodeState
 	search                    string
 	stateLimit, stateOffset   int
+	searchEpisodes            []podcast.Episode
+	titleSearch               string
+	searchLimit, searchOffset int
+	searchCalls               int
+}
+
+func (r *libraryAPIRepository) SearchEpisodes(_ context.Context, search string, limit, offset int) ([]podcast.Episode, error) {
+	r.searchCalls++
+	r.titleSearch, r.searchLimit, r.searchOffset = search, limit, offset
+	return r.searchEpisodes, nil
 }
 
 func (r *libraryAPIRepository) Feed(context.Context, int64) (podcast.Feed, error) {
@@ -348,6 +358,32 @@ func TestAPIRecentAndArchivePages(t *testing.T) {
 	}
 }
 
+func TestAPIEpisodeTitleSearch(t *testing.T) {
+	repository := &libraryAPIRepository{fakeRepository: &fakeRepository{}}
+	for index := 0; index < 51; index++ {
+		repository.searchEpisodes = append(repository.searchEpisodes, podcast.Episode{ID: int64(index + 1), Title: "Needle", State: podcast.EpisodeStateInbox, FeedPlaybackSpeed: 1})
+	}
+	server := newLibraryAPIServer(t, repository, nil, Options{})
+
+	search := httptest.NewRecorder()
+	server.Handler().ServeHTTP(search, httptest.NewRequest(http.MethodGet, "http://castdock.test/api/episodes/search?q=%20needle%20&page=2", nil))
+	if search.Code != http.StatusOK || repository.titleSearch != "needle" || repository.searchLimit != 51 || repository.searchOffset != 50 || !strings.Contains(search.Body.String(), `"hasNext":true`) || !strings.Contains(search.Body.String(), `"hasPrevious":true`) || strings.Count(search.Body.String(), `"id":`) != 50 {
+		t.Fatalf("search: status=%d search=%q query=%d/%d body=%s", search.Code, repository.titleSearch, repository.searchLimit, repository.searchOffset, search.Body.String())
+	}
+
+	calls := repository.searchCalls
+	for _, query := range []string{"", "?q=%20%20", "?q=" + strings.Repeat("a", 201), "?q=x&page=0"} {
+		invalid := httptest.NewRecorder()
+		server.Handler().ServeHTTP(invalid, httptest.NewRequest(http.MethodGet, "http://castdock.test/api/episodes/search"+query, nil))
+		if invalid.Code != http.StatusBadRequest {
+			t.Fatalf("search %q: status=%d body=%s", query, invalid.Code, invalid.Body.String())
+		}
+	}
+	if repository.searchCalls != calls {
+		t.Fatalf("invalid searches reached the repository %d times", repository.searchCalls-calls)
+	}
+}
+
 func TestAPILibraryImportCountsAndLimits(t *testing.T) {
 	validFeed := `<?xml version="1.0"?><rss version="2.0"><channel><title>Imported</title><link>https://example.com</link><description>Example</description></channel></rss>`
 	feedServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, validFeed) }))
@@ -528,7 +564,7 @@ func TestOpenAPILibrarySecurityErrorsUseStructuredAPIError(t *testing.T) {
 	for _, operation := range [][2]string{
 		{"/api/feeds", "get"}, {"/api/feeds", "post"}, {"/api/feeds/refresh", "post"},
 		{"/api/feeds/{id}", "get"}, {"/api/feeds/{id}/refresh", "post"},
-		{"/api/episodes/recent", "get"}, {"/api/episodes/archive", "get"},
+		{"/api/episodes/recent", "get"}, {"/api/episodes/archive", "get"}, {"/api/episodes/search", "get"},
 		{"/api/library/import", "post"}, {"/api/library/export.opml", "get"},
 	} {
 		if got := document.Paths[operation[0]][operation[1]].Responses["401"].Ref; got != unauthorized {

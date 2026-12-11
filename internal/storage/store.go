@@ -470,6 +470,31 @@ func (s *Store) EpisodesByState(ctx context.Context, state podcast.EpisodeState,
 	return scanEpisodes(rows)
 }
 
+// SearchEpisodes finds episodes in any lifecycle state whose title or plain-text show notes
+// contain search, matched literally (LIKE wildcards in the input are escaped) and
+// case-insensitively for ASCII. Title matches rank above show-note matches, newest first.
+func (s *Store) SearchEpisodes(ctx context.Context, search string, limit, offset int) ([]podcast.Episode, error) {
+	search = strings.TrimSpace(search)
+	if search == "" {
+		return []podcast.Episode{}, nil
+	}
+	pattern := escapeLike(search)
+	rows, err := s.db.QueryContext(ctx, episodeSelect+`
+		WHERE e.title LIKE '%' || ? || '%' ESCAPE '\'
+			OR e.description LIKE '%' || ? || '%' ESCAPE '\'
+		ORDER BY e.title LIKE '%' || ? || '%' ESCAPE '\' DESC, e.published_at DESC, e.id DESC
+		LIMIT ? OFFSET ?`, pattern, pattern, pattern, limit, offset)
+	if err != nil {
+		return nil, fmt.Errorf("search episodes: %w", err)
+	}
+	defer rows.Close()
+	return scanEpisodes(rows)
+}
+
+func escapeLike(value string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(value)
+}
+
 func (s *Store) QueuedEpisodes(ctx context.Context) ([]podcast.Episode, error) {
 	rows, err := s.db.QueryContext(ctx, episodeSelect+`
 		WHERE e.state = ?

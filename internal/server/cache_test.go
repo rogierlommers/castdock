@@ -11,7 +11,7 @@ func TestAPIResponsesPreventCaching(t *testing.T) {
 	server := newTestServer(t, &fakeRepository{})
 	for _, path := range []string{
 		"/api/session", "/api/home", "/api/feeds", "/api/feeds/1",
-		"/api/episodes/1", "/api/episodes/recent", "/api/episodes/archive",
+		"/api/episodes/1", "/api/episodes/recent", "/api/episodes/archive", "/api/episodes/search?q=x",
 		"/api/history", "/api/system", "/api/library/export.opml",
 		"/api/openapi.yaml", "/api/episodes/invalid", "/api/unknown",
 		"/api/system/network-events/stream",

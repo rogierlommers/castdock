@@ -375,6 +375,35 @@ paths:
           $ref: "#/components/responses/UnauthorizedAPIError"
         "500":
           $ref: "#/components/responses/InternalAPIError"
+  /api/episodes/search:
+    get:
+      tags: [Library]
+      summary: Search episodes across the library
+      description: Matches the search text literally and case-insensitively against episode titles and plain-text show notes in every lifecycle state. Title matches come first; within each group, newest first.
+      operationId: searchEpisodes
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - name: q
+          in: query
+          required: true
+          description: Search text for titles and show notes; surrounding whitespace is ignored
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+      responses:
+        "200":
+          description: Bounded page of matching episodes
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EpisodePage"
+        "400":
+          $ref: "#/components/responses/BadAPIRequest"
+        "401":
+          $ref: "#/components/responses/UnauthorizedAPIError"
+        "500":
+          $ref: "#/components/responses/InternalAPIError"
   /api/episodes/{id}:
     get:
       tags: [Playback]

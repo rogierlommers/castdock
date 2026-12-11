@@ -33,6 +33,7 @@ type Repository interface {
 	Feed(context.Context, int64) (podcast.Feed, error)
 	EpisodesForFeed(context.Context, int64, int, int) ([]podcast.Episode, error)
 	EpisodesByState(context.Context, podcast.EpisodeState, string, int, int) ([]podcast.Episode, error)
+	SearchEpisodes(context.Context, string, int, int) ([]podcast.Episode, error)
 	QueuedEpisodes(context.Context) ([]podcast.Episode, error)
 	CurrentPlayingEpisode(context.Context) (podcast.Episode, error)
 	NextQueuedEpisode(context.Context) (podcast.Episode, error)

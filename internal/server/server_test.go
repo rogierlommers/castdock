@@ -65,6 +65,9 @@ func (f *fakeRepository) EpisodesForFeed(context.Context, int64, int, int) ([]po
 func (f *fakeRepository) EpisodesByState(context.Context, podcast.EpisodeState, string, int, int) ([]podcast.Episode, error) {
 	return nil, nil
 }
+func (f *fakeRepository) SearchEpisodes(context.Context, string, int, int) ([]podcast.Episode, error) {
+	return nil, nil
+}
 func (f *fakeRepository) QueuedEpisodes(context.Context) ([]podcast.Episode, error) {
 	return f.queued, nil
 }
