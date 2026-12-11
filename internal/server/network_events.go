@@ -122,6 +122,8 @@ func networkEventDescription(method, path string) string {
 		return "Episode archived"
 	case method == http.MethodPost && strings.HasSuffix(path, "/played"):
 		return "Episode marked as played"
+	case method == http.MethodGet && strings.HasPrefix(path, "/api/episodes/") && strings.HasSuffix(path, "/chapters"):
+		return "Chapters synchronized"
 	case method == http.MethodGet && strings.HasPrefix(path, "/api/episodes/"):
 		return "Episode synchronized"
 	default:

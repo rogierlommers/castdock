@@ -545,6 +545,73 @@ describe("PlayerProvider", () => {
     expect(screen.getByLabelText("player error")).toBeEmptyDOMElement();
   });
 
+  it("lists chapters in the full player and seeks to them", async () => {
+    const chapterResponse = {
+      status: "fetched",
+      source: "id3",
+      chapters: [
+        { startSeconds: 0, endSeconds: 30, title: "The horror", hidden: false },
+        { startSeconds: 30, title: "Sponsor", hidden: true },
+        { startSeconds: 60, title: "ATP gift memberships!", url: "https://atp.fm/gift", hidden: false },
+        { startSeconds: 90, title: "Unsafe link", url: "javascript:alert(1)", hidden: false },
+      ],
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path.endsWith("/chapters")) return json(chapterResponse);
+      if (path.endsWith("/playback")) return json({});
+      return json(episode);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    queryClient.setQueryData(["home"], { inbox: [], upNext: [] });
+    render(<QueryClientProvider client={queryClient}><PlayerProvider><Harness /><PlayerChrome /></PlayerProvider></QueryClientProvider>);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    await screen.findByRole("region", { name: "Now playing" });
+    expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith("/chapters"))).toBe(false);
+    await user.click(screen.getByRole("button", { name: "Open full player" }));
+
+    expect(await screen.findByText("Chapters (3)")).toBeInTheDocument();
+    expect(screen.queryByText("Sponsor")).not.toBeInTheDocument();
+    // The episode resumes at 35 seconds: inside the first listed chapter.
+    expect(screen.getByText("Chapter 1 of 3")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Play from 0:00: The horror" })).toHaveAttribute("aria-current", "true");
+    expect(screen.getByRole("link", { name: "Open link for ATP gift memberships!" })).toHaveAttribute("href", "https://atp.fm/gift");
+    expect(screen.queryByRole("link", { name: "Open link for Unsafe link" })).not.toBeInTheDocument();
+
+    const audio = screen.getByTestId("castdock-audio") as HTMLAudioElement;
+    await user.click(screen.getByRole("button", { name: "Play from 1:00: ATP gift memberships!" }));
+    expect(audio.currentTime).toBe(60);
+    expect(screen.getByText("Chapter 2 of 3")).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith("/playback"))).toBe(true);
+
+    await user.click(screen.getByRole("button", { name: "Next chapter" }));
+    expect(audio.currentTime).toBe(90);
+    expect(screen.getByRole("button", { name: "Next chapter" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Previous chapter" }));
+    expect(audio.currentTime).toBe(60);
+    await user.click(screen.getByRole("button", { name: "Previous chapter" }));
+    expect(audio.currentTime).toBe(0);
+  });
+
+  it("shows no chapter controls when an episode has none", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) =>
+      String(input).endsWith("/chapters") ? json({ status: "none", chapters: [] }) : json(episode)));
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    queryClient.setQueryData(["home"], { inbox: [], upNext: [] });
+    render(<QueryClientProvider client={queryClient}><PlayerProvider><Harness /><PlayerChrome /></PlayerProvider></QueryClientProvider>);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    await user.click(await screen.findByRole("button", { name: "Open full player" }));
+    await waitFor(() => expect(queryClient.getQueryData(["chapters", episode.id])).toBeDefined());
+
+    expect(screen.queryByRole("button", { name: "Next chapter" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Chapters \(/)).not.toBeInTheDocument();
+  });
+
   it("shows an accessible canonical-load error when no episode is active", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
     renderPlayerChrome();

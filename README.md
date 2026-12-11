@@ -10,6 +10,8 @@ CastDock is deliberately focused on personal self-hosting, not multi-tenant SaaS
 
 Audio streams directly from each podcast publisher. CastDock stores metadata and playback state, not media files.
 
+Episode chapters are collected in the background from three publisher sources, in order of preference: inline Podlove Simple Chapters in the feed, a Podcasting 2.0 `<podcast:chapters>` JSON document, or ID3v2 chapter frames at the start of an MP3 enclosure. For ID3 chapters CastDock requests only the first bytes of the file (64 KiB, or up to the tag size, at most 1 MiB) and never stores or proxies audio. Those requests count as a small hit in the publisher's download analytics. Inbox and queued episodes are looked up as they appear; other episodes when a client first asks for their chapters through `GET /api/episodes/{id}/chapters`. The web player's full view shows the current chapter, previous/next chapter buttons, and a chapter list that seeks on selection and links to each chapter's publisher URL; advertisement chapters marked as hidden are left out of the list. The same private-network policy, timeouts, and size limits apply as for feeds.
+
 Each subscription can define its own playback speed from 0.5× to 3× on the podcast page or directly in the web and iOS players. The preference is stored by the backend and applied automatically whenever an episode from that podcast is played.
 
 The responsive web client provides **Listen**, **Library**, **Play History**, and **System** areas in one application shell. A persistent mini-player and expandable full player continue playing while client-side navigation moves between those areas. Listen combines Inbox and Up Next with lifecycle actions and accessible queue reordering. Library contains Subscriptions, Recent Published, and Import/export views. Subscriptions has a live search that filters podcasts by name and finds episodes in any state, archived ones included, by title or show notes; title matches are listed first. Old Archive links redirect to Subscriptions. Import/export holds OPML upload and download. An OPML upload is accepted as soon as its subscriptions are stored; the first fetch of each new podcast runs in the background while Import/export shows a progress bar and then a summary with any failed feeds, and Subscriptions shows a short progress notice while new podcasts fill in. One import runs at a time, and its progress is kept in memory only: after a restart, imported subscriptions that were not fetched yet load on the next scheduled refresh. An active queued episode is hidden from Up Next on both web and iOS while its backend queue state remains intact until completion. Completing or marking a queued episode as played archives it and compacts the queue.
@@ -94,7 +96,7 @@ See [`deploy/compose/README.md`](deploy/compose/README.md) for exposure, persist
 
 With CastDock running, open the self-hosted Swagger UI at <http://localhost:8080/swagger/index.html>. The embedded OpenAPI 3.0 document is available directly at <http://localhost:8080/api/openapi.yaml> and lives in [`api/openapi.yaml`](api/openapi.yaml).
 
-The contract covers the browser and native-client APIs, including sessions, library management, playback synchronization, queue reordering, System diagnostics, and OPML import/export. Browser writes retain exact same-origin protection, while native writes identify their client on API routes.
+The contract covers the browser and native-client APIs, including sessions, library management, playback synchronization, episode chapters, queue reordering, System diagnostics, and OPML import/export. Browser writes retain exact same-origin protection, while native writes identify their client on API routes.
 
 ## Development checks
 
@@ -169,7 +171,7 @@ Configure these GitHub repository secrets before the first publishing run:
 | `cmd/castdock/` | Process entrypoint, dependency wiring, scheduling, and shutdown |
 | `internal/podcast/` | Podcast, feed, subscription, and episode domain records |
 | `internal/playback/` | Playback-state validation |
-| `internal/syndication/` | Safe RSS retrieval, parsing, OPML import, and refresh orchestration |
+| `internal/syndication/` | Safe RSS retrieval, parsing, chapter lookup, OPML import, and refresh orchestration |
 | `internal/storage/` | SQLite migrations and persistence |
 | `internal/server/` | HTTP routes, middleware, API handlers, and SPA delivery |
 | `clients/web/` | React/TypeScript web client source and frontend tests |

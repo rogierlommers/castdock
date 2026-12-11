@@ -79,6 +79,11 @@ type ParsedEpisode struct {
 	EnclosureURL    string
 	EnclosureType   string
 	ImageURL        string
+	// ChaptersURL is the Podcasting 2.0 <podcast:chapters> document, if any.
+	ChaptersURL string
+	// Chapters holds inline Podlove Simple Chapters; nil when the feed has
+	// none.
+	Chapters []Chapter
 }
 
 type LibraryStatistics struct {

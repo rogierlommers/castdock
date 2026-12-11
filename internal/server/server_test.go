@@ -42,6 +42,12 @@ type fakeRepository struct {
 	queueID       int64
 	queueTarget   *int
 	queueErr      error
+	chapters      podcast.EpisodeChapters
+	chaptersErr   error
+}
+
+func (f *fakeRepository) EpisodeChapters(context.Context, int64) (podcast.EpisodeChapters, error) {
+	return f.chapters, f.chaptersErr
 }
 
 func (f *fakeRepository) Health(context.Context) error                      { return nil }

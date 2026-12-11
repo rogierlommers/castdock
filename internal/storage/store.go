@@ -356,11 +356,15 @@ func (s *Store) SaveParsedFeed(ctx context.Context, feedID int64, parsed podcast
 		if episode.PublishedAt != nil {
 			published = formatTime(*episode.PublishedAt)
 		}
-		_, err := tx.ExecContext(ctx, `
+		// A changed chapters document or enclosure, or a feed that used to carry
+		// inline chapters, invalidates earlier lookups. Stored rows stay until a
+		// new lookup replaces them.
+		var episodeID int64
+		err := tx.QueryRowContext(ctx, `
 			INSERT INTO episodes(
 				feed_id, guid, title, description, description_html, published_at, duration_seconds,
-				enclosure_url, enclosure_type, image_url, created_at, updated_at, state
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				enclosure_url, enclosure_type, image_url, chapters_url, created_at, updated_at, state
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(feed_id, guid) DO UPDATE SET
 				title = excluded.title,
 				description = excluded.description,
@@ -370,13 +374,23 @@ func (s *Store) SaveParsedFeed(ctx context.Context, feedID int64, parsed podcast
 				enclosure_url = excluded.enclosure_url,
 				enclosure_type = excluded.enclosure_type,
 				image_url = excluded.image_url,
-				updated_at = excluded.updated_at`,
+				chapters_url = excluded.chapters_url,
+				chapters_status = CASE WHEN `+chapterInputsChanged+` THEN 'pending' ELSE episodes.chapters_status END,
+				chapters_attempts = CASE WHEN `+chapterInputsChanged+` THEN 0 ELSE episodes.chapters_attempts END,
+				chapters_retry_at = CASE WHEN `+chapterInputsChanged+` THEN NULL ELSE episodes.chapters_retry_at END,
+				updated_at = excluded.updated_at
+			RETURNING id`,
 			feedID, episode.GUID, episode.Title, episode.Description, episode.DescriptionHTML, published,
 			episode.DurationSeconds, episode.EnclosureURL, episode.EnclosureType,
-			episode.ImageURL, now, now, newEpisodeState,
-		)
+			episode.ImageURL, episode.ChaptersURL, now, now, newEpisodeState,
+		).Scan(&episodeID)
 		if err != nil {
 			return fmt.Errorf("upsert episode %q: %w", episode.GUID, err)
+		}
+		if episode.Chapters != nil {
+			if err := replaceChaptersTx(ctx, tx, episodeID, podcast.ChapterSourcePSC, episode.Chapters, now); err != nil {
+				return fmt.Errorf("store inline chapters for episode %q: %w", episode.GUID, err)
+			}
 		}
 	}
 	if err := tx.Commit(); err != nil {

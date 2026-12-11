@@ -61,6 +61,35 @@ func newAPIEpisode(episode podcast.Episode) apiEpisodeResponse {
 	}
 }
 
+type apiEpisodeChaptersResponse struct {
+	Status   podcast.ChapterStatus `json:"status"`
+	Source   podcast.ChapterSource `json:"source,omitempty"`
+	Chapters []apiChapterResponse  `json:"chapters"`
+}
+
+type apiChapterResponse struct {
+	StartSeconds float64  `json:"startSeconds"`
+	EndSeconds   *float64 `json:"endSeconds,omitempty"`
+	Title        string   `json:"title"`
+	URL          string   `json:"url,omitempty"`
+	ImageURL     string   `json:"imageUrl,omitempty"`
+	Hidden       bool     `json:"hidden"`
+}
+
+func newAPIEpisodeChapters(chapters podcast.EpisodeChapters) apiEpisodeChaptersResponse {
+	response := apiEpisodeChaptersResponse{
+		Status: chapters.Status, Source: chapters.Source,
+		Chapters: make([]apiChapterResponse, 0, len(chapters.Chapters)),
+	}
+	for _, chapter := range chapters.Chapters {
+		response.Chapters = append(response.Chapters, apiChapterResponse{
+			StartSeconds: chapter.StartSeconds, EndSeconds: chapter.EndSeconds, Title: chapter.Title,
+			URL: chapter.URL, ImageURL: chapter.ImageURL, Hidden: chapter.Hidden,
+		})
+	}
+	return response
+}
+
 func apiEpisodes(episodes []podcast.Episode) []apiEpisodeResponse {
 	result := make([]apiEpisodeResponse, 0, len(episodes))
 	for _, episode := range episodes {
