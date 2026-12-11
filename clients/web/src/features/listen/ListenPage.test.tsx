@@ -56,7 +56,7 @@ describe("ListenPage", () => {
     renderListen();
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Episode 1, show actions" }));
-    await user.click(screen.getByRole("button", { name: "To top of queue" }));
+    await user.click(screen.getByRole("button", { name: "Play Next" }));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/episodes/1/queue", expect.objectContaining({ body: JSON.stringify({ targetPosition: 1 }) })));
     expect(fetchMock).not.toHaveBeenCalledWith("/api/queue/reorder", expect.anything());
@@ -78,7 +78,7 @@ describe("ListenPage", () => {
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole("button", { name: "Episode 1, show actions" }));
-    await user.click(screen.getByRole("button", { name: "To top of queue" }));
+    await user.click(screen.getByRole("button", { name: "Play Next" }));
     expect(screen.getByRole("button", { name: "Archive" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Archive" }));
     expect(fetchMock.mock.calls.some(([path]) => path === "/api/episodes/1/archive")).toBe(false);
