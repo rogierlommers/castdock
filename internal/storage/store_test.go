@@ -165,6 +165,15 @@ func TestEpisodeLifecycleAndQueueOrdering(t *testing.T) {
 	if err != nil || len(archived) != 1 || archived[0].GUID != "old" {
 		t.Fatalf("EpisodesByState() search = %+v, %v", archived, err)
 	}
+	found, err := store.SearchEpisodes(ctx, "  EPISODE ", 10, 0)
+	if err != nil || len(found) != 2 || found[0].GUID != "new" || found[1].GUID != "old" {
+		t.Fatalf("SearchEpisodes() across states = %+v, %v", found, err)
+	}
+	for _, literal := range []string{"%", "_", "New_episode", ""} {
+		if found, err := store.SearchEpisodes(ctx, literal, 10, 0); err != nil || len(found) != 0 {
+			t.Fatalf("SearchEpisodes(%q) must match wildcards literally: %+v, %v", literal, found, err)
+		}
+	}
 
 	if err := store.SetEpisodeState(ctx, byGUID["old"].ID, podcast.EpisodeStateQueued); err != nil {
 		t.Fatalf("queue old episode: %v", err)
@@ -519,5 +528,44 @@ func TestPersistentSessionsSurviveStoreRestart(t *testing.T) {
 	valid, err = restartedManager.Valid(ctx, token)
 	if err != nil || valid {
 		t.Fatalf("session survived ClearSessions(): valid=%v error=%v", valid, err)
+	}
+}
+
+func TestSearchEpisodesMatchesShowNotesAndRanksTitlesFirst(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "castdock.db"), discardLogger())
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+	feed, _, err := store.AddFeed(ctx, "https://example.com/feed.xml")
+	if err != nil {
+		t.Fatalf("AddFeed() error = %v", err)
+	}
+	older := time.Date(2026, 11, 1, 8, 0, 0, 0, time.UTC)
+	newer := older.Add(48 * time.Hour)
+	parsed := podcast.ParsedFeed{Title: "Example", Episodes: []podcast.ParsedEpisode{
+		{GUID: "title-match", Title: "Interview with Ada Lovelace", Description: "A conversation", PublishedAt: &older},
+		{GUID: "notes-match", Title: "Weekly roundup", Description: "Guests include ada lovelace and others", DescriptionHTML: "<p>Guests include <b>Ada Lovelace</b></p>", PublishedAt: &newer},
+		{GUID: "no-match", Title: "Unrelated", Description: "Nothing here", PublishedAt: &newer},
+	}}
+	if err := store.SaveParsedFeed(ctx, feed.ID, parsed, true); err != nil {
+		t.Fatalf("SaveParsedFeed() error = %v", err)
+	}
+
+	found, err := store.SearchEpisodes(ctx, "Ada Lovelace", 10, 0)
+	if err != nil {
+		t.Fatalf("SearchEpisodes() error = %v", err)
+	}
+	var guids []string
+	for _, episode := range found {
+		guids = append(guids, episode.GUID)
+	}
+	// The newer show-notes match ranks below the older title match.
+	if strings.Join(guids, ",") != "title-match,notes-match" {
+		t.Fatalf("SearchEpisodes() = %v, want title match first, then show-notes match", guids)
+	}
+	if found, err := store.SearchEpisodes(ctx, "<b>", 10, 0); err != nil || len(found) != 0 {
+		t.Fatalf("SearchEpisodes() must not match HTML markup: %+v, %v", found, err)
 	}
 }

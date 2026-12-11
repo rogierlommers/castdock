@@ -19,9 +19,17 @@
 		A1000000000000000000000A /* EpisodeMediaCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000A /* EpisodeMediaCache.swift */; };
 		A1000000000000000000000B /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000B /* Assets.xcassets */; };
 		A1000000000000000000000C /* CastDockTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000D /* CastDockTests.swift */; };
-		A10000000000000000000010 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000010 /* SettingsView.swift */; };
+		A10000000000000000000010 /* SystemView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000010 /* SystemView.swift */; };
 		A10000000000000000000011 /* CarPlaySceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000011 /* CarPlaySceneDelegate.swift */; };
 		A10000000000000000000012 /* CarPlayController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000012 /* CarPlayController.swift */; };
+		A10000000000000000000014 /* ShowNotesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000014 /* ShowNotesView.swift */; };
+		A10000000000000000000015 /* SubscriptionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000015 /* SubscriptionView.swift */; };
+		A10000000000000000000016 /* NowPlayingSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000016 /* NowPlayingSection.swift */; };
+		A10000000000000000000017 /* EpisodeListSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000017 /* EpisodeListSupport.swift */; };
+		A10000000000000000000018 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000018 /* LibraryView.swift */; };
+		A10000000000000000000019 /* ImportExportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000019 /* ImportExportView.swift */; };
+		A1000000000000000000001A /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000001A /* HistoryView.swift */; };
+		A1000000000000000000001B /* RootTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000001B /* RootTabView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -50,10 +58,18 @@
 		A2000000000000000000000D /* CastDockTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CastDockTests.swift; sourceTree = "<group>"; };
 		A2000000000000000000000E /* CastDock.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CastDock.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A2000000000000000000000F /* CastDockTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CastDockTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		A20000000000000000000010 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		A20000000000000000000010 /* SystemView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemView.swift; sourceTree = "<group>"; };
 		A20000000000000000000011 /* CarPlaySceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlaySceneDelegate.swift; sourceTree = "<group>"; };
 		A20000000000000000000012 /* CarPlayController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlayController.swift; sourceTree = "<group>"; };
 		A20000000000000000000013 /* CarPlay.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = CarPlay.entitlements; sourceTree = "<group>"; };
+		A20000000000000000000014 /* ShowNotesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShowNotesView.swift; sourceTree = "<group>"; };
+		A20000000000000000000015 /* SubscriptionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubscriptionView.swift; sourceTree = "<group>"; };
+		A20000000000000000000016 /* NowPlayingSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NowPlayingSection.swift; sourceTree = "<group>"; };
+		A20000000000000000000017 /* EpisodeListSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EpisodeListSupport.swift; sourceTree = "<group>"; };
+		A20000000000000000000018 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
+		A20000000000000000000019 /* ImportExportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportExportView.swift; sourceTree = "<group>"; };
+		A2000000000000000000001A /* HistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryView.swift; sourceTree = "<group>"; };
+		A2000000000000000000001B /* RootTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootTabView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -96,9 +112,17 @@
 				A20000000000000000000008 /* EpisodeRow.swift */,
 				A20000000000000000000009 /* PlayerController.swift */,
 				A2000000000000000000000A /* EpisodeMediaCache.swift */,
-				A20000000000000000000010 /* SettingsView.swift */,
+				A20000000000000000000010 /* SystemView.swift */,
 				A20000000000000000000011 /* CarPlaySceneDelegate.swift */,
 				A20000000000000000000012 /* CarPlayController.swift */,
+				A20000000000000000000014 /* ShowNotesView.swift */,
+				A20000000000000000000015 /* SubscriptionView.swift */,
+				A20000000000000000000016 /* NowPlayingSection.swift */,
+				A20000000000000000000017 /* EpisodeListSupport.swift */,
+				A20000000000000000000018 /* LibraryView.swift */,
+				A20000000000000000000019 /* ImportExportView.swift */,
+				A2000000000000000000001A /* HistoryView.swift */,
+				A2000000000000000000001B /* RootTabView.swift */,
 				A20000000000000000000013 /* CarPlay.entitlements */,
 				A2000000000000000000000B /* Assets.xcassets */,
 				A2000000000000000000000C /* Info.plist */,
@@ -232,9 +256,17 @@
 				A10000000000000000000008 /* EpisodeRow.swift in Sources */,
 				A10000000000000000000009 /* PlayerController.swift in Sources */,
 				A1000000000000000000000A /* EpisodeMediaCache.swift in Sources */,
-				A10000000000000000000010 /* SettingsView.swift in Sources */,
+				A10000000000000000000010 /* SystemView.swift in Sources */,
 				A10000000000000000000011 /* CarPlaySceneDelegate.swift in Sources */,
 				A10000000000000000000012 /* CarPlayController.swift in Sources */,
+				A10000000000000000000014 /* ShowNotesView.swift in Sources */,
+				A10000000000000000000015 /* SubscriptionView.swift in Sources */,
+				A10000000000000000000016 /* NowPlayingSection.swift in Sources */,
+				A10000000000000000000017 /* EpisodeListSupport.swift in Sources */,
+				A10000000000000000000018 /* LibraryView.swift in Sources */,
+				A10000000000000000000019 /* ImportExportView.swift in Sources */,
+				A1000000000000000000001A /* HistoryView.swift in Sources */,
+				A1000000000000000000001B /* RootTabView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/rlommers/castdock/internal/podcast"
 	"github.com/rlommers/castdock/internal/storage"
@@ -21,6 +22,9 @@ const (
 	apiFeedPageSize    = 100
 	apiRecentPageSize  = 50
 	apiArchivePageSize = 100
+	apiSearchPageSize  = 50
+	// apiMaxSearchRunes bounds the user-supplied LIKE pattern.
+	apiMaxSearchRunes = 200
 )
 
 type apiFeedResponse struct {
@@ -232,6 +236,24 @@ func (s *Server) apiArchivedEpisodes(w http.ResponseWriter, r *http.Request) {
 	s.writeEpisodePage(w, episodes, page, apiArchivePageSize)
 }
 
+func (s *Server) apiSearchEpisodes(w http.ResponseWriter, r *http.Request) {
+	page, ok := s.apiQueryPage(w, r)
+	if !ok {
+		return
+	}
+	search := strings.TrimSpace(r.URL.Query().Get("q"))
+	if search == "" || utf8.RuneCountInString(search) > apiMaxSearchRunes {
+		s.writeAPIError(w, http.StatusBadRequest, "invalid_search", fmt.Sprintf("Search must contain 1 to %d characters.", apiMaxSearchRunes))
+		return
+	}
+	episodes, err := s.repository.SearchEpisodes(r.Context(), search, apiSearchPageSize+1, (page-1)*apiSearchPageSize)
+	if err != nil {
+		s.apiInternalError(w, r, err)
+		return
+	}
+	s.writeEpisodePage(w, episodes, page, apiSearchPageSize)
+}
+
 func (s *Server) writeEpisodePage(w http.ResponseWriter, episodes []podcast.Episode, page, pageSize int) {
 	hasNext := len(episodes) > pageSize
 	if hasNext {
@@ -394,7 +416,7 @@ func apiPathID(s *Server, w http.ResponseWriter, r *http.Request, code, message 
 }
 
 func isLibraryAPIPath(path string) bool {
-	if path == "/api/feeds" || path == "/api/feeds/refresh" || path == "/api/episodes/recent" || path == "/api/episodes/archive" || path == "/api/library/import" || path == "/api/library/export.opml" {
+	if path == "/api/feeds" || path == "/api/feeds/refresh" || path == "/api/episodes/recent" || path == "/api/episodes/archive" || path == "/api/episodes/search" || path == "/api/library/import" || path == "/api/library/export.opml" {
 		return true
 	}
 	if !strings.HasPrefix(path, "/api/feeds/") {

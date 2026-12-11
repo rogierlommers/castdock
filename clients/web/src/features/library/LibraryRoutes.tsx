@@ -1,14 +1,14 @@
-import { NavLink, Route, Routes } from "react-router";
+import { Navigate, NavLink, Route, Routes } from "react-router";
 
-import { ArchivePage } from "./ArchivePage";
 import { FeedPage } from "./FeedPage";
+import { ImportExportPage } from "./ImportExportPage";
 import { RecentPage } from "./RecentPage";
 import { SubscriptionsPage } from "./SubscriptionsPage";
 
 const links = [
   { to: "/library", label: "Subscriptions", end: true },
   { to: "/library/recent", label: "Recent Published", end: false },
-  { to: "/library/archive", label: "Archive", end: false },
+  { to: "/library/import-export", label: "Import/export", end: false },
 ] as const;
 
 export function LibraryRoutes() {
@@ -21,7 +21,9 @@ export function LibraryRoutes() {
         <Route index element={<SubscriptionsPage />} />
         <Route path="feeds/:id" element={<FeedPage />} />
         <Route path="recent" element={<RecentPage />} />
-        <Route path="archive" element={<ArchivePage />} />
+        {/* Archive was folded into Subscriptions search; keep old links working. */}
+        <Route path="archive" element={<Navigate replace to="/library" />} />
+        <Route path="import-export" element={<ImportExportPage />} />
         <Route path="*" element={<section className="list-section"><h1 id="library-heading" tabIndex={-1}>Library page not found</h1><p>The requested Library page isn’t available.</p></section>} />
       </Routes>
     </div>

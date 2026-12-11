@@ -10,13 +10,7 @@ struct EpisodeRow: View {
 
     var body: some View {
         HStack(spacing: Self.rowSpacing) {
-            AsyncImage(url: artworkURL) { image in
-                image.resizable().scaledToFill()
-            } placeholder: {
-                ZStack { Color.secondary.opacity(0.15); Image(systemName: "waveform").foregroundStyle(.orange) }
-            }
-            .frame(width: Self.artworkSize, height: Self.artworkSize)
-            .clipShape(RoundedRectangle(cornerRadius: 9))
+            ArtworkView(url: artworkURL, size: Self.artworkSize)
             VStack(alignment: .leading, spacing: 4) {
                 Text(episode.title).font(.headline).lineLimit(2)
                 Text(episode.podcastTitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
@@ -31,5 +25,21 @@ struct EpisodeRow: View {
                 }
             }
         }
+    }
+}
+
+struct ArtworkView: View {
+    let url: URL?
+    var size: CGFloat = 56
+
+    var body: some View {
+        AsyncImage(url: url) { image in
+            image.resizable().scaledToFill()
+        } placeholder: {
+            ZStack { Color.secondary.opacity(0.15); Image(systemName: "waveform").foregroundStyle(.orange) }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: size * 0.16))
+        .accessibilityHidden(true)
     }
 }

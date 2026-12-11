@@ -868,6 +868,32 @@ final class CastDockTests: XCTestCase {
         try JSONDecoder().decode(Episode.self, from: Data(episodeJSON().utf8))
     }
 
+    @MainActor
+    func testShowNotesShareIncludesHeaderNotesAndLinkAddresses() async throws {
+        let object: [String: Any] = [
+            "id": 1, "feedId": 2, "podcastTitle": "Show", "title": "Episode 1", "description": "Plain",
+            "descriptionHtml": #"<p>Intro</p><ul><li><a href="https://example.com/a">Article</a></li><li><a href="https://example.com/b">https://example.com/b</a></li></ul>"#,
+            "durationSeconds": 3600, "enclosureUrl": "https://example.com/e.mp3", "enclosureType": "audio/mpeg",
+            "state": "inbox", "positionSeconds": 0, "playedDuration": 0, "completed": false, "playbackSpeed": 1,
+        ]
+        let episode = try JSONDecoder().decode(Episode.self, from: JSONSerialization.data(withJSONObject: object))
+        let item = ShowNotesShareItem(episode: episode)
+        let controller = UIActivityViewController(activityItems: [], applicationActivities: nil)
+
+        let plain = try XCTUnwrap(item.activityViewController(controller, itemForActivityType: .message) as? String)
+        XCTAssertTrue(plain.hasPrefix("Episode 1\nShow · 1 hr"), plain)
+        XCTAssertTrue(plain.contains("Intro"))
+        XCTAssertTrue(plain.contains("Article (https://example.com/a)"), "Plain text must keep link addresses: \(plain)")
+        XCTAssertFalse(plain.contains("https://example.com/b (https://example.com/b)"), "Bare URLs are not repeated")
+
+        let rich = try XCTUnwrap(item.activityViewController(controller, itemForActivityType: .mail) as? NSAttributedString)
+        XCTAssertTrue(rich.string.contains("Article"))
+        var linked = false
+        rich.enumerateAttribute(.link, in: NSRange(location: 0, length: rich.length)) { value, _, _ in if value != nil { linked = true } }
+        XCTAssertTrue(linked, "Rich text keeps live links")
+        XCTAssertEqual(item.activityViewController(controller, subjectForActivityType: .mail), "Episode 1")
+    }
+
     func testServerConfigurationNormalizesURL() throws {
         let configuration = try ServerConfiguration.make(url: "castdock.local:8080/", username: "listener", password: "secret")
         XCTAssertEqual(configuration.serverURL.absoluteString, "http://castdock.local:8080")
@@ -938,6 +964,90 @@ final class CastDockTests: XCTestCase {
         XCTAssertEqual(response.inbox.first?.playbackSpeed, 1.5)
         XCTAssertNil(response.inbox.first?.descriptionHtml)
         XCTAssertEqual(response.inbox.first?.playTimeLeft, "1 minute")
+    }
+
+    func testAPIClientLoadsAPagedSubscriptionDetail() async throws {
+        let sessionConfiguration = URLSessionConfiguration.ephemeral
+        sessionConfiguration.protocolClasses = [TestURLProtocol.self]
+        let session = URLSession(configuration: sessionConfiguration)
+        let configuration = try ServerConfiguration.make(url: "https://castdock.example", username: "", password: "")
+        let episode = episodeJSON().replacingOccurrences(of: #""description":"""#, with: #""publishedAt":"2026-12-01T08:30:00Z","description":"""#)
+        let body = #"{"feed":{"id":2,"url":"https://example.com/feed.xml","title":"Show","description":"About","siteUrl":"https://example.com","episodeCount":31,"playbackSpeed":1.5,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"},"items":[\#(episode)],"page":2,"hasPrevious":true,"hasNext":false}"#
+        let requestedURL = OSAllocatedUnfairLock<URL?>(initialState: nil)
+        TestURLProtocol.requestHandler = { request in
+            requestedURL.withLock { $0 = request.url }
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (response, Data(body.utf8))
+        }
+        defer { TestURLProtocol.requestHandler = nil }
+
+        let detail = try await APIClient(configuration: configuration, session: session).feed(id: 2, page: 2)
+        let url = try XCTUnwrap(requestedURL.withLock { $0 })
+        XCTAssertEqual(url.path, "/api/feeds/2")
+        XCTAssertEqual(url.query, "page=2")
+        XCTAssertEqual(detail.feed.title, "Show")
+        XCTAssertEqual(detail.feed.episodeCount, 31)
+        XCTAssertEqual(detail.feed.siteURL, URL(string: "https://example.com"))
+        XCTAssertEqual(detail.items.map(\.id), [1])
+        XCTAssertNotNil(detail.items.first?.publishedDate)
+        XCTAssertFalse(detail.hasNext)
+    }
+
+    func testLibraryRequestsEncodeSearchesAndSurfaceServerMessages() async throws {
+        let sessionConfiguration = URLSessionConfiguration.ephemeral
+        sessionConfiguration.protocolClasses = [TestURLProtocol.self]
+        let configuration = try ServerConfiguration.make(url: "https://castdock.example", username: "", password: "")
+        let requests = OSAllocatedUnfairLock(initialState: [URLRequest]())
+        TestURLProtocol.requestHandler = { request in
+            requests.withLock { $0.append(request) }
+            let path = request.url?.path ?? ""
+            let (status, body): (Int, String) = switch path {
+            case "/api/episodes/search", "/api/episodes/recent":
+                (200, #"{"items":[],"page":1,"hasPrevious":false,"hasNext":false}"#)
+            case "/api/library/import":
+                (409, #"{"error":{"code":"import_in_progress","message":"Another OPML import is still running."}}"#)
+            default:
+                (500, "")
+            }
+            let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
+            return (response, Data(body.utf8))
+        }
+        defer { TestURLProtocol.requestHandler = nil }
+
+        let client = APIClient(configuration: configuration, session: URLSession(configuration: sessionConfiguration))
+        _ = try await client.searchEpisodes("C++ & more", page: 2)
+        _ = try await client.recentEpisodes(page: 0)
+        do {
+            _ = try await client.importOPML(Data("<opml/>".utf8), filename: "my \"subs\".opml")
+            XCTFail("A conflicting import must fail")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "Another OPML import is still running.")
+        }
+
+        let sent = requests.withLock { $0 }
+        XCTAssertEqual(sent[0].url?.query(percentEncoded: true), "page=2&q=C%2B%2B%20%26%20more")
+        XCTAssertEqual(sent[1].url?.query(percentEncoded: true), "page=1", "Pages are clamped to the first page")
+        let upload = sent[2]
+        XCTAssertEqual(upload.value(forHTTPHeaderField: "X-CastDock-Client"), "ios")
+        XCTAssertTrue(upload.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("multipart/form-data; boundary=") == true)
+    }
+
+    func testSystemAndHistoryDecodeTheSharedContract() throws {
+        let system = #"{"runtime":{"applicationVersion":"1.2.3","goVersion":"go1.26","startedAt":"2026-12-11T08:00:00Z","uptime":"1h0m0s"},"statistics":{"feedCount":3,"episodeCount":10,"inboxCount":1,"queuedCount":2,"archivedCount":7,"completedCount":4,"inProgressCount":1,"databaseBytes":4096},"networkEvents":[{"occurredAt":"2026-12-11T08:30:00Z","client":"ios","description":"Home","method":"GET","path":"/api/home","status":200}],"configuration":{"listenAddress":"0.0.0.0:8080","databasePath":"/data/castdock.db","refreshInterval":"1h0m0s","refreshConcurrency":4,"httpTimeout":"20s","maxFeedBytes":1,"maxOPMLBytes":2,"maxOPMLFeeds":500,"allowPrivateFeeds":false,"logLevel":"info","accessLogEnabled":false,"authenticationEnabled":true,"sessionTTL":"720h0m0s"}}"#
+        let decoded = try JSONDecoder().decode(SystemInfo.self, from: Data(system.utf8))
+        XCTAssertEqual(decoded.statistics.feedCount, 3)
+        XCTAssertNil(decoded.statistics.latestFeedScan)
+        XCTAssertEqual(decoded.networkEvents.first?.path, "/api/home")
+        XCTAssertNotNil(APIDate.parse(decoded.runtime.startedAt))
+
+        let history = try JSONDecoder().decode(PlayHistory.self, from: Data(#"{"items":[\#(episodeJSON())]}"#.utf8))
+        XCTAssertEqual(history.items.count, 1)
+    }
+
+    func testFeedIgnoresNonWebPublisherLinks() throws {
+        let json = #"{"id":2,"url":"https://example.com/feed.xml","title":"Show","description":"","siteUrl":"javascript:alert(1)","episodeCount":0,"playbackSpeed":1,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}"#
+        let feed = try JSONDecoder().decode(Feed.self, from: Data(json.utf8))
+        XCTAssertNil(feed.siteURL)
     }
 
     func testHomeResponseDecodesFormattedShowNotes() throws {

@@ -153,7 +153,18 @@ final class AppModel: ObservableObject {
         player.reconcileEpisode(latestEpisode)
     }
 
-    func queue(_ episode: Episode) async { _ = await mutate { try await $0.queue(id: episode.id) } }
+    @discardableResult
+    func queue(_ episode: Episode) async -> Bool { await mutate { try await $0.queue(id: episode.id) } }
+
+    func feedDetail(id: Int64, page: Int = 1) async throws -> FeedDetail {
+        try await withClient { try await $0.feed(id: id, page: page) }
+    }
+
+    /// Runs a read or library-management request against the current connection.
+    func withClient<Value>(_ operation: (APIClient) async throws -> Value) async throws -> Value {
+        guard let apiClient else { throw APIError.unauthorized }
+        return try await operation(apiClient)
+    }
 
     func artworkURL(for episode: Episode) -> URL? {
         if let cachedURL = cachedArtworkURLs[episode.id],
@@ -172,15 +183,21 @@ final class AppModel: ObservableObject {
         cachedFiles = await mediaCache.files()
     }
 
-    func archive(_ episode: Episode) async {
-        _ = await mutate(removingCachedMediaFor: episode.id) { try await $0.archive(id: episode.id) }
-    }
-    func markPlayed(_ episode: Episode) async {
-        _ = await mutate(removingCachedMediaFor: episode.id) { try await $0.markPlayed(id: episode.id) }
+    @discardableResult
+    func archive(_ episode: Episode) async -> Bool {
+        await mutate(removingCachedMediaFor: episode.id) { try await $0.archive(id: episode.id) }
     }
 
-    func markNowPlayingAsPlayed() async {
-        guard let episode = player.episode else { return }
+    /// Marking the loaded episode goes through the player transition so a later playback save cannot revive it.
+    @discardableResult
+    func markPlayed(_ episode: Episode) async -> Bool {
+        if player.episode?.id == episode.id { return await markNowPlayingAsPlayed() }
+        return await mutate(removingCachedMediaFor: episode.id) { try await $0.markPlayed(id: episode.id) }
+    }
+
+    @discardableResult
+    func markNowPlayingAsPlayed() async -> Bool {
+        guard let episode = player.episode else { return false }
         player.pauseForPlayedTransition()
         let succeeded = await mutate(removingCachedMediaFor: episode.id) { try await $0.markPlayed(id: episode.id) }
         if succeeded {
@@ -188,6 +205,7 @@ final class AppModel: ObservableObject {
         } else {
             player.resumePlaybackSyncAfterFailedTransition()
         }
+        return succeeded
     }
 
     func queueAtTop(_ episode: Episode) async {
