@@ -173,8 +173,12 @@ describe.each([320, 375, 1280])("authenticated shell at %ipx", (width) => {
     }
     dialog.querySelector<HTMLButtonElement>('[aria-label="Close full player"]')!.click();
 
-    const queue = await vi.waitUntil(() => Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent === "Play Last"));
-    expect(visible(queue)).toBe(true);
+    const queue = await vi.waitUntil(() => document.querySelector<HTMLButtonElement>('button[aria-label="Play Last"]'));
+    const actionBar = queue.closest<HTMLElement>(".episode-actions")!;
+    for (const action of Array.from(actionBar.querySelectorAll<HTMLButtonElement>("button"))) expectAccessibleTarget(action);
+    // All actions share one row, inside the viewport.
+    expect(new Set(Array.from(actionBar.children).map((action) => action.getBoundingClientRect().top)).size).toBe(1);
+    expect(actionBar.getBoundingClientRect().right).toBeLessThanOrEqual(document.documentElement.clientWidth);
     queue.click();
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/episodes/7/queue", expect.objectContaining({ method: "POST" })));
 

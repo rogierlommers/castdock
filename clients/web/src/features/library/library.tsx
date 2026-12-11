@@ -125,19 +125,21 @@ export function LibraryEpisodeList({
   function actions(episode: Episode): EpisodeAction[] {
     const pending = pendingEpisodeIds.has(episode.id);
     const result: EpisodeAction[] = [
-      { label: "Play", onAction: () => void player.loadEpisode(episode.id, true) },
+      { label: "Play", icon: "play", prominent: true, onAction: () => void player.loadEpisode(episode.id, true) },
     ];
     if (episode.state === "queued") {
-      result.push({ label: "Remove from Up Next", disabled: pending, onAction: () => void mutate("Remove from Up Next", episode, () => apiRequest<void>(episodePath(episode.id, "archive"), { method: "POST" })) });
+      result.push({ label: "Remove from Up Next", shortLabel: "Remove", icon: "removeFromQueue", disabled: pending, onAction: () => void mutate("Remove from Up Next", episode, () => apiRequest<void>(episodePath(episode.id, "archive"), { method: "POST" })) });
     } else {
-      result.push({ label: "Add to Up Next", disabled: pending, onAction: () => void mutate("Add to Up Next", episode, () => apiRequest<void>(episodePath(episode.id, "queue"), { method: "POST" })) });
+      result.push({ label: "Add to Up Next", shortLabel: "Up Next", icon: "addToQueue", disabled: pending, onAction: () => void mutate("Add to Up Next", episode, () => apiRequest<void>(episodePath(episode.id, "queue"), { method: "POST" })) });
     }
     if (episode.state === "inbox") {
-      result.push({ label: "Archive", disabled: pending, onAction: () => void mutate("Archive", episode, () => apiRequest<void>(episodePath(episode.id, "archive"), { method: "POST" })) });
+      result.push({ label: "Archive", icon: "archive", disabled: pending, onAction: () => void mutate("Archive", episode, () => apiRequest<void>(episodePath(episode.id, "archive"), { method: "POST" })) });
     }
     if (!episode.completed) {
       result.push({
         label: "Mark as played",
+        shortLabel: "Played",
+        icon: "played",
         disabled: pending,
         onAction: () => {
           if (player.episode?.id === episode.id) {

@@ -78,14 +78,16 @@ export function ListenPage() {
   function inboxActions(episode: Episode): EpisodeAction[] {
     const pending = pendingEpisodeIds.has(episode.id);
     return [
-      { label: "Play", onAction: () => void player.loadEpisode(episode.id, true) },
-      { label: "Play Next", disabled: pending, onAction: () => void mutate("Play next", () => apiRequest<void>(episodePath(episode.id, "queue"), {
+      { label: "Play", icon: "play", prominent: true, onAction: () => void player.loadEpisode(episode.id, true) },
+      { label: "Play Next", shortLabel: "Next", icon: "playNext", disabled: pending, onAction: () => void mutate("Play next", () => apiRequest<void>(episodePath(episode.id, "queue"), {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ targetPosition: 1 }),
       }), episode.id) },
-      { label: "Play Last", disabled: pending, onAction: () => void mutate("Play last", () => apiRequest<void>(episodePath(episode.id, "queue"), { method: "POST" }), episode.id) },
-      { label: "Archive", disabled: pending, onAction: () => void mutate("Archive", () => apiRequest<void>(episodePath(episode.id, "archive"), { method: "POST" }), episode.id) },
+      { label: "Play Last", shortLabel: "Last", icon: "playLast", disabled: pending, onAction: () => void mutate("Play last", () => apiRequest<void>(episodePath(episode.id, "queue"), { method: "POST" }), episode.id) },
+      { label: "Archive", icon: "archive", disabled: pending, onAction: () => void mutate("Archive", () => apiRequest<void>(episodePath(episode.id, "archive"), { method: "POST" }), episode.id) },
       {
         label: "Mark as played",
+        shortLabel: "Played",
+        icon: "played",
         disabled: pending,
         onAction: () => {
           if (player.episode?.id === episode.id) {
@@ -101,9 +103,9 @@ export function ListenPage() {
   function queueActions(episode: Episode): EpisodeAction[] {
     const pending = pendingEpisodeIds.has(episode.id);
     return [
-      { label: "Play now", onAction: () => void player.loadEpisode(episode.id, true) },
-      { label: "Archive", disabled: pending, onAction: () => void mutate("Archive", () => apiRequest<void>(episodePath(episode.id, "archive"), { method: "POST" }), episode.id) },
-      { label: "Mark as played", disabled: pending, onAction: () => void mutate("Mark as played", () => apiRequest<void>(episodePath(episode.id, "played"), { method: "POST" }), episode.id) },
+      { label: "Play now", shortLabel: "Play", icon: "play", prominent: true, onAction: () => void player.loadEpisode(episode.id, true) },
+      { label: "Archive", icon: "archive", disabled: pending, onAction: () => void mutate("Archive", () => apiRequest<void>(episodePath(episode.id, "archive"), { method: "POST" }), episode.id) },
+      { label: "Mark as played", shortLabel: "Played", icon: "played", disabled: pending, onAction: () => void mutate("Mark as played", () => apiRequest<void>(episodePath(episode.id, "played"), { method: "POST" }), episode.id) },
     ];
   }
 
@@ -131,7 +133,10 @@ export function ListenPage() {
           drag={pending ? undefined : { onDragStart: (event) => { setDraggedId(episode.id); event.dataTransfer.setData("text/plain", String(episode.id)); }, onDragOver: (event) => event.preventDefault(), onDrop: (event) => dropOn(event, index + 1) }}
           episode={episode}
           key={episode.id}
-          movement={<><button aria-label={`Move ${episode.title} up`} className="control secondary-button" disabled={pending || index === 0} onClick={() => void reorder(episode, index)} type="button">Move up</button><button aria-label={`Move ${episode.title} down`} className="control secondary-button" disabled={pending || index === visibleQueue.length - 1} onClick={() => void reorder(episode, index + 2)} type="button">Move down</button></>}
+          movement={visibleQueue.length < 2 ? undefined : [
+            { label: `Move ${episode.title} up`, shortLabel: "Up", icon: "moveUp", disabled: pending || index === 0, onAction: () => void reorder(episode, index) },
+            { label: `Move ${episode.title} down`, shortLabel: "Down", icon: "moveDown", disabled: pending || index === visibleQueue.length - 1, onAction: () => void reorder(episode, index + 2) },
+          ]}
           testId={`queue-episode-${episode.id}`}
         />
         );
