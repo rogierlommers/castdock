@@ -853,6 +853,72 @@ final class CastDockTests: XCTestCase {
         XCTAssertEqual(events.withLock { $0 }, ["activated", "activated", "deactivated"])
     }
 
+    func testEpisodeChaptersDecodeAndListOnlyTableOfContentsChapters() throws {
+        let json = #"{"status":"fetched","source":"id3","chapters":[{"startSeconds":0,"endSeconds":107.5,"title":"The horror","hidden":false},{"startSeconds":107.5,"title":"Sponsor","url":"javascript:alert(1)","hidden":true},{"startSeconds":311,"title":"Jetty Pro updates","url":"https://hypercritical.co/jetty-pro/","hidden":false}]}"#
+        let chapters = try JSONDecoder().decode(EpisodeChapters.self, from: Data(json.utf8))
+        XCTAssertFalse(chapters.isPending)
+        XCTAssertEqual(chapters.listed.map(\.title), ["The horror", "Jetty Pro updates"])
+        XCTAssertEqual(chapters.chapters[0].endSeconds, 107.5)
+        XCTAssertNil(chapters.chapters[1].linkURL)
+        XCTAssertEqual(chapters.listed[1].linkURL?.absoluteString, "https://hypercritical.co/jetty-pro/")
+
+        let pending = try JSONDecoder().decode(EpisodeChapters.self, from: Data(#"{"status":"pending","chapters":[]}"#.utf8))
+        XCTAssertTrue(pending.isPending)
+        XCTAssertTrue(pending.listed.isEmpty)
+    }
+
+    func testChapterNavigationMatchesTheWebPlayer() {
+        let chapters = [10.0, 100, 300].map { Chapter(startSeconds: $0, endSeconds: nil, title: "", url: nil, imageUrl: nil, hidden: false) }
+        XCTAssertNil(ChapterNavigation.currentIndex(in: chapters, at: 5))
+        XCTAssertEqual(ChapterNavigation.currentIndex(in: chapters, at: 10), 0)
+        XCTAssertEqual(ChapterNavigation.currentIndex(in: chapters, at: 99.6), 1)
+        XCTAssertEqual(ChapterNavigation.currentIndex(in: chapters, at: 1_000), 2)
+
+        XCTAssertEqual(ChapterNavigation.previousStart(in: chapters, at: 150), 100)
+        XCTAssertEqual(ChapterNavigation.previousStart(in: chapters, at: 102), 10)
+        XCTAssertEqual(ChapterNavigation.previousStart(in: chapters, at: 11), 10)
+        XCTAssertEqual(ChapterNavigation.previousStart(in: chapters, at: 5), 0)
+        XCTAssertNil(ChapterNavigation.previousStart(in: [], at: 5))
+
+        XCTAssertEqual(ChapterNavigation.nextStart(in: chapters, at: 0), 10)
+        XCTAssertEqual(ChapterNavigation.nextStart(in: chapters, at: 150), 300)
+        XCTAssertNil(ChapterNavigation.nextStart(in: chapters, at: 350))
+    }
+
+    func testChaptersRequestUsesTheEpisodeChaptersRoute() async throws {
+        let client = try makeClient()
+        TestURLProtocol.requestHandler = { request in
+            XCTAssertEqual(request.httpMethod, "GET")
+            XCTAssertEqual(request.url?.path, "/api/episodes/7/chapters")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-CastDock-Client"), "ios")
+            let body = #"{"status":"fetched","source":"json","chapters":[{"startSeconds":0,"title":"Intro","hidden":false}]}"#
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+        }
+        defer { TestURLProtocol.requestHandler = nil }
+
+        let chapters = try await client.chapters(episodeID: 7)
+        XCTAssertEqual(chapters.source, "json")
+        XCTAssertEqual(chapters.listed.map(\.title), ["Intro"])
+    }
+
+    @MainActor
+    func testSeekToChapterStartMovesThePlayhead() async throws {
+        let engine = StubAVPlayer()
+        let player = PlayerController(player: engine)
+        player.cachedMediaURL = nil
+        TestURLProtocol.requestHandler = { request in
+            (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(#"{}"#.utf8))
+        }
+        defer { TestURLProtocol.requestHandler = nil; player.stop() }
+        await player.load(try makeEpisode(), client: try makeClient())
+
+        player.seek(to: 42)
+        XCTAssertEqual(player.currentTime, 42)
+        XCTAssertEqual(engine.lastSeekTime?.seconds, 42)
+        player.seek(to: .nan)
+        XCTAssertEqual(player.currentTime, 42)
+    }
+
     private func makeClient() throws -> APIClient {
         let sessionConfiguration = URLSessionConfiguration.ephemeral
         sessionConfiguration.protocolClasses = [TestURLProtocol.self]

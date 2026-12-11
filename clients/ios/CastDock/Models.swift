@@ -114,6 +114,63 @@ struct Episode: Decodable, Identifiable, Equatable, Sendable {
     }
 }
 
+/// One chapter as the server stores it, in playback order.
+struct Chapter: Decodable, Equatable, Sendable {
+    let startSeconds: Double
+    let endSeconds: Double?
+    let title: String
+    let url: String?
+    let imageUrl: String?
+    /// Marks a position, such as an advertisement, that belongs outside a table of contents.
+    let hidden: Bool
+
+    /// The publisher link, accepted only as http(s) even though the server already checks it.
+    var linkURL: URL? {
+        guard let url = url.flatMap(URL.init(string:)),
+              let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              url.host != nil else { return nil }
+        return url
+    }
+}
+
+/// `GET /api/episodes/{id}/chapters`. The server looks chapters up in the background;
+/// `pending` means asking again shortly may return them.
+struct EpisodeChapters: Decodable, Equatable, Sendable {
+    let status: String
+    let source: String?
+    let chapters: [Chapter]
+
+    var isPending: Bool { status == "pending" }
+    /// Chapters meant for a table of contents.
+    var listed: [Chapter] { chapters.filter { !$0.hidden && $0.startSeconds.isFinite } }
+}
+
+/// Chapter navigation shared by the Now Playing controls and the chapter list.
+enum ChapterNavigation {
+    /// A start this close ahead of the playhead counts as reached, so seeking onto a chapter selects it.
+    static let startTolerance: Double = 0.5
+    /// Previous restarts the current chapter once more than this has played.
+    static let restartThreshold: Double = 3
+
+    /// The chapter playing at `time`, or nil before the first chapter.
+    static func currentIndex(in chapters: [Chapter], at time: Double) -> Int? {
+        chapters.lastIndex { $0.startSeconds <= time + startTolerance }
+    }
+
+    static func previousStart(in chapters: [Chapter], at time: Double) -> Double? {
+        guard !chapters.isEmpty else { return nil }
+        guard let index = currentIndex(in: chapters, at: time) else { return 0 }
+        let current = chapters[index]
+        if index == 0 || time - current.startSeconds > restartThreshold { return current.startSeconds }
+        return chapters[index - 1].startSeconds
+    }
+
+    static func nextStart(in chapters: [Chapter], at time: Double) -> Double? {
+        let next = (currentIndex(in: chapters, at: time) ?? -1) + 1
+        return chapters.indices.contains(next) ? chapters[next].startSeconds : nil
+    }
+}
+
 enum PlayTimeFormatter {
     static func timeLeft(duration: Double, position: Double, playbackRate: Double, completed: Bool = false) -> String? {
         guard !completed,
