@@ -32,6 +32,42 @@ struct HomeResponse: Decodable {
     let upNext: [Episode]
 }
 
+struct Feed: Decodable, Identifiable, Equatable, Sendable {
+    let id: Int64
+    let url: String
+    let title: String
+    let description: String
+    let siteUrl: String?
+    let imageUrl: String?
+    let episodeCount: Int
+    let lastError: String?
+    let lastSuccess: String?
+    let lastEpisodePublished: String?
+
+    /// The title, or the feed host while a new subscription has not been fetched yet.
+    var displayTitle: String {
+        if !title.isEmpty { return title }
+        return URL(string: url)?.host ?? url
+    }
+    var hasBeenFetched: Bool { lastSuccess != nil }
+    var latestEpisodeDate: Date? { APIDate.parse(lastEpisodePublished) }
+
+    var imageURL: URL? { imageUrl.flatMap(URL.init(string:)) }
+    var siteURL: URL? {
+        guard let url = siteUrl.flatMap(URL.init(string:)),
+              let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return nil }
+        return url
+    }
+}
+
+struct FeedDetail: Decodable {
+    let feed: Feed
+    let items: [Episode]
+    let page: Int
+    let hasPrevious: Bool
+    let hasNext: Bool
+}
+
 struct Episode: Decodable, Identifiable, Equatable, Sendable {
     let id: Int64
     let feedId: Int64
@@ -53,7 +89,21 @@ struct Episode: Decodable, Identifiable, Equatable, Sendable {
     let playbackSpeed: Double
 
     var enclosureURL: URL? { URL(string: enclosureUrl) }
+    var publishedDate: Date? {
+        APIDate.parse(publishedAt)
+    }
+    var playbackUpdatedDate: Date? { APIDate.parse(playbackUpdatedAt) }
     var imageURL: URL? { imageUrl.flatMap(URL.init(string:)) }
+    /// "12 Dec 2026 · 48 min", omitting whichever part is unknown.
+    var metadataText: String? {
+        var parts: [String] = []
+        if let publishedDate { parts.append(publishedDate.formatted(date: .abbreviated, time: .omitted)) }
+        if durationSeconds > 0 {
+            let style: Duration.UnitsFormatStyle = .units(allowed: [.hours, .minutes], width: .abbreviated)
+            parts.append(Duration.seconds(max(durationSeconds, 60)).formatted(style))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
     var playTimeLeft: String? {
         PlayTimeFormatter.timeLeft(
             duration: Double(durationSeconds),
@@ -105,4 +155,123 @@ struct PlaybackUpdateResponse: Decodable {
 struct QueueReorder: Encodable {
     let episodeId: Int64
     let targetPosition: Int
+}
+
+struct EpisodePage: Decodable {
+    let items: [Episode]
+    let page: Int
+    let hasPrevious: Bool
+    let hasNext: Bool
+}
+
+struct PlayHistory: Decodable {
+    let items: [Episode]
+}
+
+struct FeedList: Decodable {
+    let items: [Feed]
+}
+
+struct SubscribeResult: Decodable {
+    enum Outcome: String, Decodable {
+        case created
+        case existing
+        case createdWithRefreshError = "created_with_refresh_error"
+    }
+
+    let outcome: Outcome
+    let feed: Feed
+    let refreshError: String?
+}
+
+struct RefreshStarted: Decodable {
+    let started: Bool
+}
+
+struct OPMLImportStatus: Decodable {
+    let job: OPMLImport?
+}
+
+struct OPMLImport: Decodable, Equatable {
+    enum State: String, Decodable {
+        case running
+        case completed
+        case canceled
+    }
+
+    struct Failure: Decodable, Equatable, Hashable {
+        let url: String
+        let message: String
+    }
+
+    let id: String
+    let state: State
+    let total: Int
+    let processed: Int
+    let imported: Int
+    let skipped: Int
+    let refreshed: Int
+    let failed: Int
+    let canceled: Int
+    let failures: [Failure]
+    let failuresOmitted: Int
+}
+
+struct SystemInfo: Decodable {
+    struct Runtime: Decodable {
+        let applicationVersion: String
+        let goVersion: String
+        let startedAt: String
+        let uptime: String
+    }
+
+    struct Statistics: Decodable {
+        let feedCount: Int
+        let episodeCount: Int
+        let inboxCount: Int
+        let queuedCount: Int
+        let archivedCount: Int
+        let completedCount: Int
+        let inProgressCount: Int
+        let databaseBytes: Int64
+        let latestFeedScan: String?
+    }
+
+    struct NetworkEvent: Decodable, Hashable {
+        let occurredAt: String
+        let client: String
+        let description: String
+        let method: String
+        let path: String
+        let status: Int
+    }
+
+    struct Configuration: Decodable {
+        let listenAddress: String
+        let databasePath: String
+        let refreshInterval: String
+        let refreshConcurrency: Int
+        let httpTimeout: String
+        let maxFeedBytes: Int64
+        let maxOPMLBytes: Int64
+        let maxOPMLFeeds: Int
+        let allowPrivateFeeds: Bool
+        let logLevel: String
+        let accessLogEnabled: Bool
+        let authenticationEnabled: Bool
+        let sessionTTL: String
+    }
+
+    let runtime: Runtime
+    let statistics: Statistics
+    let networkEvents: [NetworkEvent]
+    let configuration: Configuration
+}
+
+enum APIDate {
+    static func parse(_ value: String?) -> Date? {
+        guard let value else { return nil }
+        return (try? Date(value, strategy: .iso8601))
+            ?? (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(value))
+    }
 }

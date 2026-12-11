@@ -1,12 +1,11 @@
 import SwiftUI
-import UIKit
 
 struct HomeView: View {
     @EnvironmentObject private var model: AppModel
     @State private var expandedEpisodeID: Int64?
-    @State private var showsSettings = false
-    @State private var isSyncing = false
-    @State private var showsSyncSuccess = false
+    @State private var notesEpisode: Episode?
+    @State private var subscriptionRoute: SubscriptionRoute?
+    @State private var routeAfterNotesDismissal: SubscriptionRoute?
 
     var body: some View {
         NavigationStack {
@@ -17,90 +16,111 @@ struct HomeView: View {
                 NowPlayingSection(
                     player: model.player,
                     artworkURL: model.player.episode.flatMap { model.artworkURL(for: $0) },
+                    showNotes: { notesEpisode = $0 },
+                    openSubscription: { openSubscription(for: $0) },
                     markAsPlayed: { await model.markNowPlayingAsPlayed() }
                 )
                 Section("Inbox · \(model.inbox.count)") {
-                    if model.inbox.isEmpty { ContentUnavailableView("Inbox zero", systemImage: "tray") }
+                    if model.inbox.isEmpty { CompactEmptyRow(systemImage: "checkmark.circle", text: "All caught up") }
                     ForEach(model.inbox) { episode in
                         ExpandableEpisodeRow(
                             episode: episode,
                             artworkURL: model.artworkURL(for: episode),
                             isExpanded: expansionBinding(for: episode.id),
-                            actions: [
-                                EpisodeAction(title: "To top of queue", systemImage: "arrow.up.to.line") { Task { await model.queueAtTop(episode) } },
-                                EpisodeAction(title: "To bottom of queue", systemImage: "arrow.down.to.line") { Task { await model.queue(episode) } },
-                                EpisodeAction(title: "Archive", systemImage: "archivebox") { Task { await model.archive(episode) } },
-                            ]
+                            actions: inboxActions(for: episode)
                         )
+                        .swipeActions(edge: .leading) {
+                            Button { Task { await model.queueAtTop(episode) } } label: {
+                                Label("Play Next", systemImage: Self.playNextImage)
+                            }
+                            .tint(.indigo)
+                            Button { Task { await model.queue(episode) } } label: {
+                                Label("Play Last", systemImage: Self.playLastImage)
+                            }
+                            .tint(.teal)
+                        }
+                        .swipeActions(edge: .trailing) {
+                            Button { Task { await model.archive(episode) } } label: {
+                                Label("Archive", systemImage: "archivebox")
+                            }
+                            .tint(.gray)
+                        }
                     }
                 }
                 Section("Up Next · \(model.upNext.count)") {
-                    if model.upNext.isEmpty { ContentUnavailableView("Nothing queued", systemImage: "text.line.first.and.arrowtriangle.forward") }
+                    if model.upNext.isEmpty { CompactEmptyRow(systemImage: "text.line.first.and.arrowtriangle.forward", text: "Nothing queued") }
                     ForEach(model.upNext) { episode in
                         ExpandableEpisodeRow(
                             episode: episode,
                             artworkURL: model.artworkURL(for: episode),
                             isExpanded: expansionBinding(for: episode.id),
-                            actions: [
-                                EpisodeAction(title: "Play now", systemImage: "play.fill") { Task { await model.playNow(episode) } },
-                                EpisodeAction(title: "Archive", systemImage: "archivebox") { Task { await model.archive(episode) } },
-                            ]
+                            actions: upNextActions(for: episode)
                         )
+                        .swipeActions(edge: .trailing) {
+                            Button { Task { await model.archive(episode) } } label: {
+                                Label("Remove", systemImage: "text.badge.minus")
+                            }
+                            .tint(.gray)
+                        }
                     }
                     .onMove(perform: model.moveQueue)
                 }
             }
-            .navigationTitle("CastDock")
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                VStack(spacing: 2) {
-                    if let error = model.lastSyncError {
-                        Text("Last sync error: \(error)")
-                            .foregroundStyle(.red)
-                    } else if let date = model.lastSyncAt {
-                        Text("Last synced: \(date.formatted(date: .abbreviated, time: .standard))")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Text("Not synced yet")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .font(.caption2)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal)
-                .padding(.vertical, 6)
-                .background(.bar)
-            }
+            .navigationTitle("Listen")
             .refreshable { await model.refresh() }
             .toolbar {
-                ToolbarItemGroup(placement: .topBarLeading) {
-                    EditButton()
-                    Button("Sync") {
-                        Task {
-                            isSyncing = true
-                            let succeeded = await model.syncNow()
-                            isSyncing = false
-                            if succeeded { showsSyncSuccess = true }
-                        }
-                    }
-                    .disabled(isSyncing)
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { showsSettings = true } label: { Image(systemName: "line.3.horizontal") }
-                        .accessibilityLabel("Settings")
+                if !model.upNext.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) { EditButton() }
                 }
             }
             .overlay { if model.isLoading && model.inbox.isEmpty && model.upNext.isEmpty { ProgressView() } }
-            .fullScreenCover(isPresented: $showsSettings) {
-                SettingsView().environmentObject(model)
+            .navigationDestination(item: $subscriptionRoute) { route in
+                SubscriptionView(route: route)
             }
-            .alert("Sync succeeded", isPresented: $showsSyncSuccess) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text("The server responded successfully and the latest Inbox and Up Next data was loaded.")
+            .sheet(item: $notesEpisode, onDismiss: {
+                // Navigate only once the sheet is gone so the push is not swallowed by the dismissal.
+                if let route = routeAfterNotesDismissal {
+                    routeAfterNotesDismissal = nil
+                    subscriptionRoute = route
+                }
+            }) { episode in
+                ShowNotesSheet(
+                    episode: episode,
+                    artworkURL: model.artworkURL(for: episode),
+                    openSubscription: {
+                        routeAfterNotesDismissal = SubscriptionRoute(feedID: episode.feedId, title: episode.podcastTitle)
+                        notesEpisode = nil
+                    }
+                )
             }
         }
+    }
+
+    private static let playNextImage = "text.insert"
+    private static let playLastImage = "text.append"
+
+    /// Every action is a labelled button; the most common one is filled so it stands out.
+    private func inboxActions(for episode: Episode) -> [EpisodeAction] {
+        [
+            EpisodeAction(title: "Play Next", systemImage: Self.playNextImage, isProminent: true) { Task { await model.queueAtTop(episode) } },
+            EpisodeAction(title: "Play Last", systemImage: Self.playLastImage) { Task { await model.queue(episode) } },
+            EpisodeAction(title: "Archive", systemImage: "archivebox") { Task { await model.archive(episode) } },
+            EpisodeAction(title: "Notes", systemImage: "doc.text", accessibilityTitle: "Show Notes") { notesEpisode = episode },
+            EpisodeAction(title: "Podcast", systemImage: "square.stack", accessibilityTitle: "Go to Podcast") { openSubscription(for: episode) },
+        ]
+    }
+
+    private func upNextActions(for episode: Episode) -> [EpisodeAction] {
+        [
+            EpisodeAction(title: "Play", systemImage: "play.fill", isProminent: true) { Task { await model.playNow(episode) } },
+            EpisodeAction(title: "Notes", systemImage: "doc.text", accessibilityTitle: "Show Notes") { notesEpisode = episode },
+            EpisodeAction(title: "Podcast", systemImage: "square.stack", accessibilityTitle: "Go to Podcast") { openSubscription(for: episode) },
+            EpisodeAction(title: "Remove", systemImage: "text.badge.minus", accessibilityTitle: "Remove from Up Next") { Task { await model.archive(episode) } },
+        ]
+    }
+
+    private func openSubscription(for episode: Episode) {
+        subscriptionRoute = SubscriptionRoute(feedID: episode.feedId, title: episode.podcastTitle)
     }
 
     private func expansionBinding(for episodeID: Int64) -> Binding<Bool> {
@@ -111,271 +131,91 @@ struct HomeView: View {
     }
 }
 
-private struct EpisodeAction: Identifiable {
+struct EpisodeAction: Identifiable {
     let title: String
     let systemImage: String
+    var isProminent = false
+    var accessibilityTitle: String?
     let action: () -> Void
 
     var id: String { title }
+    var fullTitle: String { accessibilityTitle ?? title }
 }
 
-private struct ExpandableEpisodeRow: View {
+/// A row that opens one even strip of action tiles: an icon over a short caption, the main action
+/// filled. The same actions are in the long-press menu, and the common ones are swipes.
+struct ExpandableEpisodeRow: View {
     let episode: Episode
     let artworkURL: URL?
     @Binding var isExpanded: Bool
     let actions: [EpisodeAction]
 
-    @State private var showsNotes = false
-
-    private let columns = [GridItem(.adaptive(minimum: 40, maximum: 44), spacing: 8)]
-
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Button {
-                withAnimation { isExpanded.toggle() }
+                withAnimation(.snappy) { isExpanded.toggle() }
             } label: {
                 HStack {
                     EpisodeRow(episode: episode, artworkURL: artworkURL)
                     Spacer(minLength: 8)
-                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                        .foregroundStyle(.secondary)
+                    Image(systemName: "chevron.down")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(isExpanded ? 180 : 0))
                         .accessibilityHidden(true)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(episode.title), \(isExpanded ? "hide" : "show") actions")
+            .accessibilityLabel(episode.title)
+            .accessibilityHint(isExpanded ? "Hides actions" : "Shows actions")
 
             if isExpanded {
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 8) {
-                    ForEach(actions) { episodeAction in
-                        Button(action: episodeAction.action) {
-                            Image(systemName: episodeAction.systemImage)
-                                .frame(width: 24, height: 24)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .accessibilityLabel(episodeAction.title)
-                        .help(episodeAction.title)
-                    }
-                    Button {
-                        showsNotes.toggle()
-                    } label: {
-                        Image(systemName: showsNotes ? "doc.text.fill" : "doc.text")
-                            .frame(width: 24, height: 24)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .accessibilityLabel(showsNotes ? "Hide shownotes" : "Display shownotes")
-                    .help(showsNotes ? "Hide shownotes" : "Display shownotes")
-                }
-                .padding(.leading, EpisodeRow.contentLeadingInset)
-
-                if showsNotes {
-                    if let html = episode.descriptionHtml, !html.isEmpty {
-                        HTMLShowNotesView(html: html)
-                    } else {
-                        Text(episode.description.isEmpty ? "No show notes available." : episode.description)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
+                HStack(spacing: 6) {
+                    ForEach(actions) { item in
+                        ActionTile(item: item)
                     }
                 }
+                .transition(.opacity)
             }
         }
         .padding(.vertical, 2)
-        .onChange(of: isExpanded) { _, expanded in
-            if !expanded { showsNotes = false }
-        }
-    }
-}
-
-private struct HTMLShowNotesView: UIViewRepresentable {
-    let html: String
-
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeUIView(context: Context) -> UITextView {
-        let textView = UITextView()
-        textView.backgroundColor = .clear
-        textView.isEditable = false
-        textView.isSelectable = true
-        textView.isScrollEnabled = false
-        textView.textContainerInset = .zero
-        textView.textContainer.lineFragmentPadding = 0
-        textView.adjustsFontForContentSizeCategory = true
-        textView.linkTextAttributes = [
-            .foregroundColor: UIColor.link,
-            .underlineStyle: NSUnderlineStyle.single.rawValue,
-        ]
-        textView.delegate = context.coordinator
-        textView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        return textView
-    }
-
-    func updateUIView(_ textView: UITextView, context: Context) {
-        let renderKey = "\(dynamicTypeSize)-\(html)"
-        guard context.coordinator.renderKey != renderKey else { return }
-        context.coordinator.renderKey = renderKey
-
-        let showNotes = html.replacingOccurrences(
-            of: #"<img\b[^>]*>"#,
-            with: "",
-            options: [.regularExpression, .caseInsensitive]
-        )
-        let fontSize = UIFont.preferredFont(forTextStyle: .callout).pointSize
-        let document = """
-        <style>
-        body { font-family: -apple-system; font-size: \(fontSize)px; line-height: 1.35; }
-        ul, ol { padding-left: 1.4em; }
-        </style>
-        \(showNotes)
-        """
-        guard let attributed = try? NSMutableAttributedString(
-            data: Data(document.utf8),
-            options: [
-                .documentType: NSAttributedString.DocumentType.html,
-                .characterEncoding: String.Encoding.utf8.rawValue,
-            ],
-            documentAttributes: nil
-        ) else {
-            textView.text = showNotes
-            return
-        }
-        attributed.addAttribute(.foregroundColor, value: UIColor.label, range: NSRange(location: 0, length: attributed.length))
-        textView.attributedText = attributed
-    }
-
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
-        guard let width = proposal.width else { return nil }
-        let size = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-        return CGSize(width: width, height: size.height)
-    }
-
-    final class Coordinator: NSObject, UITextViewDelegate {
-        var renderKey = ""
-
-        func textView(
-            _ textView: UITextView,
-            primaryActionFor textItem: UITextItem,
-            defaultAction: UIAction
-        ) -> UIAction? {
-            guard case .link(let url) = textItem.content else { return defaultAction }
-            guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return nil }
-            return UIAction { _ in UIApplication.shared.open(url) }
-        }
-    }
-}
-
-private struct NowPlayingSection: View {
-    @ObservedObject var player: PlayerController
-    let artworkURL: URL?
-    let markAsPlayed: () async -> Void
-
-    @State private var showsNotes = false
-    @State private var isMarkingPlayed = false
-
-    var body: some View {
-        if let episode = player.episode {
-            Section("Now Playing") {
-                HStack(spacing: 12) {
-                    AsyncImage(url: artworkURL) { image in
-                        image.resizable().scaledToFill()
-                    } placeholder: {
-                        ZStack {
-                            Color.secondary.opacity(0.15)
-                            Image(systemName: "waveform").foregroundStyle(.orange)
-                        }
-                    }
-                    .frame(width: 56, height: 56)
-                    .clipShape(RoundedRectangle(cornerRadius: 9))
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(episode.title).font(.headline).lineLimit(2)
-                        Text(episode.podcastTitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                        let total = player.duration.isFinite ? max(player.duration, 1) : 1
-                        let position = player.currentTime.isFinite ? min(max(player.currentTime, 0), total) : 0
-                        if let playTimeLeft = PlayTimeFormatter.timeLeft(
-                            duration: player.duration,
-                            position: player.currentTime,
-                            playbackRate: player.playbackRate
-                        ) {
-                            Text("Play time left: \(playTimeLeft)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        ProgressView(value: position, total: total)
-                    }
-                }
-
-                HStack {
-                    Button { player.seek(by: -15) } label: {
-                        Label("Rewind 15 seconds", systemImage: "gobackward.15").labelStyle(.iconOnly).font(.title2)
-                    }
-                    .accessibilityLabel("Rewind 15 seconds")
-
-                    Spacer()
-
-                    Button { player.togglePlayback() } label: {
-                        Label(player.isPlaying ? "Pause" : "Play", systemImage: player.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                            .labelStyle(.iconOnly)
-                            .font(.system(size: 44))
-                    }
-                    .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
-
-                    Spacer()
-
-                    Button { player.seek(by: 15) } label: {
-                        Label("Forward 15 seconds", systemImage: "goforward.15").labelStyle(.iconOnly).font(.title2)
-                    }
-                    .accessibilityLabel("Forward 15 seconds")
-                }
-                .buttonStyle(.borderless)
-                .padding(.horizontal, 24)
-
-                Picker("Playback speed", selection: Binding(
-                    get: { player.playbackRate },
-                    set: { player.setPlaybackRate($0) }
-                )) {
-                    ForEach(PlayerController.availablePlaybackRates, id: \.self) { rate in
-                        Text(rate.formatted(.number.precision(.fractionLength(0...2))) + "×").tag(rate)
-                    }
-                }
-                .pickerStyle(.menu)
-
-                Button {
-                    Task {
-                        isMarkingPlayed = true
-                        await markAsPlayed()
-                        isMarkingPlayed = false
-                    }
-                } label: {
-                    Label("Mark as played", systemImage: "checkmark.circle")
-                }
-                .buttonStyle(.bordered)
-                .disabled(isMarkingPlayed)
-
-                DisclosureGroup("Show notes", isExpanded: $showsNotes) {
-                    if let html = episode.descriptionHtml, !html.isEmpty {
-                        HTMLShowNotesView(html: html)
-                    } else {
-                        Text(episode.description.isEmpty ? "No show notes available." : episode.description)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                    }
-                }
-                .onChange(of: episode.id) { _, _ in showsNotes = false }
-
-                if let error = player.errorMessage {
-                    Text(error).foregroundStyle(.red).font(.callout)
-                }
-                if let error = player.playbackRateError {
-                    Text("Playback speed could not be saved: \(error)").foregroundStyle(.red).font(.callout)
-                }
+        .contextMenu {
+            ForEach(actions) { item in
+                Button(action: item.action) { Label(item.fullTitle, systemImage: item.systemImage) }
             }
         }
+    }
+
+}
+
+private struct ActionTile: View {
+    let item: EpisodeAction
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        Button(action: item.action) {
+            VStack(spacing: 3) {
+                Image(systemName: item.systemImage)
+                    .font(.system(size: 15, weight: .medium))
+                    .frame(height: 18)
+                if !typeSize.isAccessibilitySize {
+                    Text(item.title)
+                        .font(.caption2.weight(.medium))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 7)
+            .foregroundStyle(item.isProminent ? AnyShapeStyle(.white) : AnyShapeStyle(.tint))
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(item.isProminent ? AnyShapeStyle(.tint) : AnyShapeStyle(.fill.tertiary))
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(item.fullTitle)
     }
 }

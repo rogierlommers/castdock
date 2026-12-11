@@ -6,6 +6,8 @@ enum APIError: LocalizedError {
     case unauthorized
     case invalidResponse
     case server(Int)
+    /// A server-provided, user-facing error message.
+    case message(String)
     case keychain
 
     var errorDescription: String? {
@@ -15,6 +17,7 @@ enum APIError: LocalizedError {
         case .unauthorized: "CastDock requires authentication."
         case .invalidResponse: "CastDock returned an invalid response."
         case .server(let status): "CastDock returned HTTP \(status)."
+        case .message(let message): message
         case .keychain: "The connection could not be stored securely."
         }
     }
@@ -72,6 +75,75 @@ actor APIClient {
         return try decoder.decode(Episode.self, from: data)
     }
 
+    func feed(id: Int64, page: Int = 1) async throws -> FeedDetail {
+        let (data, response) = try await authenticatedRequest(path: "/api/feeds/\(id)?page=\(max(page, 1))")
+        guard response.statusCode == 200 else { throw APIError.server(response.statusCode) }
+        return try decoder.decode(FeedDetail.self, from: data)
+    }
+
+    func recentEpisodes(page: Int = 1) async throws -> EpisodePage {
+        try await decoded(path: "/api/episodes/recent", query: ["page": String(max(page, 1))])
+    }
+
+    func searchEpisodes(_ search: String, page: Int = 1) async throws -> EpisodePage {
+        try await decoded(path: "/api/episodes/search", query: ["q": search, "page": String(max(page, 1))])
+    }
+
+    func feeds() async throws -> [Feed] {
+        let list: FeedList = try await decoded(path: "/api/feeds")
+        return list.items
+    }
+
+    func history() async throws -> [Episode] {
+        let history: PlayHistory = try await decoded(path: "/api/history")
+        return history.items
+    }
+
+    func system() async throws -> SystemInfo {
+        try await decoded(path: "/api/system")
+    }
+
+    func subscribe(url: String) async throws -> SubscribeResult {
+        let body = try encoder.encode(["url": url])
+        let (data, response) = try await authenticatedRequest(path: "/api/feeds", method: "POST", body: body)
+        try Self.ensure(response, data: data, accepts: [200, 201])
+        return try decoder.decode(SubscribeResult.self, from: data)
+    }
+
+    func refreshAllFeeds() async throws -> Bool {
+        let (data, response) = try await authenticatedRequest(path: "/api/feeds/refresh", method: "POST", body: Data())
+        try Self.ensure(response, data: data, accepts: [202])
+        return try decoder.decode(RefreshStarted.self, from: data).started
+    }
+
+    func importStatus() async throws -> OPMLImport? {
+        let status: OPMLImportStatus = try await decoded(path: "/api/library/import")
+        return status.job
+    }
+
+    func importOPML(_ contents: Data, filename: String) async throws -> OPMLImport {
+        let boundary = "CastDock-\(UUID().uuidString)"
+        let safeName = filename.replacingOccurrences(of: "\"", with: "").replacingOccurrences(of: "\r", with: "").replacingOccurrences(of: "\n", with: "")
+        var body = Data()
+        body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"opml\"; filename=\"\(safeName)\"\r\nContent-Type: text/x-opml\r\n\r\n".utf8))
+        body.append(contents)
+        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+        let (data, response) = try await authenticatedRequest(
+            path: "/api/library/import",
+            method: "POST",
+            body: body,
+            contentType: "multipart/form-data; boundary=\(boundary)"
+        )
+        try Self.ensure(response, data: data, accepts: [202])
+        return try decoder.decode(OPMLImport.self, from: data)
+    }
+
+    func exportOPML() async throws -> Data {
+        let (data, response) = try await authenticatedRequest(path: "/api/library/export.opml")
+        try Self.ensure(response, data: data, accepts: [200])
+        return data
+    }
+
     func queue(id: Int64) async throws { try await emptyAction(path: "/api/episodes/\(id)/queue") }
     func archive(id: Int64) async throws { try await emptyAction(path: "/api/episodes/\(id)/archive") }
     func markPlayed(id: Int64) async throws { try await emptyAction(path: "/api/episodes/\(id)/played") }
@@ -95,6 +167,32 @@ actor APIClient {
         guard response.statusCode == 204 else { throw APIError.server(response.statusCode) }
     }
 
+    private func decoded<Value: Decodable>(path: String, query: [String: String] = [:]) async throws -> Value {
+        var components = URLComponents()
+        components.path = path
+        if !query.isEmpty {
+            components.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+            // URLComponents leaves "+" literal, which form decoding on the server reads as a space.
+            components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        }
+        let (data, response) = try await authenticatedRequest(path: components.string ?? path)
+        try Self.ensure(response, data: data, accepts: [200])
+        return try decoder.decode(Value.self, from: data)
+    }
+
+    private struct ErrorBody: Decodable {
+        struct Detail: Decodable { let message: String }
+        let error: Detail
+    }
+
+    private static func ensure(_ response: HTTPURLResponse, data: Data, accepts statuses: Set<Int>) throws {
+        guard !statuses.contains(response.statusCode) else { return }
+        if let body = try? JSONDecoder().decode(ErrorBody.self, from: data), !body.error.message.isEmpty {
+            throw APIError.message(body.error.message)
+        }
+        throw APIError.server(response.statusCode)
+    }
+
     private func emptyAction(path: String) async throws {
         let (_, response) = try await authenticatedRequest(path: path, method: "POST", body: Data())
         guard response.statusCode == 204 else { throw APIError.server(response.statusCode) }
@@ -103,13 +201,14 @@ actor APIClient {
     private func authenticatedRequest(
         path: String,
         method: String = "GET",
-        body: Data? = nil
+        body: Data? = nil,
+        contentType: String = "application/json"
     ) async throws -> (Data, HTTPURLResponse) {
-        let firstResponse = try await request(path: path, method: method, body: body)
+        let firstResponse = try await request(path: path, method: method, body: body, contentType: contentType)
         guard firstResponse.1.statusCode == 401 else { return firstResponse }
 
         try await reauthenticate()
-        let retryResponse = try await request(path: path, method: method, body: body)
+        let retryResponse = try await request(path: path, method: method, body: body, contentType: contentType)
         if retryResponse.1.statusCode == 401 { throw APIError.unauthorized }
         return retryResponse
     }
@@ -124,7 +223,12 @@ actor APIClient {
         try await task.value
     }
 
-    private func request(path: String, method: String = "GET", body: Data? = nil) async throws -> (Data, HTTPURLResponse) {
+    private func request(
+        path: String,
+        method: String = "GET",
+        body: Data? = nil,
+        contentType: String = "application/json"
+    ) async throws -> (Data, HTTPURLResponse) {
         guard let url = URL(string: path, relativeTo: configuration.serverURL) else { throw APIError.invalidServerURL }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.httpMethod = method
@@ -132,7 +236,7 @@ actor APIClient {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let body {
             request.httpBody = body
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue(contentType, forHTTPHeaderField: "Content-Type")
         }
         let (data, response) = try await session.data(for: request)
         guard let response = response as? HTTPURLResponse else { throw APIError.invalidResponse }

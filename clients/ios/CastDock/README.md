@@ -12,21 +12,25 @@ configurations do not request the restricted CarPlay entitlement. The separate
 **CastDock CarPlay** scheme opts into CarPlay signing; use it only with an approved
 developer team and matching profile as described below.
 
-The first launch asks for a server URL and optional CastDock credentials. Connection details are stored in Keychain, and the active hostname is shown in Settings. HTTP servers are supported for private self-hosting, but HTTPS is strongly recommended because credentials, session cookies, and playback state otherwise travel in plaintext. If a backend restart invalidates its in-memory session, the client automatically signs in again and retries the protected request.
+The first launch asks for a server URL and optional CastDock credentials. Connection details are stored in Keychain, and the active hostname is shown under **System**. HTTP servers are supported for private self-hosting, but HTTPS is strongly recommended because credentials, session cookies, and playback state otherwise travel in plaintext. If a backend restart invalidates its in-memory session, the client automatically signs in again and retries the protected request.
 
 ## MVP scope
 
-- Expandable Inbox and Up Next rows with play-time-left estimates and inline queue, play, archive, and show-note actions
-- Native AVPlayer streaming with a Home-screen Now Playing section for play/pause, live play-time-left, ±15-second seeking, subscription playback speed, marking as played, and expandable show notes
+- A bottom tab bar with the web client's four areas: **Listen**, **Library**, **Play History**, and **System**. Listen carries an Inbox count badge. Outside Listen, a floating mini player shows the loaded episode with play/pause and +15 seconds; tapping it returns to Listen.
+- Listen: a Now Playing card with a draggable scrubber, ±15-second seeking, a speed/notes/podcast/played action bar, and a confirmation before marking as played; expandable Inbox and Up Next rows with queue, play, archive, show-note, and go-to-podcast actions; compact one-line empty states
+- Show notes open in a resizable sheet rather than inline in the list
+- Library: Subscriptions with live search across podcast names, episode titles and show notes (archived episodes included, title matches first), and Recent; adding a podcast by feed URL, refreshing all feeds, and OPML Import/Export (file picker upload with server-side progress, and a share-sheet export)
+- Subscription pages with paged episode history and per-episode play, Up Next, archive, mark-as-played, and show-note actions (menu, long press, or swipe)
+- Play History: the 20 most recently played episodes with when each was last played
 - Five-second playback synchronization
 - Immediate Up Next removal after a completed playback update is accepted by the server
 - The loaded Now Playing episode is hidden from Up Next before completion without changing its server-owned queue state
-- Manual Sync action with confirmation only after the latest Home response is received, decoded, and applied
-- A persistent small-text Home footer shows the last successful library refresh or playback sync in the device's local date/time. A failed sync replaces the timestamp with the latest error until a subsequent sync succeeds. Status is kept for the current connection in memory and resets on disconnect or app restart; media downloads and playback-speed changes do not update it.
+- System: this device's server, last sync, **Sync Now** (succeeds only after the latest Home response is received, decoded, and applied), and Disconnect; the server's library statistics, runtime, read-only effective configuration, and recent network events
+- Last sync shows the last successful library refresh or playback sync. A failed sync replaces it with the latest error until a subsequent sync succeeds. Status is kept for the current connection in memory and resets on disconnect or app restart; media downloads and playback-speed changes do not update it.
 - Automatic server refresh whenever the app becomes active. Inbox and Up Next reload, and a paused Now Playing episode adopts the server's position and playback speed or clears if it was completed on another client. Active local playback is not restarted or repositioned by the refresh.
 - Cached artwork for active episodes and automatic Up Next audio downloads over Wi-Fi or cellular
 - Offline playback from cached audio, with cached artwork and audio deleted when an episode is archived
-- A Settings cache overview listing every cached file, its episode, and its size
+- A System offline-cache overview listing every cached file, its episode, and its size
 - Background audio, Now Playing metadata and lock-screen controls
 - CarPlay audio templates for Up Next and Inbox, with shared playback and system Now Playing controls (requires Apple's CarPlay audio entitlement)
 - Play/pause controls follow AVPlayer state and audio interruptions. If another app takes audio control, CastDock stays paused until you explicitly resume; returning to the app does not take audio back.

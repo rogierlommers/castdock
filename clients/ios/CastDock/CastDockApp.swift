@@ -12,7 +12,7 @@ struct CastDockApp: App {
                 if model.configuration == nil {
                     SetupView()
                 } else {
-                    HomeView()
+                    RootTabView()
                 }
             }
             .environmentObject(model)
