@@ -362,8 +362,19 @@ func TestAPILibraryImportCountsAndLimits(t *testing.T) {
 	server := newLibraryAPIServer(t, &fakeRepository{}, syndicationRepository, Options{MaxOPMLBytes: 2048, MaxOPMLFeeds: 3})
 	document := `<?xml version="1.0"?><opml version="2.0"><body><outline type="rss" xmlUrl="` + feedServer.URL + `"/><outline type="rss" xmlUrl="https://example.com/existing.xml"/><outline type="rss" xmlUrl="` + failingServer.URL + `"/></body></opml>`
 	response := postMultipartOPML(t, server, document)
-	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"imported":2`) || !strings.Contains(response.Body.String(), `"skipped":1`) || !strings.Contains(response.Body.String(), `"failed":1`) {
+	if response.Code != http.StatusAccepted {
 		t.Fatalf("import: status=%d body=%s", response.Code, response.Body.String())
+	}
+	accepted := decodeImport(t, response.Body.Bytes())
+	if accepted.State != "running" || accepted.Total != 3 || accepted.Imported != 2 || accepted.Skipped != 1 || accepted.Failed != 0 {
+		t.Fatalf("accepted import = %+v", accepted)
+	}
+	finished := waitForImportFinished(t, server)
+	if finished.ID != accepted.ID || finished.State != "completed" || finished.Processed != 3 || finished.Imported != 2 || finished.Skipped != 1 || finished.Refreshed != 1 || finished.Failed != 1 || finished.FinishedAt == nil {
+		t.Fatalf("finished import = %+v", finished)
+	}
+	if len(finished.Failures) != 1 || finished.Failures[0].URL != failingServer.URL || finished.Failures[0].Message == "" {
+		t.Fatalf("import failures = %+v", finished.Failures)
 	}
 
 	tooManyServer := newLibraryAPIServer(t, &fakeRepository{}, syndicationRepository, Options{MaxOPMLBytes: 2048, MaxOPMLFeeds: 1})
@@ -373,6 +384,98 @@ func TestAPILibraryImportCountsAndLimits(t *testing.T) {
 	tinyServer := newLibraryAPIServer(t, &fakeRepository{}, syndicationRepository, Options{MaxOPMLBytes: 32, MaxOPMLFeeds: 3})
 	tooLarge := postMultipartOPML(t, tinyServer, document)
 	assertAPIError(t, tooLarge, http.StatusRequestEntityTooLarge, "opml_too_large")
+}
+
+func TestAPILibraryImportAcceptsBeforeFetchingAndReportsProgress(t *testing.T) {
+	fetchStarted := make(chan struct{})
+	releaseFetch := make(chan struct{})
+	var startOnce sync.Once
+	feedServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		startOnce.Do(func() { close(fetchStarted) })
+		<-releaseFetch
+		io.WriteString(w, `<?xml version="1.0"?><rss version="2.0"><channel><title>Slow</title><link>https://example.com</link><description>Example</description></channel></rss>`)
+	}))
+	defer feedServer.Close()
+	defer func() {
+		select {
+		case <-releaseFetch:
+		default:
+			close(releaseFetch)
+		}
+	}()
+	syndicationRepository := &syndicationAPIRepository{results: []syndicationAddResult{
+		{feed: podcast.Feed{ID: 8, URL: feedServer.URL}, created: true},
+		{feed: podcast.Feed{ID: 9, URL: "https://example.com/existing.xml"}, created: false},
+	}}
+	server := newLibraryAPIServer(t, &fakeRepository{}, syndicationRepository, Options{MaxOPMLBytes: 2048, MaxOPMLFeeds: 3})
+
+	before := httptest.NewRecorder()
+	server.Handler().ServeHTTP(before, httptest.NewRequest(http.MethodGet, "http://castdock.test/api/library/import", nil))
+	if before.Code != http.StatusOK || strings.TrimSpace(before.Body.String()) != "{}" {
+		t.Fatalf("status before import: status=%d body=%s", before.Code, before.Body.String())
+	}
+
+	document := `<?xml version="1.0"?><opml version="2.0"><body><outline type="rss" xmlUrl="` + feedServer.URL + `"/><outline type="rss" xmlUrl="https://example.com/existing.xml"/></body></opml>`
+	accepted := postMultipartOPML(t, server, document)
+	if accepted.Code != http.StatusAccepted {
+		t.Fatalf("import: status=%d body=%s", accepted.Code, accepted.Body.String())
+	}
+	select {
+	case <-fetchStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first feed fetch did not start in the background")
+	}
+
+	running := currentImport(t, server)
+	if running.State != "running" || running.Total != 2 || running.Processed != 1 || running.Skipped != 1 || running.FinishedAt != nil {
+		t.Fatalf("running import = %+v", running)
+	}
+	busy := postMultipartOPML(t, server, document)
+	assertAPIError(t, busy, http.StatusConflict, "import_in_progress")
+
+	close(releaseFetch)
+	finished := waitForImportFinished(t, server)
+	if finished.State != "completed" || finished.Processed != 2 || finished.Refreshed != 1 || finished.Failed != 0 {
+		t.Fatalf("finished import = %+v", finished)
+	}
+}
+
+func decodeImport(t *testing.T, body []byte) apiImport {
+	t.Helper()
+	var job apiImport
+	if err := json.Unmarshal(body, &job); err != nil {
+		t.Fatalf("decode import: %v; body=%s", err, body)
+	}
+	return job
+}
+
+func currentImport(t *testing.T, server *Server) apiImport {
+	t.Helper()
+	response := httptest.NewRecorder()
+	server.Handler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "http://castdock.test/api/library/import", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("import status: status=%d body=%s", response.Code, response.Body.String())
+	}
+	var status apiImportStatusResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &status); err != nil || status.Job == nil {
+		t.Fatalf("decode import status: %v; body=%s", err, response.Body.String())
+	}
+	return *status.Job
+}
+
+func waitForImportFinished(t *testing.T, server *Server) apiImport {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		job := currentImport(t, server)
+		if job.State != "running" {
+			return job
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("import still running: %+v", job)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func TestAPILibraryExportDownloadsValidOPML(t *testing.T) {

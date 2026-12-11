@@ -28,6 +28,12 @@ type Service struct {
 	logger       *slog.Logger
 	concurrency  int
 	refreshAllMu sync.Mutex
+
+	// importMu is held while an OPML import adds subscriptions and fetches
+	// them; importStateMu guards lastImport.
+	importMu      sync.Mutex
+	importStateMu sync.Mutex
+	lastImport    *ImportProgress
 }
 
 type ImportResult struct {
@@ -148,9 +154,13 @@ func (s *Service) StartRefreshAll() bool {
 	return true
 }
 
+// WaitForRefreshes waits for running library refreshes and OPML imports to
+// settle; call it after canceling the application context.
 func (s *Service) WaitForRefreshes() {
 	s.refreshAllMu.Lock()
 	s.refreshAllMu.Unlock()
+	s.importMu.Lock()
+	s.importMu.Unlock()
 }
 
 func (s *Service) refreshAll(ctx context.Context) ImportResult {
@@ -161,34 +171,12 @@ func (s *Service) refreshAll(ctx context.Context) ImportResult {
 		}
 		return ImportResult{Failed: 1, Errors: []string{err.Error()}}
 	}
-	return s.run(ctx, feeds)
+	return s.run(ctx, feeds, nil)
 }
 
-func (s *Service) Import(ctx context.Context, urls []string) ImportResult {
-	result := ImportResult{}
-	feeds := make([]podcast.Feed, 0, len(urls))
-	for _, rawURL := range urls {
-		feed, created, err := s.repository.AddFeed(ctx, rawURL)
-		if err != nil {
-			result.Failed++
-			result.Errors = append(result.Errors, fmt.Sprintf("%s: %v", rawURL, err))
-			continue
-		}
-		if !created {
-			result.Skipped++
-			continue
-		}
-		feeds = append(feeds, feed)
-		result.Imported++
-	}
-	refreshed := s.run(ctx, feeds)
-	result.Refreshed += refreshed.Refreshed
-	result.Failed += refreshed.Failed
-	result.Errors = append(result.Errors, refreshed.Errors...)
-	return result
-}
-
-func (s *Service) run(ctx context.Context, feeds []podcast.Feed) ImportResult {
+// run refreshes feeds with bounded concurrency. onResult, when set, is called
+// from the worker goroutines as each refresh finishes.
+func (s *Service) run(ctx context.Context, feeds []podcast.Feed, onResult func(podcast.Feed, error)) ImportResult {
 	if len(feeds) == 0 {
 		return ImportResult{}
 	}
@@ -205,7 +193,11 @@ func (s *Service) run(ctx context.Context, feeds []podcast.Feed) ImportResult {
 		go func() {
 			defer group.Done()
 			for feed := range jobs {
-				results <- outcome{url: feed.URL, err: s.Refresh(ctx, feed.ID)}
+				err := s.Refresh(ctx, feed.ID)
+				if onResult != nil {
+					onResult(feed, err)
+				}
+				results <- outcome{url: feed.URL, err: err}
 			}
 		}()
 	}

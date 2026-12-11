@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -68,6 +68,28 @@ function LocationProbe() {
   return <><div aria-label="Current location">{location.pathname}{location.search}</div><button onClick={() => void navigate("/library/feeds/10")} type="button">Open second test feed</button></>;
 }
 
+type OPMLImport = components["schemas"]["OPMLImport"];
+const importJob = (overrides: Partial<OPMLImport> = {}): OPMLImport => ({
+  id: "import-1",
+  state: "running",
+  total: 6,
+  processed: 0,
+  imported: 3,
+  skipped: 3,
+  refreshed: 0,
+  failed: 0,
+  canceled: 0,
+  failures: [],
+  failuresOmitted: 0,
+  startedAt: "2026-12-11T10:00:00Z",
+  ...overrides,
+});
+
+function cleanupAndRender(path = "/library") {
+  cleanup();
+  return renderLibrary(path);
+}
+
 function renderLibrary(path = "/library") {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return { queryClient, ...render(
@@ -131,27 +153,126 @@ describe("LibraryRoutes", () => {
     expect(await screen.findByRole("status")).toHaveTextContent("already in progress");
   });
 
-  it("validates OPML selection, reports counts and limits, and exposes the API download", async () => {
+  it("imports as soon as an OPML file is chosen, keeps export separate, and reports limits in the import card", async () => {
     let failImport = false;
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    let posts = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
       const path = String(input);
       if (path === "/api/feeds") return json({ items: [], page: 1, hasPrevious: false, hasNext: false });
-      if (path === "/api/library/import") return failImport
-        ? json({ error: { code: "opml_feed_limit_exceeded", message: "The configured limit is 500." } }, 400)
-        : json({ imported: 3, skipped: 2, failed: 1 });
+      if (path === "/api/library/import" && options?.method !== "POST") return json({});
+      if (path === "/api/library/import") {
+        posts++;
+        return failImport
+          ? json({ error: { code: "opml_feed_limit_exceeded", message: "The configured limit is 500." } }, 400)
+          : json(importJob({ processed: 0 }), 202);
+      }
       throw new Error(`Unexpected request ${path}`);
     }));
     renderLibrary();
     const user = userEvent.setup();
-    expect(await screen.findByRole("link", { name: "Export OPML" })).toHaveAttribute("href", "/api/library/export.opml");
-    await user.click(screen.getByRole("button", { name: "Import OPML" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Choose an OPML file");
-    await user.upload(screen.getByLabelText("OPML file"), new File(["<opml />"], "subscriptions.opml", { type: "text/x-opml" }));
-    await user.click(screen.getByRole("button", { name: "Import OPML" }));
-    expect(await screen.findByText("3 imported, 2 skipped, 1 failed.")).toBeInTheDocument();
+    const exportCard = await screen.findByRole("region", { name: "Back up your subscriptions" });
+    expect(within(exportCard).getByRole("link", { name: "Download OPML" })).toHaveAttribute("href", "/api/library/export.opml");
+    const importCard = screen.getByRole("region", { name: "Import from another app" });
+    const chooser = within(importCard).getByRole("button", { name: "Choose OPML file…" });
+    const picker = within(importCard).getByLabelText("OPML file");
+    const pickerClick = vi.spyOn(picker, "click");
+    await user.click(chooser);
+    expect(pickerClick).toHaveBeenCalled();
+    expect(posts).toBe(0);
+    await user.upload(picker, new File(["<opml />"], "subscriptions.opml", { type: "text/x-opml" }));
+    expect(await within(importCard).findByRole("progressbar", { name: "OPML import progress" })).toHaveAttribute("max", "6");
+    expect(posts).toBe(1);
+    expect(within(importCard).getByText("0 of 6 feeds processed")).toBeInTheDocument();
+    expect(within(importCard).getByRole("button", { name: "Import in progress…" })).toBeDisabled();
     failImport = true;
-    await user.click(screen.getByRole("button", { name: "Import OPML" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("configured limit is 500");
+    cleanupAndRender();
+    const retryCard = await screen.findByRole("region", { name: "Import from another app" });
+    await user.upload(within(retryCard).getByLabelText("OPML file"), new File(["<opml />"], "subscriptions.opml", { type: "text/x-opml" }));
+    expect(await within(retryCard).findByRole("alert")).toHaveTextContent("configured limit is 500");
+  });
+
+  it("polls import progress, reloads the library when done, and summarizes failures until dismissed", async () => {
+    window.localStorage.clear();
+    const statuses = [
+      importJob({ processed: 2 }),
+      importJob({ processed: 4 }),
+      importJob({ state: "completed", processed: 6, refreshed: 2, failed: 1, failures: [{ url: "https://broken.example/feed.xml", message: "unexpected status 500" }], finishedAt: "2026-12-11T10:01:00Z" }),
+    ];
+    let feedRequests = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path === "/api/feeds") { feedRequests++; return json({ items: [], page: 1, hasPrevious: false, hasNext: false }); }
+      if (path === "/api/library/import") return json({ job: statuses.length > 1 ? statuses.shift() : statuses[0] });
+      throw new Error(`Unexpected request ${path}`);
+    }));
+    renderLibrary();
+    const user = userEvent.setup();
+    expect(await screen.findByText("2 of 6 feeds processed")).toBeInTheDocument();
+    await waitFor(() => expect(feedRequests).toBeGreaterThan(1));
+    expect(screen.queryByText("Import finished")).not.toBeInTheDocument();
+    const requestsWhileRunning = feedRequests;
+    expect(await screen.findByText("4 of 6 feeds processed", undefined, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByText("Import finished", undefined, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.getByText("3 new subscriptions (2 loaded)")).toBeInTheDocument();
+    expect(screen.getByText("3 already in your library")).toBeInTheDocument();
+    expect(screen.getByText("1 failed")).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+    await waitFor(() => expect(feedRequests).toBeGreaterThan(requestsWhileRunning));
+    await user.click(screen.getByText("Show failed feeds"));
+    expect(screen.getByText("https://broken.example/feed.xml")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /broken\.example/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText("Import finished")).not.toBeInTheDocument();
+    cleanupAndRender();
+    expect(await screen.findByRole("link", { name: "Download OPML" })).toBeInTheDocument();
+    await waitFor(() => expect(feedRequests).toBeGreaterThan(2));
+    expect(screen.queryByText("Import finished")).not.toBeInTheDocument();
+  });
+
+  it("shows unfetched subscriptions as pending cards instead of empty statistics", async () => {
+    const longURL = "https://rss.beehiiv.com/podcasts/019d2587-e790-7b44-bb7a-6eebcaae225c-0611459-sounds-feed-with-a-very-long-path.xml";
+    let running = true;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path === "/api/feeds") return json({ items: [
+        { ...feed, lastError: undefined, lastSuccess: "2026-12-10T10:00:00Z", lastChecked: "2026-12-10T10:00:00Z" },
+        { ...feed, id: 10, title: "", url: longURL, imageUrl: undefined, lastError: undefined, episodeCount: 0 },
+        { ...feed, id: 11, title: "", url: "https://broken.example/feed.xml", imageUrl: undefined, lastError: "unexpected status 500", episodeCount: 0 },
+      ], page: 1, hasPrevious: false, hasNext: false });
+      if (path === "/api/library/import") return json(running ? { job: importJob({ processed: 1 }) } : {});
+      throw new Error(`Unexpected request ${path}`);
+    }));
+    renderLibrary();
+    const fetched = await screen.findByRole("link", { name: /The Example Show/ });
+    expect(fetched).toHaveTextContent("2 episodes");
+    expect(fetched).toHaveTextContent("Last scan:");
+    const pending = screen.getByRole("link", { name: /rss\.beehiiv\.com/ });
+    expect(within(pending).getByText("rss.beehiiv.com")).toBeInTheDocument();
+    expect(within(pending).getByText(longURL)).toBeInTheDocument();
+    expect(await within(pending).findByText("Fetching…")).toBeInTheDocument();
+    expect(pending).not.toHaveTextContent("0 episodes");
+    expect(pending).not.toHaveTextContent("Unknown date");
+    const failed = screen.getByRole("link", { name: /broken\.example/ });
+    expect(within(failed).getByText("First fetch failed")).toBeInTheDocument();
+
+    running = false;
+    cleanupAndRender();
+    expect(await screen.findByText("Waiting for first refresh")).toBeInTheDocument();
+  });
+
+  it("explains when another import is still running", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+      const path = String(input);
+      if (path === "/api/feeds") return json({ items: [], page: 1, hasPrevious: false, hasNext: false });
+      if (path === "/api/library/import" && options?.method === "POST") return json({ error: { code: "import_in_progress", message: "Another OPML import is still running. Wait for it to finish before importing again." } }, 409);
+      if (path === "/api/library/import") return json({});
+      throw new Error(`Unexpected request ${path}`);
+    }));
+    renderLibrary();
+    const user = userEvent.setup();
+    await user.upload(await screen.findByLabelText("OPML file"), new File(["<opml />"], "subscriptions.opml", { type: "text/x-opml" }));
+    expect(await screen.findByText(/Another OPML import is still running/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Choose OPML file…" })).toBeEnabled();
   });
 
   it("renders feed details safely, paginates, refreshes, and rolls speed back on failure", async () => {
