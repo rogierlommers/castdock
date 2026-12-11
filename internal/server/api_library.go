@@ -281,12 +281,70 @@ func (s *Server) apiImportOPML(w http.ResponseWriter, r *http.Request) {
 		s.writeAPIError(w, http.StatusBadRequest, "opml_feed_limit_exceeded", fmt.Sprintf("The OPML file contains too many feeds; the configured limit is %d.", s.maxOPMLFeeds))
 		return
 	}
-	result := s.syndication.Import(r.Context(), urls)
-	s.writeJSON(w, struct {
-		Imported int `json:"imported"`
-		Skipped  int `json:"skipped"`
-		Failed   int `json:"failed"`
-	}{Imported: result.Imported, Skipped: result.Skipped, Failed: result.Failed})
+	progress, err := s.syndication.StartImport(urls)
+	switch {
+	case errors.Is(err, syndication.ErrImportInProgress):
+		s.writeAPIError(w, http.StatusConflict, "import_in_progress", "Another OPML import is still running. Wait for it to finish before importing again.")
+		return
+	case errors.Is(err, syndication.ErrShuttingDown):
+		s.writeAPIError(w, http.StatusServiceUnavailable, "service_shutting_down", "CastDock is shutting down. Try the import again after it restarts.")
+		return
+	case err != nil:
+		s.apiInternalError(w, r, err)
+		return
+	}
+	s.writeJSONStatus(w, http.StatusAccepted, newAPIImport(progress))
+}
+
+func (s *Server) apiImportStatus(w http.ResponseWriter, r *http.Request) {
+	if s.syndication == nil {
+		s.apiInternalError(w, r, errors.New("syndication service is unavailable"))
+		return
+	}
+	response := apiImportStatusResponse{}
+	if progress, ok := s.syndication.ImportStatus(); ok {
+		job := newAPIImport(progress)
+		response.Job = &job
+	}
+	s.writeJSON(w, response)
+}
+
+type apiImportFailure struct {
+	URL     string `json:"url"`
+	Message string `json:"message"`
+}
+
+type apiImport struct {
+	ID              string             `json:"id"`
+	State           string             `json:"state"`
+	Total           int                `json:"total"`
+	Processed       int                `json:"processed"`
+	Imported        int                `json:"imported"`
+	Skipped         int                `json:"skipped"`
+	Refreshed       int                `json:"refreshed"`
+	Failed          int                `json:"failed"`
+	Canceled        int                `json:"canceled"`
+	Failures        []apiImportFailure `json:"failures"`
+	FailuresOmitted int                `json:"failuresOmitted"`
+	StartedAt       time.Time          `json:"startedAt"`
+	FinishedAt      *time.Time         `json:"finishedAt,omitempty"`
+}
+
+type apiImportStatusResponse struct {
+	Job *apiImport `json:"job,omitempty"`
+}
+
+func newAPIImport(progress syndication.ImportProgress) apiImport {
+	failures := make([]apiImportFailure, 0, len(progress.Failures))
+	for _, failure := range progress.Failures {
+		failures = append(failures, apiImportFailure{URL: failure.URL, Message: failure.Message})
+	}
+	return apiImport{
+		ID: progress.ID, State: string(progress.State), Total: progress.Total, Processed: progress.Processed,
+		Imported: progress.Imported, Skipped: progress.Skipped, Refreshed: progress.Refreshed,
+		Failed: progress.Failed, Canceled: progress.Canceled, Failures: failures,
+		FailuresOmitted: progress.FailuresOmitted, StartedAt: progress.StartedAt, FinishedAt: progress.FinishedAt,
+	}
 }
 
 func (s *Server) apiExportOPML(w http.ResponseWriter, r *http.Request) {

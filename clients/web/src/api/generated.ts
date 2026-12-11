@@ -361,9 +361,20 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Report the running or most recent OPML import since the service started
+         * @description Import progress lives in memory. `job` is absent when no import has run
+         *     since startup. Clients poll this while `job.state` is `running`.
+         */
+        get: operations["getOPMLImportStatusAPI"];
         put?: never;
-        /** Import subscriptions from OPML as JSON API result */
+        /**
+         * Accept an OPML upload and import its subscriptions in the background
+         * @description Validates the document, stores the subscriptions, and responds without
+         *     waiting for any feed to be fetched. The first fetch of each new
+         *     subscription runs in the background; poll `GET /api/library/import` for
+         *     progress and the final summary. Only one import runs at a time.
+         */
         post: operations["importOPMLAPI"];
         delete?: never;
         options?: never;
@@ -541,6 +552,39 @@ export interface components {
             feed: components["schemas"]["Feed"];
             /** @description Safe user-facing retry guidance, present only when outcome is created_with_refresh_error */
             refreshError?: string;
+        };
+        /**
+         * @description One OPML import. `total` counts the feed URLs in the document and
+         *     `processed` counts those whose outcome is known: already-subscribed and
+         *     failed URLs immediately, new subscriptions once their first fetch has
+         *     finished. `imported` counts new subscriptions, including any whose first
+         *     fetch then failed, so `failed` can overlap `imported`.
+         */
+        OPMLImport: {
+            id: string;
+            /** @enum {string} */
+            state: "running" | "completed" | "canceled";
+            total: number;
+            processed: number;
+            imported: number;
+            skipped: number;
+            refreshed: number;
+            failed: number;
+            /** @description New subscriptions not fetched because the service stopped; the scheduled refresh fetches them later. */
+            canceled: number;
+            /** @description The first 50 failures; `failuresOmitted` counts the rest. */
+            failures: {
+                url: string;
+                message: string;
+            }[];
+            failuresOmitted: number;
+            /** Format: date-time */
+            startedAt: string;
+            /** Format: date-time */
+            finishedAt?: string;
+        };
+        OPMLImportStatus: {
+            job?: components["schemas"]["OPMLImport"];
         };
         APIError: {
             error: {
@@ -1401,6 +1445,28 @@ export interface operations {
             };
         };
     };
+    getOPMLImportStatusAPI: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current import status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OPMLImportStatus"];
+                };
+            };
+            401: components["responses"]["UnauthorizedAPIError"];
+            500: components["responses"]["InternalAPIError"];
+        };
+    };
     importOPMLAPI: {
         parameters: {
             query?: never;
@@ -1420,22 +1486,27 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Import completed, including per-feed refresh failures */
-            200: {
+            /** @description Subscriptions stored; first feed fetches started in the background */
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        imported: number;
-                        skipped: number;
-                        failed: number;
-                    };
+                    "application/json": components["schemas"]["OPMLImport"];
                 };
             };
             400: components["responses"]["BadAPIRequest"];
             401: components["responses"]["UnauthorizedAPIError"];
             403: components["responses"]["CrossOriginAPIError"];
+            /** @description Another OPML import is still running */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
             /** @description OPML upload exceeds the configured byte limit */
             413: {
                 headers: {
@@ -1446,6 +1517,15 @@ export interface operations {
                 };
             };
             500: components["responses"]["InternalAPIError"];
+            /** @description The service is shutting down */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
         };
     };
     exportOPMLAPI: {

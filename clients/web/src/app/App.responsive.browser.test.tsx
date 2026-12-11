@@ -47,6 +47,61 @@ describe.each([320, 375, 1280])("authenticated shell at %ipx", (width) => {
     history.replaceState({}, "", "/");
   });
 
+  it("lays out OPML import and export separately and keeps subscription cards inside their grid cells", async () => {
+    await page.viewport(width, width === 320 ? 568 : 900);
+    const longURL = "https://rss.beehiiv.com/podcasts/019d2587-e790-7b44-bb7a-6eebcaae225c-0611459-sounds-feed-with-a-very-long-path.xml";
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path === "/api/session") return Response.json({ authenticationEnabled: false, authenticated: true });
+      if (path === "/api/home") return Response.json({ inbox: [], upNext: [] });
+      if (path === "/api/feeds") return Response.json({ items: [
+        { ...feed, title: "AnExtremelyLongPodcastTitleWithoutAnySpacesThatWouldOtherwiseOverflowItsCard and more words after it to wrap", lastSuccess: "2026-12-10T10:00:00Z" },
+        { ...feed, id: 4, title: "", url: longURL },
+        { ...feed, id: 5, title: "", url: "https://broken.example/feed.xml", lastError: "unexpected status 500" },
+      ], page: 1, hasPrevious: false, hasNext: false });
+      return Response.json({});
+    }));
+    history.replaceState({}, "", "/library");
+    const host = document.createElement("div");
+    document.body.append(host);
+    queryClient = new QueryClient();
+    root = createRoot(host);
+    await act(async () => root?.render(<QueryClientProvider client={queryClient!}><BrowserRouter><AuthProvider loadingFallback={<p>Loading</p>} signedOutFallback={<p>Signed out</p>}><App /></AuthProvider></BrowserRouter></QueryClientProvider>));
+
+    const cards = await vi.waitUntil(() => {
+      const found = [...document.querySelectorAll<HTMLElement>(".feed-card")];
+      return found.length === 3 ? found : undefined;
+    });
+    const grid = document.querySelector<HTMLElement>(".feed-grid")!.getBoundingClientRect();
+    for (const card of cards) {
+      const bounds = card.getBoundingClientRect();
+      expect(bounds.left).toBeGreaterThanOrEqual(grid.left - 1);
+      expect(bounds.right).toBeLessThanOrEqual(grid.right + 1);
+      for (const text of card.querySelectorAll<HTMLElement>(".feed-card-text > *")) {
+        const textBounds = text.getBoundingClientRect();
+        expect(textBounds.right).toBeLessThanOrEqual(bounds.right + 1);
+        if (getComputedStyle(text).textOverflow === "ellipsis") continue;
+        expect(text.scrollWidth).toBeLessThanOrEqual(text.clientWidth + 1);
+      }
+    }
+    const truncatedURL = cards[1].querySelector<HTMLElement>(".feed-card-url")!;
+    expect(getComputedStyle(truncatedURL).textOverflow).toBe("ellipsis");
+    expect(truncatedURL.getBoundingClientRect().right).toBeLessThanOrEqual(cards[1].getBoundingClientRect().right);
+    expect(cards[1].textContent).toMatch(/rss\.beehiiv\.com/);
+    expect(cards[1].textContent).toMatch(/Waiting for first refresh/);
+    expect(cards[2].textContent).toMatch(/First fetch failed/);
+
+    const [importCard, exportCard] = [...document.querySelectorAll<HTMLElement>(".opml-action")];
+    const importBounds = importCard.getBoundingClientRect();
+    const exportBounds = exportCard.getBoundingClientRect();
+    if (width === 1280) expect(Math.abs(exportBounds.top - importBounds.top)).toBeLessThanOrEqual(1);
+    else expect(exportBounds.top).toBeGreaterThanOrEqual(importBounds.bottom);
+    expect(importBounds.right).toBeLessThanOrEqual(window.innerWidth);
+    expect(exportBounds.right).toBeLessThanOrEqual(window.innerWidth);
+    expectAccessibleTarget([...importCard.querySelectorAll<HTMLElement>("button")].find((button) => button.textContent === "Choose OPML file…")!);
+    expectAccessibleTarget(exportCard.querySelector<HTMLElement>("a[download]")!);
+  });
+
   it("keeps responsive navigation, episode actions, subscription form, and player controls operable", async () => {
     expect(document.querySelector("[data-testid=castdock-audio]")).toBeNull();
     await page.viewport(width, width === 320 ? 568 : 900);

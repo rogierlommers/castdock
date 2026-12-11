@@ -531,9 +531,32 @@ paths:
         "500":
           description: Internal server error
   /api/library/import:
+    get:
+      tags: [Library]
+      summary: Report the running or most recent OPML import since the service started
+      description: |
+        Import progress lives in memory. `job` is absent when no import has run
+        since startup. Clients poll this while `job.state` is `running`.
+      operationId: getOPMLImportStatusAPI
+      responses:
+        "200":
+          description: Current import status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OPMLImportStatus"
+        "401":
+          $ref: "#/components/responses/UnauthorizedAPIError"
+        "500":
+          $ref: "#/components/responses/InternalAPIError"
     post:
       tags: [Library]
-      summary: Import subscriptions from OPML as JSON API result
+      summary: Accept an OPML upload and import its subscriptions in the background
+      description: |
+        Validates the document, stores the subscriptions, and responds without
+        waiting for any feed to be fetched. The first fetch of each new
+        subscription runs in the background; poll `GET /api/library/import` for
+        progress and the final summary. Only one import runs at a time.
       operationId: importOPMLAPI
       parameters:
         - $ref: "#/components/parameters/ClientHeader"
@@ -550,24 +573,24 @@ paths:
                   type: string
                   format: binary
       responses:
-        "200":
-          description: Import completed, including per-feed refresh failures
+        "202":
+          description: Subscriptions stored; first feed fetches started in the background
           content:
             application/json:
               schema:
-                type: object
-                required: [imported, skipped, failed]
-                additionalProperties: false
-                properties:
-                  imported: {type: integer, minimum: 0}
-                  skipped: {type: integer, minimum: 0}
-                  failed: {type: integer, minimum: 0}
+                $ref: "#/components/schemas/OPMLImport"
         "400":
           $ref: "#/components/responses/BadAPIRequest"
         "401":
           $ref: "#/components/responses/UnauthorizedAPIError"
         "403":
           $ref: "#/components/responses/CrossOriginAPIError"
+        "409":
+          description: Another OPML import is still running
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
         "413":
           description: OPML upload exceeds the configured byte limit
           content:
@@ -576,6 +599,12 @@ paths:
                 $ref: "#/components/schemas/APIError"
         "500":
           $ref: "#/components/responses/InternalAPIError"
+        "503":
+          description: The service is shutting down
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
   /api/library/export.opml:
     get:
       tags: [Library]
@@ -853,6 +882,45 @@ components:
         refreshError:
           type: string
           description: Safe user-facing retry guidance, present only when outcome is created_with_refresh_error
+    OPMLImport:
+      type: object
+      description: |
+        One OPML import. `total` counts the feed URLs in the document and
+        `processed` counts those whose outcome is known: already-subscribed and
+        failed URLs immediately, new subscriptions once their first fetch has
+        finished. `imported` counts new subscriptions, including any whose first
+        fetch then failed, so `failed` can overlap `imported`.
+      required: [id, state, total, processed, imported, skipped, refreshed, failed, canceled, failures, failuresOmitted, startedAt]
+      additionalProperties: false
+      properties:
+        id: {type: string}
+        state: {type: string, enum: [running, completed, canceled]}
+        total: {type: integer, minimum: 0}
+        processed: {type: integer, minimum: 0}
+        imported: {type: integer, minimum: 0}
+        skipped: {type: integer, minimum: 0}
+        refreshed: {type: integer, minimum: 0}
+        failed: {type: integer, minimum: 0}
+        canceled: {type: integer, minimum: 0, description: New subscriptions not fetched because the service stopped; the scheduled refresh fetches them later.}
+        failures:
+          type: array
+          description: The first 50 failures; `failuresOmitted` counts the rest.
+          items:
+            type: object
+            required: [url, message]
+            additionalProperties: false
+            properties:
+              url: {type: string}
+              message: {type: string}
+        failuresOmitted: {type: integer, minimum: 0}
+        startedAt: {type: string, format: date-time}
+        finishedAt: {type: string, format: date-time}
+    OPMLImportStatus:
+      type: object
+      additionalProperties: false
+      properties:
+        job:
+          $ref: "#/components/schemas/OPMLImport"
     APIError:
       type: object
       required: [error]

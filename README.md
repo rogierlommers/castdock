@@ -12,7 +12,7 @@ Audio streams directly from each podcast publisher. CastDock stores metadata and
 
 Each subscription can define its own playback speed from 0.5× to 3× on the podcast page or directly in the web and iOS players. The preference is stored by the backend and applied automatically whenever an episode from that podcast is played.
 
-The responsive web client provides **Listen**, **Library**, **Play History**, and **System** areas in one application shell. A persistent mini-player and expandable full player continue playing while client-side navigation moves between those areas. Listen combines Inbox and Up Next with lifecycle actions and accessible queue reordering. Library contains subscriptions, OPML import/export, Recent Published, and searchable Archive views. An active queued episode is hidden from Up Next on both web and iOS while its backend queue state remains intact until completion. Completing or marking a queued episode as played archives it and compacts the queue.
+The responsive web client provides **Listen**, **Library**, **Play History**, and **System** areas in one application shell. A persistent mini-player and expandable full player continue playing while client-side navigation moves between those areas. Listen combines Inbox and Up Next with lifecycle actions and accessible queue reordering. Library contains subscriptions, OPML import/export, Recent Published, and searchable Archive views. An OPML upload is accepted as soon as its subscriptions are stored; the first fetch of each new podcast runs in the background while Library shows a progress bar and then a summary with any failed feeds. One import runs at a time, and its progress is kept in memory only: after a restart, imported subscriptions that were not fetched yet load on the next scheduled refresh. An active queued episode is hidden from Up Next on both web and iOS while its backend queue state remains intact until completion. Completing or marking a queued episode as played archives it and compacts the queue.
 
 **Play History** shows the 20 most recently played episodes. **Recent Published** lists the complete library newest-first in bounded pages, including episode artwork, formatted show notes, played status, lifecycle state, and queue/archive actions. Publisher show-note HTML is sanitized during ingestion and again by the web client before rendering.
 
@@ -76,13 +76,10 @@ Requirements: Go 1.27 or newer and Node.js 22.22 or newer (Node.js 24 is the CI 
 
 ```sh
 cp .env.example .env
-mkdir -p data
-npm ci --prefix clients/web
-npm --prefix clients/web run build
 ./run.sh
 ```
 
-Open <http://localhost:8080>. Runtime configuration is environment-variable-only; `.env` is a local shell convenience and is ignored by Git.
+`run.sh` loads `.env`, installs web dependencies when `clients/web/package-lock.json` has changed, rebuilds the embedded web bundle, and starts the Go service. Open <http://localhost:8080>. Runtime configuration is environment-variable-only; `.env` is a local shell convenience and is ignored by Git.
 
 ## Run with Docker Compose
 

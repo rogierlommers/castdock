@@ -56,6 +56,7 @@
 - Queue positions are unique and contiguous. Append, reorder, removal, and completed-playback transitions must remain transactional; completing a queued episode archives it and advances the web player.
 - Marking an episode as played writes completed playback state and archives it in the same transaction; queued episodes must also compact the remaining queue.
 - Up Next is managed in Listen. Pointer and keyboard reordering persist through `POST /api/queue/reorder`; queue rules and positions remain server-owned.
+- OPML imports store subscriptions during the upload request, then fetch new feeds as application-owned background work: one import at a time (`409 import_in_progress` otherwise), progress kept in memory and polled through `GET /api/library/import`, and shutdown waits for it like a library refresh.
 - Full-library refreshes are application-owned background work, never request-owned. Manual and scheduled runs share a single-flight guard, shutdown waits for cancellation to settle, and `context.Canceled` must not be persisted as a feed error.
 - Audio comes directly from publisher enclosure URLs. Do not add proxying or downloads without revisiting storage, range requests, SSRF, and backup behavior.
 - Feed requests reject private, loopback, link-local, and carrier-grade NAT destinations by default, including after DNS resolution and redirects. `CASTDOCK_ALLOW_PRIVATE_FEEDS=true` is an explicit opt-out.
