@@ -1,4 +1,4 @@
-FROM node:24-alpine AS web-build
+FROM node:25-alpine AS web-build
 
 WORKDIR /src
 COPY clients/web/package.json clients/web/package-lock.json clients/web/
@@ -20,7 +20,7 @@ COPY . .
 COPY --from=web-build /src/web/dist ./web/dist
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/castdock ./cmd/castdock
 
-FROM alpine:3.24
+FROM alpine:3.25
 
 RUN apk add --no-cache ca-certificates tzdata \
     && addgroup -S castdock \
