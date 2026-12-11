@@ -45,6 +45,12 @@ type Repository interface {
 	SavePlayback(context.Context, playback.State) (bool, error)
 	LibraryStatistics(context.Context) (podcast.LibraryStatistics, error)
 	UpdateFeedPlaybackSpeed(context.Context, int64, float64) error
+	EpisodeChapters(context.Context, int64) (podcast.EpisodeChapters, error)
+}
+
+// ChapterRequester queues an on-demand chapter lookup without blocking.
+type ChapterRequester interface {
+	Request(episodeID int64)
 }
 
 type SystemConfiguration struct {
@@ -70,6 +76,7 @@ type Options struct {
 	AccessLog      bool
 	SystemConfig   SystemConfiguration
 	Authentication *authn.Manager
+	Chapters       ChapterRequester
 }
 
 type Server struct {
@@ -82,6 +89,7 @@ type Server struct {
 	accessLog      bool
 	systemConfig   SystemConfiguration
 	authentication *authn.Manager
+	chapters       ChapterRequester
 	handler        http.Handler
 }
 
@@ -102,7 +110,7 @@ func New(repository Repository, service *syndication.Service, logger *slog.Logge
 		repository: repository, syndication: service, logger: logger,
 		networkEvents: &networkEventStore{},
 		maxOPMLBytes:  options.MaxOPMLBytes, maxOPMLFeeds: options.MaxOPMLFeeds, accessLog: options.AccessLog,
-		systemConfig: systemConfig, authentication: authentication,
+		systemConfig: systemConfig, authentication: authentication, chapters: options.Chapters,
 	}
 	openAPI, err := apidocs.Files.ReadFile("openapi.yaml")
 	if err != nil {
@@ -390,6 +398,28 @@ func (s *Server) apiEpisodeDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.writeJSON(w, newAPIEpisode(episode))
+}
+
+// apiEpisodeChapters returns stored chapters. A pending lookup is queued for
+// the background chapter service; the request never fetches remote data.
+func (s *Server) apiEpisodeChapters(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	chapters, err := s.repository.EpisodeChapters(r.Context(), id)
+	if errors.Is(err, storage.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	if chapters.Status == podcast.ChapterStatusPending && s.chapters != nil {
+		s.chapters.Request(id)
+	}
+	s.writeJSON(w, newAPIEpisodeChapters(chapters))
 }
 
 func (s *Server) apiQueueEpisode(w http.ResponseWriter, r *http.Request) {

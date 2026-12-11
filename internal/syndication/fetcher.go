@@ -28,10 +28,16 @@ type FetchResult struct {
 	LastModified string
 }
 
+const userAgent = "CastDock/1.0 (+self-hosted podcast reader)"
+
 type Fetcher struct {
-	client   *http.Client
-	parser   *gofeed.Parser
-	maxBytes int64
+	client *http.Client
+	// mediaClient fetches chapter documents and enclosure headers. It shares
+	// the feed transport and its private-network policy but allows longer
+	// redirect chains.
+	mediaClient *http.Client
+	parser      *gofeed.Parser
+	maxBytes    int64
 }
 
 func NewFetcher(timeout time.Duration, maxBytes int64, allowPrivate bool) *Fetcher {
@@ -65,15 +71,19 @@ func NewFetcher(timeout time.Duration, maxBytes int64, allowPrivate bool) *Fetch
 		}
 	}
 
-	client := &http.Client{Timeout: timeout, Transport: transport}
-	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if len(via) >= 5 {
-			return errors.New("too many feed redirects")
+	client := &http.Client{Timeout: timeout, Transport: transport, CheckRedirect: checkRedirects(5)}
+	mediaClient := &http.Client{Timeout: timeout, Transport: transport, CheckRedirect: checkRedirects(maxMediaRedirects)}
+	return &Fetcher{client: client, mediaClient: mediaClient, parser: gofeed.NewParser(), maxBytes: maxBytes}
+}
+
+func checkRedirects(limit int) func(*http.Request, []*http.Request) error {
+	return func(req *http.Request, via []*http.Request) error {
+		if len(via) >= limit {
+			return fmt.Errorf("stopped after %d redirects", limit)
 		}
 		_, err := NormalizeURL(req.URL.String())
 		return err
 	}
-	return &Fetcher{client: client, parser: gofeed.NewParser(), maxBytes: maxBytes}
 }
 
 func (f *Fetcher) Fetch(ctx context.Context, feed podcast.Feed) (FetchResult, error) {
@@ -85,7 +95,7 @@ func (f *Fetcher) Fetch(ctx context.Context, feed podcast.Feed) (FetchResult, er
 	if err != nil {
 		return FetchResult{}, fmt.Errorf("create feed request: %w", err)
 	}
-	req.Header.Set("User-Agent", "CastDock/1.0 (+self-hosted podcast reader)")
+	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.1")
 	if feed.ETag != "" {
 		req.Header.Set("If-None-Match", feed.ETag)
@@ -164,6 +174,7 @@ func mapFeed(feed *gofeed.Feed) podcast.ParsedFeed {
 		if item.Image != nil {
 			episode.ImageURL = strings.TrimSpace(item.Image.URL)
 		}
+		episode.ChaptersURL, episode.Chapters = feedChapters(item.Extensions)
 		if item.ITunesExt != nil {
 			episode.DurationSeconds = parseDuration(item.ITunesExt.Duration)
 			if episode.ImageURL == "" {

@@ -266,6 +266,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/episodes/{id}/chapters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get an episode's chapters
+         * @description Returns the episode's stored chapters in playback order. Chapters come from the feed's Podcasting 2.0 chapters document, inline Podlove Simple Chapters, or ID3v2 chapter frames at the start of an MP3 enclosure, and are looked up as background work: inbox and queued episodes as they appear, other episodes when this operation first reports them as pending. This operation never fetches remote data itself; poll it while the status is pending.
+         */
+        get: operations["getEpisodeChapters"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/episodes/{id}/queue": {
         parameters: {
             query?: never;
@@ -459,6 +479,42 @@ export interface components {
             playbackUpdatedAt?: string;
             /** Format: double */
             playbackSpeed: number;
+        };
+        EpisodeChapters: {
+            /**
+             * @description pending while a lookup is due or will be retried; none when the episode has no chapters; failed after every attempt failed
+             * @enum {string}
+             */
+            status: "pending" | "fetched" | "none" | "failed";
+            /**
+             * @description Where the chapters came from; omitted unless chapters are stored
+             * @enum {string}
+             */
+            source?: "json" | "psc" | "id3";
+            /** @description Chapters ordered by start time; may hold earlier chapters while a changed episode is pending */
+            chapters: components["schemas"]["Chapter"][];
+        };
+        Chapter: {
+            /** Format: double */
+            startSeconds: number;
+            /**
+             * Format: double
+             * @description Present only when the publisher supplied an end after the start
+             */
+            endSeconds?: number;
+            title: string;
+            /**
+             * Format: uri
+             * @description Publisher http(s) link for the chapter
+             */
+            url?: string;
+            /**
+             * Format: uri
+             * @description Publisher http(s) chapter artwork
+             */
+            imageUrl?: string;
+            /** @description True for chapters that mark a position but belong outside a table of contents, such as advertisements */
+            hidden: boolean;
         };
         History: {
             items: components["schemas"]["Episode"][];
@@ -1212,6 +1268,37 @@ export interface operations {
                     "application/json": components["schemas"]["Episode"];
                 };
             };
+            /** @description Episode not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getEpisodeChapters: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Numeric episode ID */
+                id: components["parameters"]["EpisodeID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Chapter lookup status and stored chapters */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EpisodeChapters"];
+                };
+            };
+            401: components["responses"]["UnauthorizedAPIError"];
             /** @description Episode not found */
             404: {
                 headers: {

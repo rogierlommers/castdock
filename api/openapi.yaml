@@ -420,6 +420,30 @@ paths:
                 $ref: "#/components/schemas/Episode"
         "404":
           description: Episode not found
+  /api/episodes/{id}/chapters:
+    get:
+      tags: [Playback]
+      summary: Get an episode's chapters
+      description: >-
+        Returns the episode's stored chapters in playback order. Chapters come from the feed's
+        Podcasting 2.0 chapters document, inline Podlove Simple Chapters, or ID3v2 chapter frames
+        at the start of an MP3 enclosure, and are looked up as background work: inbox and queued
+        episodes as they appear, other episodes when this operation first reports them as pending.
+        This operation never fetches remote data itself; poll it while the status is pending.
+      operationId: getEpisodeChapters
+      parameters:
+        - $ref: "#/components/parameters/EpisodeID"
+      responses:
+        "200":
+          description: Chapter lookup status and stored chapters
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EpisodeChapters"
+        "401":
+          $ref: "#/components/responses/UnauthorizedAPIError"
+        "404":
+          description: Episode not found
   /api/episodes/{id}/queue:
     post:
       tags: [Queue]
@@ -758,6 +782,44 @@ components:
         completed: {type: boolean}
         playbackUpdatedAt: {type: string, format: date-time}
         playbackSpeed: {type: number, format: double, minimum: 0.5, maximum: 3.0}
+    EpisodeChapters:
+      type: object
+      required: [status, chapters]
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum: [pending, fetched, none, failed]
+          description: pending while a lookup is due or will be retried; none when the episode has no chapters; failed after every attempt failed
+        source:
+          type: string
+          enum: [json, psc, id3]
+          description: Where the chapters came from; omitted unless chapters are stored
+        chapters:
+          type: array
+          maxItems: 500
+          description: Chapters ordered by start time; may hold earlier chapters while a changed episode is pending
+          items:
+            $ref: "#/components/schemas/Chapter"
+    Chapter:
+      type: object
+      required: [startSeconds, title, hidden]
+      additionalProperties: false
+      properties:
+        startSeconds: {type: number, format: double, minimum: 0}
+        endSeconds: {type: number, format: double, description: Present only when the publisher supplied an end after the start}
+        title: {type: string, maxLength: 500}
+        url:
+          type: string
+          format: uri
+          description: Publisher http(s) link for the chapter
+        imageUrl:
+          type: string
+          format: uri
+          description: Publisher http(s) chapter artwork
+        hidden:
+          type: boolean
+          description: True for chapters that mark a position but belong outside a table of contents, such as advertisements
     History:
       type: object
       required: [items]

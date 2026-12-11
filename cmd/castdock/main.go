@@ -44,6 +44,7 @@ func run() error {
 
 	fetcher := syndication.NewFetcher(cfg.HTTPTimeout, cfg.MaxFeedBytes, cfg.AllowPrivateFeeds)
 	feedService := syndication.NewService(ctx, store, fetcher, logger, cfg.RefreshConcurrency)
+	chapterService := syndication.NewChapterService(ctx, store, fetcher, logger)
 	authentication := auth.New("", "", cfg.SessionTTL)
 	if cfg.AuthenticationEnabled() {
 		authentication, err = auth.NewPersistent(cfg.AuthUsername, cfg.AuthPassword, cfg.SessionSecret, cfg.SessionTTL, store)
@@ -58,6 +59,7 @@ func run() error {
 		MaxOPMLFeeds:   cfg.MaxOPMLFeeds,
 		AccessLog:      cfg.AccessLogEnabled,
 		Authentication: authentication,
+		Chapters:       chapterService,
 		SystemConfig: server.SystemConfiguration{
 			StartedAt:             startedAt,
 			ListenAddress:         cfg.ListenAddr,
@@ -92,6 +94,7 @@ func run() error {
 		logger.Info("CastDock listening", "address", cfg.ListenAddr)
 		serverErrors <- httpServer.ListenAndServe()
 	}()
+	chapterService.Start()
 	if cfg.RefreshInterval > 0 {
 		go scheduleRefresh(ctx, logger, feedService, cfg.RefreshInterval)
 	}
@@ -102,10 +105,12 @@ func run() error {
 		defer shutdownCancel()
 		shutdownErr := httpServer.Shutdown(shutdownCtx)
 		feedService.WaitForRefreshes()
+		chapterService.Wait()
 		return shutdownErr
 	case err := <-serverErrors:
 		cancel()
 		feedService.WaitForRefreshes()
+		chapterService.Wait()
 		if errors.Is(err, http.ErrServerClosed) {
 			return nil
 		}
