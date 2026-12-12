@@ -13,6 +13,7 @@ struct NowPlayingSection: View {
     @State private var scrubPosition: Double?
     @State private var chapters: [Chapter] = []
     @State private var showsChapters = false
+    @State private var showsArtwork = false
 
     /// Poll a pending lookup every few seconds, for about a minute.
     private static let chapterPollInterval: Duration = .seconds(5)
@@ -32,6 +33,9 @@ struct NowPlayingSection: View {
                 .padding(.vertical, 6)
                 .onChange(of: episode.id) { _, _ in scrubPosition = nil }
                 .task(id: episode.id) { await refreshChapters(for: episode.id) }
+                .fullScreenCover(isPresented: $showsArtwork) {
+                    ArtworkViewer(url: artworkURL, title: episode.title)
+                }
                 .sheet(isPresented: $showsChapters) {
                     ChapterListSheet(
                         chapters: chapters,
@@ -57,11 +61,12 @@ struct NowPlayingSection: View {
 
     private func header(for episode: Episode) -> some View {
         HStack(alignment: .top, spacing: 14) {
-            Button { openSubscription(episode) } label: {
+            Button { showsArtwork = true } label: {
                 ArtworkView(url: artworkURL, size: 76)
             }
             .buttonStyle(.borderless)
-            .accessibilityLabel("Open \(episode.podcastTitle)")
+            .disabled(artworkURL == nil)
+            .accessibilityLabel("Show artwork full screen")
 
             VStack(alignment: .leading, spacing: 4) {
                 Button { openSubscription(episode) } label: {
@@ -298,6 +303,41 @@ private struct ActionBarLabel<Icon: View>: View {
         }
         .frame(maxWidth: .infinity, minHeight: 44)
         .contentShape(Rectangle())
+    }
+}
+
+/// The episode artwork as large as the screen allows; a tap anywhere or the close button dismisses it.
+private struct ArtworkViewer: View {
+    let url: URL?
+    let title: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.black.ignoresSafeArea()
+            AsyncImage(url: url) { image in
+                image.resizable().scaledToFit()
+            } placeholder: {
+                ProgressView().tint(.white)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityLabel("Artwork for \(title)")
+            .accessibilityAddTraits(.isImage)
+
+            Button { dismiss() } label: {
+                Image(systemName: "xmark")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(.white.opacity(0.18), in: Circle())
+            }
+            .padding()
+            .accessibilityLabel("Close artwork")
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { dismiss() }
+        .statusBarHidden()
+        .accessibilityAction(.escape) { dismiss() }
     }
 }
 

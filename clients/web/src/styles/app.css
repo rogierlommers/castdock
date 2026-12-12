@@ -234,6 +234,10 @@ p {
 .expanded-player h2, .expanded-player p { margin: 0; }
 .player-close { justify-self: end; }
 .player-artwork { border-radius: var(--radius-medium); height: min(42vw, 18rem); justify-self: center; object-fit: cover; width: min(42vw, 18rem); }
+.player-artwork-button { background: none; border: 0; border-radius: var(--radius-medium); cursor: zoom-in; justify-self: center; line-height: 0; padding: 0; }
+.artwork-viewer { align-items: center; background: #000; cursor: zoom-out; display: flex; inset: 0; justify-content: center; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); position: fixed; z-index: 1; }
+.artwork-viewer img { height: 100%; object-fit: contain; width: 100%; }
+.artwork-viewer-close { position: absolute; right: calc(var(--space-3) + env(safe-area-inset-right)); top: calc(var(--space-3) + env(safe-area-inset-top)); }
 .player-controls, .player-times { align-items: center; display: flex; justify-content: space-between; }
 .player-play { min-width: 6rem; }
 .player-controls .icon-control:disabled { cursor: default; opacity: .4; }
