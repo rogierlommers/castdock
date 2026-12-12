@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -594,6 +594,38 @@ describe("PlayerProvider", () => {
     expect(audio.currentTime).toBe(60);
     await user.click(screen.getByRole("button", { name: "Previous chapter" }));
     expect(audio.currentTime).toBe(0);
+  });
+
+  it("opens the artwork full screen and closes it with a click or Escape", async () => {
+    const withArtwork = { ...episode, imageUrl: "https://media.example/art.jpg" };
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) =>
+      String(input).endsWith("/chapters") ? json({ status: "none", chapters: [] }) : json(withArtwork)));
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    queryClient.setQueryData(["home"], { inbox: [], upNext: [] });
+    render(<QueryClientProvider client={queryClient}><PlayerProvider><Harness /><PlayerChrome /></PlayerProvider></QueryClientProvider>);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    await user.click(await screen.findByRole("button", { name: "Open full player" }));
+    const artworkButton = screen.getByRole("button", { name: "Show artwork full screen" });
+    await user.click(artworkButton);
+
+    const viewer = screen.getByRole("dialog", { name: `Artwork for ${withArtwork.title}` });
+    expect(within(viewer).getByRole("img", { name: `Artwork for ${withArtwork.title}` })).toHaveAttribute("src", withArtwork.imageUrl);
+    expect(within(viewer).getByRole("button", { name: "Close artwork" })).toHaveFocus();
+    await user.keyboard("{Tab}");
+    expect(within(viewer).getByRole("button", { name: "Close artwork" })).toHaveFocus();
+
+    // Escape closes only the artwork, leaving the full player open.
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: /^Artwork for/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: `Now playing ${withArtwork.title}` })).toBeInTheDocument();
+    await waitFor(() => expect(artworkButton).toHaveFocus());
+
+    await user.click(artworkButton);
+    await user.click(screen.getByRole("img", { name: `Artwork for ${withArtwork.title}` }));
+    expect(screen.queryByRole("dialog", { name: /^Artwork for/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: `Now playing ${withArtwork.title}` })).toBeInTheDocument();
   });
 
   it("shows no chapter controls when an episode has none", async () => {
