@@ -171,6 +171,12 @@ actor APIClient {
         guard response.statusCode == 204 else { throw APIError.server(response.statusCode) }
     }
 
+    /// Deletes the subscription and every episode, playback state and chapter the server stored for it.
+    func unsubscribe(feedID: Int64) async throws {
+        let (data, response) = try await authenticatedRequest(path: "/api/feeds/\(feedID)", method: "DELETE")
+        try Self.ensure(response, data: data, accepts: [204])
+    }
+
     private func decoded<Value: Decodable>(path: String, query: [String: String] = [:]) async throws -> Value {
         var components = URLComponents()
         components.path = path

@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link, useLocation, useSearchParams } from "react-router";
 
 import { apiRequest } from "../../api/client";
 import { Button } from "../../components/Control";
@@ -16,7 +16,8 @@ export function SubscriptionsPage() {
   const queryClient = useQueryClient();
   const feeds = useQuery({ queryKey: ["feeds"], queryFn: ({ signal }) => apiRequest<FeedPage>("/api/feeds", { signal }) });
   const { job, running: importRunning } = useOPMLImport();
-  const [status, setStatus] = useState("");
+  const location = useLocation();
+  const [status, setStatus] = useState(() => locationStatus(location.state));
   const [subscribing, setSubscribing] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const items = feeds.data?.items ?? [];
@@ -160,4 +161,10 @@ function FeedCard({ feed, importRunning }: { feed: Feed; importRunning: boolean 
 
 function feedHost(url: string) {
   try { return new URL(url).host || url; } catch { return url; }
+}
+
+/** Reads a status message handed over by navigation, such as after unsubscribing. */
+function locationStatus(state: unknown): string {
+  if (typeof state !== "object" || state === null || !("status" in state)) return "";
+  return typeof state.status === "string" ? state.status : "";
 }

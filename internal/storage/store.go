@@ -329,6 +329,66 @@ func (s *Store) UpdateFeedPlaybackSpeed(ctx context.Context, feedID int64, speed
 	return nil
 }
 
+// DeleteFeed removes a subscription and everything stored for it: episodes,
+// playback state and chapters cascade with the feed row. Queued episodes of
+// other feeds are renumbered in the same transaction so Up Next stays
+// contiguous.
+func (s *Store) DeleteFeed(ctx context.Context, feedID int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin feed delete: %w", err)
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, "DELETE FROM feeds WHERE id = ?", feedID)
+	if err != nil {
+		return fmt.Errorf("delete feed: %w", err)
+	}
+	if rows, _ := result.RowsAffected(); rows == 0 {
+		return ErrNotFound
+	}
+	if err := renumberQueueTx(ctx, tx); err != nil {
+		return fmt.Errorf("renumber queue after feed delete: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit feed delete: %w", err)
+	}
+	return nil
+}
+
+// renumberQueueTx closes any gaps in queue positions, keeping their order.
+func renumberQueueTx(ctx context.Context, tx *sql.Tx) error {
+	rows, err := tx.QueryContext(ctx, "SELECT id FROM episodes WHERE queue_position IS NOT NULL ORDER BY queue_position")
+	if err != nil {
+		return fmt.Errorf("list queue: %w", err)
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan queue: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("close queue rows: %w", err)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read queue: %w", err)
+	}
+	// Move every position out of the way first so the unique index never
+	// sees a transient duplicate.
+	if _, err := tx.ExecContext(ctx, "UPDATE episodes SET queue_position = -queue_position WHERE queue_position IS NOT NULL"); err != nil {
+		return fmt.Errorf("reserve queue positions: %w", err)
+	}
+	for index, id := range ids {
+		if _, err := tx.ExecContext(ctx, "UPDATE episodes SET queue_position = ? WHERE id = ?", index+1, id); err != nil {
+			return fmt.Errorf("renumber queue position: %w", err)
+		}
+	}
+	return nil
+}
+
 func (s *Store) SaveParsedFeed(ctx context.Context, feedID int64, parsed podcast.ParsedFeed, initialRefresh bool) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

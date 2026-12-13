@@ -10,13 +10,14 @@ import { LibraryRoutes } from "./LibraryRoutes";
 const markPlayed = vi.fn(async () => undefined);
 const loadEpisode = vi.fn(async () => undefined);
 const applyConfirmedFeedRate = vi.fn();
+const stop = vi.fn();
 let activeEpisodeId: number | undefined;
 
 vi.mock("../../player/PlayerProvider", async (importOriginal) => {
   const original = await importOriginal<typeof import("../../player/PlayerProvider")>();
   return {
     ...original,
-    usePlayer: () => ({ episode: activeEpisodeId === undefined ? undefined : { id: activeEpisodeId }, applyConfirmedFeedRate, loadEpisode, markPlayed }),
+    usePlayer: () => ({ episode: activeEpisodeId === undefined ? undefined : { id: activeEpisodeId, feedId: 9 }, applyConfirmedFeedRate, loadEpisode, markPlayed, stop }),
   };
 });
 
@@ -108,6 +109,7 @@ describe("LibraryRoutes", () => {
     markPlayed.mockClear();
     loadEpisode.mockClear();
     applyConfirmedFeedRate.mockClear();
+    stop.mockClear();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
@@ -287,7 +289,8 @@ describe("LibraryRoutes", () => {
     const user = userEvent.setup();
     expect(await screen.findByRole("heading", { level: 1, name: feed.title })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Publisher site" })).toHaveAttribute("rel", "noreferrer");
-    expect(screen.getByText(/Last refresh failed/)).toHaveTextContent(feed.lastError!);
+    expect(screen.getByRole("note", { name: "Last refresh failed" })).toHaveTextContent(feed.lastError!);
+    expect(screen.getByText("The publisher's server didn't respond in time. This is often temporary.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Newer" })).toHaveAttribute("href", "/library/feeds/9?page=1");
     expect(screen.getByRole("link", { name: "Older" })).toHaveAttribute("href", "/library/feeds/9?page=3");
     await user.click(screen.getByRole("button", { name: "Refresh feed" }));
@@ -303,6 +306,53 @@ describe("LibraryRoutes", () => {
     renderLibrary("/library/feeds/9");
     expect(await screen.findByText("No episodes found")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Publisher site" })).not.toBeInTheDocument();
+  });
+
+  it("unsubscribes only after confirmation, stops the feed's episode, and returns to Subscriptions", async () => {
+    activeEpisodeId = 1;
+    let deleted = false;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+      const path = String(input);
+      if (path === "/api/feeds/9" && options?.method === "DELETE") { deleted = true; return noContent(); }
+      if (path === "/api/feeds/9?page=1") return json({ feed, items: [episode(1)], page: 1, hasPrevious: false, hasNext: false });
+      if (path === "/api/feeds") return json({ items: deleted ? [] : [feed], page: 1, hasPrevious: false, hasNext: false });
+      if (path === "/api/library/import") return json({});
+      throw new Error(`Unexpected request ${path}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderLibrary("/library/feeds/9");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Unsubscribe…" }));
+    expect(screen.getByText("Unsubscribe from The Example Show and delete all of its data?")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("button", { name: "Yes, unsubscribe" })).not.toBeInTheDocument();
+    expect(deleted).toBe(false);
+
+    await user.click(screen.getByRole("button", { name: "Unsubscribe…" }));
+    await user.click(screen.getByRole("button", { name: "Yes, unsubscribe" }));
+    expect(await screen.findByText("Unsubscribed from The Example Show.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Current location").textContent).toBe("/library");
+    expect(fetchMock).toHaveBeenCalledWith("/api/feeds/9", expect.objectContaining({ method: "DELETE" }));
+    expect(stop).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the subscription page and player when unsubscribing fails", async () => {
+    activeEpisodeId = 1;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+      const path = String(input);
+      if (path === "/api/feeds/9" && options?.method === "DELETE") return json({ error: { code: "internal_error", message: "The request could not be completed." } }, 500);
+      if (path === "/api/feeds/9?page=1") return json({ feed, items: [], page: 1, hasPrevious: false, hasNext: false });
+      throw new Error(`Unexpected request ${path}`);
+    }));
+    renderLibrary("/library/feeds/9");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Unsubscribe…" }));
+    await user.click(screen.getByRole("button", { name: "Yes, unsubscribe" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("The request could not be completed.");
+    expect(screen.getByLabelText("Current location")).toHaveTextContent("/library/feeds/9");
+    expect(screen.getByRole("button", { name: "Yes, unsubscribe" })).toBeEnabled();
+    expect(stop).not.toHaveBeenCalled();
   });
 
   it("persists a feed speed change and keeps the selected value", async () => {

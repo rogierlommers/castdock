@@ -172,7 +172,11 @@ export interface paths {
         get: operations["getFeed"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Unsubscribe and delete all data stored for a subscription
+         * @description Permanently removes the subscription with its episodes, playback state, and chapters. Queued episodes of the removed subscription leave Up Next and the remaining queue is renumbered. Clients should discard any media they cached for the subscription's episodes.
+         */
+        delete: operations["unsubscribeFeedAPI"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1103,6 +1107,48 @@ export interface operations {
             };
             400: components["responses"]["BadAPIRequest"];
             401: components["responses"]["UnauthorizedAPIError"];
+            /** @description Subscription not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            500: components["responses"]["InternalAPIError"];
+        };
+    };
+    unsubscribeFeedAPI: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Native clients set this header on writes that do not carry browser Origin metadata. */
+                "X-CastDock-Client"?: components["parameters"]["ClientHeader"];
+            };
+            path: {
+                /** @description Numeric feed ID */
+                id: components["parameters"]["FeedID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Subscription and its data deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["UnauthorizedAPIError"];
+            /** @description Cross-origin write rejected */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Subscription not found */
             404: {
                 headers: {
