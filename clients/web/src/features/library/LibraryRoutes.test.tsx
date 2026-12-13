@@ -718,6 +718,38 @@ describe("LibraryRoutes", () => {
     expect(screen.getByRole("link", { name: /Another Podcast/ })).toBeInTheDocument();
   });
 
+  it("sorts subscriptions by name, newest episode or date added and remembers the choice", async () => {
+    window.localStorage.removeItem("castdock.librarySort");
+    const feeds = [
+      { ...feed, id: 1, title: "beta Show", lastSuccess: "2026-12-01T00:00:00Z", createdAt: "2026-03-01T00:00:00Z", lastEpisodePublished: "2026-12-10T00:00:00Z" },
+      { ...feed, id: 2, title: "Alpha Show", lastSuccess: "2026-12-01T00:00:00Z", createdAt: "2026-05-01T00:00:00Z", lastEpisodePublished: "2026-11-01T00:00:00Z" },
+      { ...feed, id: 3, title: "Gamma Show", lastSuccess: "2026-12-01T00:00:00Z", createdAt: "2026-06-01T00:00:00Z", lastEpisodePublished: undefined },
+    ];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path === "/api/feeds") return json({ items: feeds, page: 1, hasPrevious: false, hasNext: false });
+      if (path === "/api/library/import") return json({});
+      throw new Error(`Unexpected request ${path}`);
+    }));
+    renderLibrary();
+    const user = userEvent.setup();
+    const sort = await screen.findByRole("combobox", { name: "Sort by" });
+    const order = () => Array.from(document.querySelectorAll(".feed-card-title")).map((title) => title.textContent);
+    expect(sort).toHaveValue("name");
+    expect(order()).toEqual(["Alpha Show", "beta Show", "Gamma Show"]);
+
+    await user.selectOptions(sort, "latest-episode");
+    expect(order()).toEqual(["beta Show", "Alpha Show", "Gamma Show"]);
+
+    await user.selectOptions(sort, "added");
+    expect(order()).toEqual(["Gamma Show", "Alpha Show", "beta Show"]);
+    expect(window.localStorage.getItem("castdock.librarySort")).toBe("added");
+
+    cleanupAndRender();
+    expect(await screen.findByRole("combobox", { name: "Sort by" })).toHaveValue("added");
+    window.localStorage.removeItem("castdock.librarySort");
+  });
+
   it("offers Import/export as its own Library section", async () => {
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const path = String(input);

@@ -84,16 +84,21 @@ describe.each([320, 375, 1280])("authenticated shell at %ipx", (width) => {
         expect(text.scrollWidth).toBeLessThanOrEqual(text.clientWidth + 1);
       }
     }
-    const truncatedURL = cards[1].querySelector<HTMLElement>(".feed-card-url")!;
+    // Cards follow the chosen sort, so find the pending ones by what they show rather than by position.
+    const pendingCard = cards.find((card) => card.textContent?.includes("rss.beehiiv.com"))!;
+    const failedCard = cards.find((card) => card.textContent?.includes("broken.example"))!;
+    const truncatedURL = pendingCard.querySelector<HTMLElement>(".feed-card-url")!;
     expect(getComputedStyle(truncatedURL).textOverflow).toBe("ellipsis");
-    expect(truncatedURL.getBoundingClientRect().right).toBeLessThanOrEqual(cards[1].getBoundingClientRect().right);
-    expect(cards[1].textContent).toMatch(/rss\.beehiiv\.com/);
-    expect(cards[1].textContent).toMatch(/Waiting for first refresh/);
-    expect(cards[2].textContent).toMatch(/First fetch failed/);
+    expect(truncatedURL.getBoundingClientRect().right).toBeLessThanOrEqual(pendingCard.getBoundingClientRect().right);
+    expect(pendingCard.textContent).toMatch(/Waiting for first refresh/);
+    expect(failedCard.textContent).toMatch(/First fetch failed/);
 
     const search = document.querySelector<HTMLElement>("#library-search")!;
     expectAccessibleTarget(search);
     expect(search.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
+    const sort = document.querySelector<HTMLElement>("#library-sort")!;
+    expectAccessibleTarget(sort);
+    expect(sort.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
 
     const importExportLink = [...document.querySelectorAll<HTMLElement>(".library-nav-link")].find((link) => link.textContent === "Import/export")!;
     await act(async () => importExportLink.click());

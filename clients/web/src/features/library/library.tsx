@@ -159,8 +159,19 @@ export function LibraryEpisodeList({
   return <div className="episode-list">{episodes.map((episode) => <EpisodeRow actions={actions(episode)} episode={episode} incompleteLabel={incompleteLabel} key={episode.id} showStatus supplemental={episodeSupplement?.(episode)} />)}</div>;
 }
 
+/** Shows the outcome of a library action as a tinted banner: red for errors, green for completed actions, neutral while pending or for informational notes. */
 export function MutationStatus({ value }: { value: string }) {
   if (!value) return null;
   const isError = /couldn|could not|failed|limit|invalid|exceed|choose|use a valid/i.test(value);
-  return <p className={isError ? "form-error" : "secondary-text"} role={isError ? "alert" : "status"}>{value}</p>;
+  const tone = isError ? "error" : /…$|already/i.test(value) ? "info" : "success";
+  return (
+    <p className={`status-banner status-banner-${tone}`} role={isError ? "alert" : "status"}>
+      {tone !== "info" && (
+        <svg aria-hidden="true" className="status-banner-icon" fill="none" focusable="false" height="20" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" viewBox="0 0 24 24" width="20">
+          <path d={tone === "success" ? "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM8 12.2l2.7 2.7L16.2 9.4" : "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 7.5v5.5M12 16.2v.3"} />
+        </svg>
+      )}
+      <span>{value}</span>
+    </p>
+  );
 }
