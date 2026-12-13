@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
+import { useEffect, useMemo, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
 
 import { apiRequest } from "../../api/client";
@@ -11,6 +11,39 @@ import { useOPMLImport } from "./opmlImport";
 
 const searchDebounceMilliseconds = 250;
 const minimumEpisodeSearchLength = 2;
+const sortStorageKey = "castdock.librarySort";
+
+const feedSortOptions = [
+  { value: "name", label: "Podcast name" },
+  { value: "latest-episode", label: "Newest episode" },
+  { value: "added", label: "Recently added" },
+] as const;
+type FeedSort = (typeof feedSortOptions)[number]["value"];
+
+function storedFeedSort(): FeedSort {
+  try {
+    const value = window.localStorage.getItem(sortStorageKey);
+    return feedSortOptions.find((option) => option.value === value)?.value ?? "name";
+  } catch { return "name"; }
+}
+
+function storeFeedSort(value: FeedSort) {
+  try { window.localStorage.setItem(sortStorageKey, value); } catch { /* The choice still applies for this visit. */ }
+}
+
+const nameCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+/** Orders subscriptions for display only; the server's list order stays alphabetical. Ties fall back to the podcast name. */
+function sortFeeds(feeds: Feed[], sort: FeedSort): Feed[] {
+  const byName = (a: Feed, b: Feed) => nameCollator.compare(feedTitle(a), feedTitle(b)) || a.id - b.id;
+  const time = (value?: string) => (value ? Date.parse(value) || 0 : 0);
+  const compare = sort === "latest-episode"
+    ? (a: Feed, b: Feed) => time(b.lastEpisodePublished) - time(a.lastEpisodePublished) || byName(a, b)
+    : sort === "added"
+      ? (a: Feed, b: Feed) => time(b.createdAt) - time(a.createdAt) || b.id - a.id
+      : byName;
+  return [...feeds].sort(compare);
+}
 
 export function SubscriptionsPage() {
   const queryClient = useQueryClient();
@@ -21,6 +54,8 @@ export function SubscriptionsPage() {
   const [subscribing, setSubscribing] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const items = feeds.data?.items ?? [];
+  const [sort, setSort] = useState<FeedSort>(storedFeedSort);
+  const sortedItems = useMemo(() => sortFeeds(items, sort), [items, sort]);
 
   const [searchParams, setSearchParams] = useSearchParams();
   const query = searchParams.get("q") ?? "";
@@ -84,13 +119,23 @@ export function SubscriptionsPage() {
       {feeds.data && (items.length === 0
         ? <div className="empty-state" role="status"><h2>No subscriptions yet</h2><p>Add a feed above or <Link to="/library/import-export">import an OPML file</Link>.</p></div>
         : <>
-          <form className="library-search" onSubmit={(event) => event.preventDefault()} role="search">
-            <label className="visually-hidden" htmlFor="library-search">Search subscriptions and episodes</label>
-            <input autoComplete="off" id="library-search" onChange={(event) => setDraft(event.currentTarget.value)} onKeyDown={(event) => { if (event.key === "Escape") setDraft(""); }} placeholder="Search podcasts, episode titles and show notes" type="search" value={draft} />
-          </form>
+          <div className="library-toolbar">
+            <form className="library-search" onSubmit={(event) => event.preventDefault()} role="search">
+              <label className="visually-hidden" htmlFor="library-search">Search subscriptions and episodes</label>
+              <input autoComplete="off" id="library-search" onChange={(event) => setDraft(event.currentTarget.value)} onKeyDown={(event) => { if (event.key === "Escape") setDraft(""); }} placeholder="Search podcasts, episode titles and show notes" type="search" value={draft} />
+            </form>
+            {!term && (
+              <label className="library-sort" htmlFor="library-sort">
+                <span>Sort by</span>
+                <select id="library-sort" onChange={(event) => { const value = event.currentTarget.value as FeedSort; setSort(value); storeFeedSort(value); }} value={sort}>
+                  {feedSortOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                </select>
+              </label>
+            )}
+          </div>
           {term
             ? <SearchResults feeds={items} importRunning={importRunning} setStatus={setStatus} term={term} />
-            : <div className="feed-grid">{items.map((feed) => <FeedCard feed={feed} importRunning={importRunning} key={feed.id} />)}</div>}
+            : <div className="feed-grid">{sortedItems.map((feed) => <FeedCard feed={feed} importRunning={importRunning} key={feed.id} />)}</div>}
         </>)}
     </div>
   );
@@ -137,7 +182,7 @@ type Feed = FeedPage["items"][number];
 
 function FeedCard({ feed, importRunning }: { feed: Feed; importRunning: boolean }) {
   const fetched = Boolean(feed.lastSuccess);
-  const title = feed.title || (fetched ? feed.url : feedHost(feed.url));
+  const title = feedTitle(feed);
   return (
     <Link className={`feed-card${fetched ? "" : " pending"}`} to={`/library/feeds/${feed.id}`}>
       {safeHTTPURL(feed.imageUrl) ? <img alt="" loading="lazy" src={feed.imageUrl} /> : <span aria-hidden="true" className="artwork-placeholder">⌁</span>}
@@ -157,6 +202,10 @@ function FeedCard({ feed, importRunning }: { feed: Feed; importRunning: boolean 
       </span>
     </Link>
   );
+}
+
+function feedTitle(feed: Feed) {
+  return feed.title || (feed.lastSuccess ? feed.url : feedHost(feed.url));
 }
 
 function feedHost(url: string) {
