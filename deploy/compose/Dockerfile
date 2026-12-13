@@ -1,4 +1,4 @@
-FROM node:25-alpine AS web-build
+FROM node:26-alpine AS web-build
 
 WORKDIR /src
 COPY clients/web/package.json clients/web/package-lock.json clients/web/
