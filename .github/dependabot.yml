@@ -41,6 +41,11 @@ updates:
     groups:
       web-dependencies:
         patterns: ["*"]
+    ignore:
+      # openapi-typescript (API type generation) only supports TypeScript 5.
+      # Revisit when it declares support for a newer major.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: docker-compose
     directory: /deploy/compose
