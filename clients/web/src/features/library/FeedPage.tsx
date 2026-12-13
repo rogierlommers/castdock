@@ -1,11 +1,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useParams } from "react-router";
+import { useNavigate, useParams } from "react-router";
 
 import { apiRequest } from "../../api/client";
 import { Button } from "../../components/Control";
 import { usePlayer } from "../../player/PlayerProvider";
 import { PLAYBACK_RATES } from "../../player/playbackRates";
+import { FeedErrorNotice } from "./FeedErrorNotice";
 import { errorMessage, feedPath, type FeedDetail, LibraryEpisodeList, MutationStatus, Pagination, refreshLibraryQueries, safeHTTPURL, usePageParameter } from "./library";
 
 interface SpeedUpdate {
@@ -21,8 +22,11 @@ export function FeedPage() {
   const page = usePageParameter();
   const queryClient = useQueryClient();
   const player = usePlayer();
+  const navigate = useNavigate();
   const [status, setStatus] = useState("");
   const [speed, setSpeed] = useState(1);
+  const [confirmingUnsubscribe, setConfirmingUnsubscribe] = useState(false);
+  const [unsubscribing, setUnsubscribing] = useState(false);
   const identity = useRef({ feedId: id, generation: 1 });
   const confirmed = useRef({ feedId: id, rate: 1 });
   const pendingSpeedUpdate = useRef<SpeedUpdate | undefined>(undefined);
@@ -48,7 +52,7 @@ export function FeedPage() {
     confirmed.current = { feedId: feed.id, rate: feed.playbackSpeed };
     setSpeed(feed.playbackSpeed);
   }, [detail.data]);
-  useEffect(() => { setStatus(""); }, [id]);
+  useEffect(() => { setStatus(""); setConfirmingUnsubscribe(false); }, [id]);
 
   const processSpeedUpdates = useCallback(async function processSpeedUpdates() {
     if (speedWorkerRunning.current) return;
@@ -101,6 +105,26 @@ export function FeedPage() {
     } catch (error) { setStatus(errorMessage(error, "The subscription could not be refreshed.")); }
   }
 
+  async function unsubscribe() {
+    const title = feed.title || feed.url;
+    setUnsubscribing(true);
+    setStatus(`Unsubscribing from ${title}…`);
+    try {
+      await apiRequest<void>(feedPath(id), { method: "DELETE" });
+    } catch (error) {
+      setUnsubscribing(false);
+      setStatus(errorMessage(error, "The subscription could not be removed."));
+      return;
+    }
+    // The server deleted every episode of this feed, so an episode of it in
+    // the player can no longer save progress.
+    if (player.episode?.feedId === id) player.stop();
+    queryClient.removeQueries({ queryKey: ["feed", id] });
+    navigate("/library", { replace: true, state: { status: `Unsubscribed from ${title}.` } });
+    try { await refreshLibraryQueries(queryClient); }
+    catch { /* The deletion is authoritative while queries retry later. */ }
+  }
+
   function changeSpeed(next: number) {
     latestSpeedVersion.current += 1;
     setSpeed(next);
@@ -113,12 +137,24 @@ export function FeedPage() {
     <div className="library-content">
       <header className="podcast-header">
         {imageURL ? <img alt="" src={imageURL} /> : <span aria-hidden="true" className="artwork-placeholder feed-artwork">⌁</span>}
-        <div><p className="eyebrow">Podcast</p><h1 id="library-heading" tabIndex={-1}>{feed.title || feed.url}</h1>{feed.description && <p>{feed.description}</p>}<div className="episode-actions"><Button onClick={() => void refreshFeed()} type="button">Refresh feed</Button>{siteURL && <a className="control secondary-button link-button" href={siteURL} rel="noreferrer">Publisher site</a>}</div>{feed.lastError && <p className="form-error">Last refresh failed: {feed.lastError}</p>}</div>
+        <div><p className="eyebrow">Podcast</p><h1 id="library-heading" tabIndex={-1}>{feed.title || feed.url}</h1>{feed.description && <p>{feed.description}</p>}<div className="episode-actions"><Button onClick={() => void refreshFeed()} type="button">Refresh feed</Button>{siteURL && <a className="control secondary-button link-button" href={siteURL} rel="noreferrer">Publisher site</a>}</div>{feed.lastError && <FeedErrorNotice error={feed.lastError} />}</div>
       </header>
       <MutationStatus value={status} />
       <section aria-labelledby="playback-options-heading" className="list-section playback-options">
         <div><p className="eyebrow">Subscription preference</p><h2 id="playback-options-heading">Playback options</h2><p>Applied automatically to every episode from this podcast.</p></div>
         <label className="field" htmlFor="playback-speed">Playback speed<select id="playback-speed" onChange={(event) => changeSpeed(Number(event.target.value))} value={speed}>{PLAYBACK_RATES.map((value) => <option key={value} value={value}>{value}×{value === 1 ? " (normal)" : ""}</option>)}</select></label>
+      </section>
+      <section aria-labelledby="unsubscribe-heading" className="list-section unsubscribe-section">
+        <div><p className="eyebrow">Subscription</p><h2 id="unsubscribe-heading">Unsubscribe</h2><p>Removes this podcast with all of its episodes, playback progress, and chapters. This can’t be undone.</p></div>
+        {confirmingUnsubscribe
+          ? <div aria-labelledby="unsubscribe-confirm-text" className="unsubscribe-confirm" role="group">
+              <p id="unsubscribe-confirm-text"><strong>Unsubscribe from {feed.title || feed.url} and delete all of its data?</strong></p>
+              <div className="episode-actions">
+                <Button className="danger-button" disabled={unsubscribing} onClick={() => void unsubscribe()} type="button">Yes, unsubscribe</Button>
+                <Button autoFocus className="secondary-button" disabled={unsubscribing} onClick={() => setConfirmingUnsubscribe(false)} type="button">Cancel</Button>
+              </div>
+            </div>
+          : <div><Button className="secondary-button danger-text" onClick={() => setConfirmingUnsubscribe(true)} type="button">Unsubscribe…</Button></div>}
       </section>
       <section aria-label="Episodes" className="list-section"><div className="section-heading"><h2>{feed.episodeCount} episodes</h2></div><LibraryEpisodeList emptyDetail="Try refreshing this feed." emptyTitle="No episodes found" episodes={items} setStatus={setStatus} /><Pagination basePath={`/library/feeds/${id}`} hasNext={hasNext} hasPrevious={hasPrevious} page={page} /></section>
     </div>

@@ -44,6 +44,13 @@ type fakeRepository struct {
 	queueErr      error
 	chapters      podcast.EpisodeChapters
 	chaptersErr   error
+	deletedFeed   int64
+	deleteErr     error
+}
+
+func (f *fakeRepository) DeleteFeed(_ context.Context, id int64) error {
+	f.deletedFeed = id
+	return f.deleteErr
 }
 
 func (f *fakeRepository) EpisodeChapters(context.Context, int64) (podcast.EpisodeChapters, error) {
@@ -144,6 +151,41 @@ func TestNativeAPIUpdateFeedPlaybackSpeed(t *testing.T) {
 	server.Handler().ServeHTTP(response, request)
 	if response.Code != http.StatusNoContent || repository.speedFeedID != 7 || repository.playbackSpeed != 1.75 {
 		t.Fatalf("status=%d speed update=%d/%v body=%s", response.Code, repository.speedFeedID, repository.playbackSpeed, response.Body.String())
+	}
+}
+
+func TestAPIUnsubscribeFeed(t *testing.T) {
+	repository := &fakeRepository{}
+	server := newTestServer(t, repository)
+	request := httptest.NewRequest(http.MethodDelete, "http://castdock.test/api/feeds/7", nil)
+	request.Header.Set("X-CastDock-Client", "ios")
+	response := httptest.NewRecorder()
+	server.Handler().ServeHTTP(response, request)
+	if response.Code != http.StatusNoContent || repository.deletedFeed != 7 {
+		t.Fatalf("status=%d deleted=%d body=%s", response.Code, repository.deletedFeed, response.Body.String())
+	}
+}
+
+func TestAPIUnsubscribeFeedReportsMissingFeed(t *testing.T) {
+	server := newTestServer(t, &fakeRepository{deleteErr: storage.ErrNotFound})
+	request := httptest.NewRequest(http.MethodDelete, "http://castdock.test/api/feeds/7", nil)
+	request.Header.Set("X-CastDock-Client", "ios")
+	response := httptest.NewRecorder()
+	server.Handler().ServeHTTP(response, request)
+	if response.Code != http.StatusNotFound || !strings.Contains(response.Body.String(), "feed_not_found") {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+	}
+}
+
+func TestAPIUnsubscribeFeedRejectsCrossSiteWrites(t *testing.T) {
+	repository := &fakeRepository{}
+	server := newTestServer(t, repository)
+	request := httptest.NewRequest(http.MethodDelete, "http://castdock.test/api/feeds/7", nil)
+	request.Header.Set("Sec-Fetch-Site", "cross-site")
+	response := httptest.NewRecorder()
+	server.Handler().ServeHTTP(response, request)
+	if response.Code != http.StatusForbidden || repository.deletedFeed != 0 {
+		t.Fatalf("status=%d deleted=%d", response.Code, repository.deletedFeed)
 	}
 }
 

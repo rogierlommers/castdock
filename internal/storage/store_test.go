@@ -569,3 +569,72 @@ func TestSearchEpisodesMatchesShowNotesAndRanksTitlesFirst(t *testing.T) {
 		t.Fatalf("SearchEpisodes() must not match HTML markup: %+v, %v", found, err)
 	}
 }
+
+func TestDeleteFeedRemovesAllFeedDataAndCompactsQueue(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "castdock.db"), discardLogger())
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+
+	removed, _, err := store.AddFeed(ctx, "https://example.com/removed.xml")
+	if err != nil {
+		t.Fatalf("AddFeed(removed) error = %v", err)
+	}
+	kept, _, err := store.AddFeed(ctx, "https://example.com/kept.xml")
+	if err != nil {
+		t.Fatalf("AddFeed(kept) error = %v", err)
+	}
+	now := formatTime(time.Now())
+	// Up Next interleaves both feeds: kept(1), removed(2), kept(3), removed(4).
+	for _, row := range []struct {
+		id, feedID int64
+		position   int
+	}{{1, kept.ID, 1}, {2, removed.ID, 2}, {3, kept.ID, 3}, {4, removed.ID, 4}} {
+		if _, err := store.db.ExecContext(ctx, `
+			INSERT INTO episodes(id, feed_id, guid, state, queue_position, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			row.id, row.feedID, fmt.Sprintf("episode-%d", row.id), podcast.EpisodeStateQueued, row.position, now, now,
+		); err != nil {
+			t.Fatalf("insert queued episode %d: %v", row.id, err)
+		}
+	}
+	if _, err := store.SavePlayback(ctx, playback.State{EpisodeID: 2, Position: 30, Duration: 120, ClientUpdatedAt: time.Now()}); err != nil {
+		t.Fatalf("SavePlayback() error = %v", err)
+	}
+	if _, err := store.db.ExecContext(ctx, `
+		INSERT INTO episode_chapters(episode_id, ordinal, start_seconds, title) VALUES (2, 0, 0, 'Intro')`); err != nil {
+		t.Fatalf("insert chapter: %v", err)
+	}
+
+	if err := store.DeleteFeed(ctx, removed.ID); err != nil {
+		t.Fatalf("DeleteFeed() error = %v", err)
+	}
+	if _, err := store.Feed(ctx, removed.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Feed(removed) error = %v, want ErrNotFound", err)
+	}
+	for table, query := range map[string]string{
+		"episodes":         "SELECT COUNT(*) FROM episodes WHERE feed_id = ?",
+		"playback":         "SELECT COUNT(*) FROM playback WHERE episode_id IN (2, 4) AND ? > 0",
+		"episode_chapters": "SELECT COUNT(*) FROM episode_chapters WHERE episode_id IN (2, 4) AND ? > 0",
+	} {
+		var count int
+		if err := store.db.QueryRowContext(ctx, query, removed.ID).Scan(&count); err != nil {
+			t.Fatalf("count %s: %v", table, err)
+		}
+		if count != 0 {
+			t.Fatalf("%s rows left for removed feed = %d", table, count)
+		}
+	}
+	queued, err := store.QueuedEpisodes(ctx)
+	if err != nil {
+		t.Fatalf("QueuedEpisodes() error = %v", err)
+	}
+	if len(queued) != 2 || queued[0].ID != 1 || *queued[0].QueuePosition != 1 || queued[1].ID != 3 || *queued[1].QueuePosition != 2 {
+		t.Fatalf("QueuedEpisodes() after delete = %+v", queued)
+	}
+	if err := store.DeleteFeed(ctx, removed.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("second DeleteFeed() error = %v, want ErrNotFound", err)
+	}
+}

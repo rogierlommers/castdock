@@ -9,12 +9,16 @@ struct SubscriptionRoute: Hashable {
 /// server-owned: every mutation goes through `AppModel` and the loaded pages are re-fetched.
 struct SubscriptionView: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
     let route: SubscriptionRoute
 
     @StateObject private var list = PagedEpisodes()
     @State private var feed: Feed?
     @State private var showsFullDescription = false
     @State private var notesEpisode: Episode?
+    @State private var confirmsUnsubscribe = false
+    @State private var isUnsubscribing = false
+    @State private var unsubscribeError: String?
 
     var body: some View {
         List {
@@ -29,6 +33,42 @@ struct SubscriptionView: View {
                     openSubscription: nil
                 )
             }
+            if feed != nil {
+                Section {
+                    Button(role: .destructive) {
+                        confirmsUnsubscribe = true
+                    } label: {
+                        if isUnsubscribing {
+                            HStack { ProgressView(); Text("Unsubscribing…") }
+                        } else {
+                            Label("Unsubscribe", systemImage: "trash")
+                        }
+                    }
+                    .disabled(isUnsubscribing)
+                } footer: {
+                    Text("Removes this podcast with all of its episodes, playback progress, chapters, and downloaded files.")
+                }
+            }
+        }
+        .confirmationDialog(
+            "Unsubscribe from \(feed?.title ?? route.title)?",
+            isPresented: $confirmsUnsubscribe,
+            titleVisibility: .visible
+        ) {
+            Button("Yes, Unsubscribe", role: .destructive) {
+                Task { await unsubscribe() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("All episodes, playback progress, chapters, and downloaded files for this podcast will be deleted. This can’t be undone.")
+        }
+        .alert("Couldn’t Unsubscribe", isPresented: Binding(
+            get: { unsubscribeError != nil },
+            set: { if !$0 { unsubscribeError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(unsubscribeError ?? "")
         }
         .navigationTitle(feed?.title ?? route.title)
         .navigationBarTitleDisplayMode(.inline)
@@ -45,6 +85,17 @@ struct SubscriptionView: View {
         }
         .sheet(item: $notesEpisode) { episode in
             ShowNotesSheet(episode: episode, artworkURL: model.artworkURL(for: episode) ?? feed?.imageURL)
+        }
+    }
+
+    private func unsubscribe() async {
+        isUnsubscribing = true
+        defer { isUnsubscribing = false }
+        if await model.unsubscribe(feedID: route.feedID) {
+            dismiss()
+        } else {
+            unsubscribeError = model.errorMessage ?? "The subscription could not be removed."
+            model.errorMessage = nil
         }
     }
 

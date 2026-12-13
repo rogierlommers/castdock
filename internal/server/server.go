@@ -45,6 +45,7 @@ type Repository interface {
 	SavePlayback(context.Context, playback.State) (bool, error)
 	LibraryStatistics(context.Context) (podcast.LibraryStatistics, error)
 	UpdateFeedPlaybackSpeed(context.Context, int64, float64) error
+	DeleteFeed(context.Context, int64) error
 	EpisodeChapters(context.Context, int64) (podcast.EpisodeChapters, error)
 }
 

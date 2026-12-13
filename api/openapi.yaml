@@ -292,6 +292,33 @@ paths:
                 $ref: "#/components/schemas/APIError"
         "500":
           $ref: "#/components/responses/InternalAPIError"
+    delete:
+      tags: [Subscriptions]
+      summary: Unsubscribe and delete all data stored for a subscription
+      description: >-
+        Permanently removes the subscription with its episodes, playback
+        state, and chapters. Queued episodes of the removed subscription leave
+        Up Next and the remaining queue is renumbered. Clients should discard
+        any media they cached for the subscription's episodes.
+      operationId: unsubscribeFeedAPI
+      parameters:
+        - $ref: "#/components/parameters/FeedID"
+        - $ref: "#/components/parameters/ClientHeader"
+      responses:
+        "204":
+          description: Subscription and its data deleted
+        "401":
+          $ref: "#/components/responses/UnauthorizedAPIError"
+        "403":
+          description: Cross-origin write rejected
+        "404":
+          description: Subscription not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "500":
+          $ref: "#/components/responses/InternalAPIError"
   /api/feeds/{id}/refresh:
     post:
       tags: [Subscriptions]

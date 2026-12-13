@@ -547,6 +547,52 @@ final class CastDockTests: XCTestCase {
     }
 
     @MainActor
+    func testUnsubscribeDeletesTheFeedAndStopsItsLoadedEpisode() async throws {
+        let client = try makeClient()
+        let player = PlayerController(player: StubAVPlayer())
+        let model = AppModel(configuration: nil, client: client, player: player)
+        player.cachedMediaURL = nil
+        await player.load(try makeEpisode(), client: client)
+        let requests = OSAllocatedUnfairLock(initialState: [String]())
+        TestURLProtocol.requestHandler = { request in
+            requests.withLock { $0.append("\(request.httpMethod ?? "") \(request.url!.path)") }
+            if request.httpMethod == "DELETE" {
+                XCTAssertEqual(request.value(forHTTPHeaderField: "X-CastDock-Client"), "ios")
+                return (HTTPURLResponse(url: request.url!, statusCode: 204, httpVersion: nil, headerFields: nil)!, Data())
+            }
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(#"{"inbox":[],"upNext":[]}"#.utf8))
+        }
+        defer { TestURLProtocol.requestHandler = nil; player.stop() }
+
+        let succeeded = await model.unsubscribe(feedID: 2)
+
+        XCTAssertTrue(succeeded)
+        XCTAssertNil(player.episode, "An episode of the removed subscription must leave Now Playing.")
+        XCTAssertEqual(requests.withLock { $0 }.first, "DELETE /api/feeds/2")
+        XCTAssertTrue(requests.withLock { $0 }.contains("GET /api/home"))
+    }
+
+    @MainActor
+    func testFailedUnsubscribeKeepsTheLoadedEpisode() async throws {
+        let client = try makeClient()
+        let player = PlayerController(player: StubAVPlayer())
+        let model = AppModel(configuration: nil, client: client, player: player)
+        player.cachedMediaURL = nil
+        await player.load(try makeEpisode(), client: client)
+        TestURLProtocol.requestHandler = { request in
+            let body = #"{"error":{"code":"internal_error","message":"The request could not be completed."}}"#
+            return (HTTPURLResponse(url: request.url!, statusCode: 500, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+        }
+        defer { TestURLProtocol.requestHandler = nil; player.stop() }
+
+        let succeeded = await model.unsubscribe(feedID: 2)
+
+        XCTAssertFalse(succeeded)
+        XCTAssertEqual(player.episode?.id, 1)
+        XCTAssertEqual(model.errorMessage, "The request could not be completed.")
+    }
+
+    @MainActor
     func testForegroundRefreshAdoptsPausedPlaybackAndLatestLists() async throws {
         let client = try makeClient()
         let engine = StubAVPlayer()

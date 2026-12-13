@@ -22,6 +22,7 @@ The first launch asks for a server URL and optional CastDock credentials. Connec
 - Chapters: when the server has found chapters for the Now Playing episode, the card shows the current chapter, previous/next chapter buttons beside ±15 seconds, and a **Chapters** action that opens a list which seeks on selection and links to each chapter's publisher URL. Hidden (advertisement) chapters are left out. Chapters are requested when the Now Playing card shows an episode and polled for about a minute while the server is still looking them up.
 - Library: Subscriptions with live search across podcast names, episode titles and show notes (archived episodes included, title matches first), and Recent; adding a podcast by feed URL, refreshing all feeds, and OPML Import/Export (file picker upload with server-side progress, and a share-sheet export)
 - Subscription pages with paged episode history and per-episode play, Up Next, archive, mark-as-played, and show-note actions (menu, long press, or swipe)
+- Unsubscribe from a subscription page after a confirmation dialog: the server deletes the podcast's episodes, playback progress and chapters, the app stops a loaded episode of it and deletes its cached artwork and audio
 - Play History: the 20 most recently played episodes with when each was last played
 - Five-second playback synchronization
 - Immediate Up Next removal after a completed playback update is accepted by the server

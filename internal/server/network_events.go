@@ -112,6 +112,8 @@ func networkEventDescription(method, path string) string {
 		return "System network events streamed"
 	case method == http.MethodGet && path == "/healthz":
 		return "Health checked"
+	case method == http.MethodDelete && strings.HasPrefix(path, "/api/feeds/"):
+		return "Subscription removed"
 	case method == http.MethodPost && path == "/api/queue/reorder":
 		return "Up Next reordered"
 	case method == http.MethodPost && strings.HasSuffix(path, "/playback"):

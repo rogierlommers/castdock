@@ -214,6 +214,40 @@ final class AppModel: ObservableObject {
         return succeeded
     }
 
+    /// Unsubscribes on the server, which deletes all of the feed's data, then drops this device's
+    /// cached artwork and audio for the feed's episodes. A loaded episode of the feed is stopped.
+    @discardableResult
+    func unsubscribe(feedID: Int64) async -> Bool {
+        guard let apiClient else { return false }
+        let playingFeedEpisode = player.episode?.feedId == feedID
+        var episodeIDs = Set((inbox + completeUpNext).filter { $0.feedId == feedID }.map(\.id))
+        if playingFeedEpisode, let episode = player.episode {
+            episodeIDs.insert(episode.id)
+            player.pauseForPlayedTransition()
+        }
+        do {
+            try await apiClient.unsubscribe(feedID: feedID)
+        } catch {
+            if playingFeedEpisode { player.resumePlaybackSyncAfterFailedTransition() }
+            errorMessage = error.localizedDescription
+            return false
+        }
+        if playingFeedEpisode { player.stop() }
+        completeUpNext.removeAll { $0.feedId == feedID }
+        upNext.removeAll { $0.feedId == feedID }
+        inbox.removeAll { $0.feedId == feedID }
+        mediaCacheTask?.cancel()
+        for episodeID in episodeIDs {
+            cachedArtworkURLs[episodeID] = nil
+            cachedAudioURLs[episodeID] = nil
+            await mediaCache.removeEpisode(episodeID)
+        }
+        cachedFiles = await mediaCache.files()
+        // The refreshed home state also prunes any other cached file that no longer belongs to it.
+        await refresh()
+        return true
+    }
+
     func queueAtTop(_ episode: Episode) async {
         guard let apiClient else { return }
         do {

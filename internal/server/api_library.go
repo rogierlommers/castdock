@@ -175,6 +175,25 @@ func (s *Server) apiFeedDetail(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// apiUnsubscribeFeed removes a subscription with its episodes, playback state
+// and chapters. Clients drop their own cached media for the feed afterwards.
+func (s *Server) apiUnsubscribeFeed(w http.ResponseWriter, r *http.Request) {
+	id, ok := apiPathID(s, w, r, "feed_not_found", "Subscription not found.")
+	if !ok {
+		return
+	}
+	if err := s.repository.DeleteFeed(r.Context(), id); err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			s.writeAPIError(w, http.StatusNotFound, "feed_not_found", "Subscription not found.")
+			return
+		}
+		s.apiInternalError(w, r, err)
+		return
+	}
+	s.logger.Info("subscription removed", "feed_id", id)
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *Server) apiRefreshAllFeeds(w http.ResponseWriter, r *http.Request) {
 	if s.syndication == nil {
 		s.apiInternalError(w, r, errors.New("syndication service is unavailable"))
