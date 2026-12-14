@@ -1,4 +1,4 @@
-import { useState, type DragEvent, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import { ActionIcon, type ActionIconName } from "./ActionIcon";
 
@@ -22,7 +22,7 @@ export function EpisodeRow({
   episode,
   actions,
   movement,
-  drag,
+  handle,
   testId,
   showStatus = false,
   supplemental,
@@ -32,7 +32,8 @@ export function EpisodeRow({
   actions: EpisodeAction[];
   /** Queue moves, shown after the primary action while the row is expanded. */
   movement?: EpisodeAction[];
-  drag?: { onDragStart: (event: DragEvent) => void; onDragOver: (event: DragEvent) => void; onDrop: (event: DragEvent) => void };
+  /** A control shown before the summary, such as Up Next's drag handle; the expanded actions keep the full width. */
+  handle?: ReactNode;
   testId?: string;
   showStatus?: boolean;
   supplemental?: ReactNode;
@@ -43,7 +44,9 @@ export function EpisodeRow({
   const timeLeft = formatPlayTimeLeft(episode.durationSeconds, episode.positionSeconds, episode.playbackSpeed);
   const progress = episode.durationSeconds > 0 ? Math.min(100, episode.positionSeconds / episode.durationSeconds * 100) : 0;
   return (
-    <article className="episode-row" data-testid={testId} draggable={drag !== undefined} {...drag}>
+    <article className="episode-row" data-testid={testId}>
+      <div className="episode-row-header">
+      {handle}
       <button
         aria-expanded={expanded}
         aria-label={`${episode.title}, ${expanded ? "hide" : "show"} actions`}
@@ -64,6 +67,7 @@ export function EpisodeRow({
         </span>
         <span aria-hidden="true">{expanded ? "⌃" : "⌄"}</span>
       </button>
+      </div>
       {expanded && (
         <div className="episode-details">
           <div className="episode-actions" role="group" aria-label={`Actions for ${episode.title}`}>

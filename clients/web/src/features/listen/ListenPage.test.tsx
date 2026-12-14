@@ -286,17 +286,16 @@ describe("ListenPage", () => {
 
     expect(within(row).getByRole("button", { name: "Play now" })).toBeInTheDocument();
     expect(within(row).queryByRole("button", { name: /^Move Episode 2/ })).not.toBeInTheDocument();
+    expect(within(row).getByRole("button", { name: "Reorder Episode 2" })).toHaveAttribute("aria-disabled", "true");
   });
 
-  it("reorders with pointer drag using the dropped absolute target", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(json(home)).mockResolvedValueOnce(new Response(null, { status: 204 })).mockResolvedValue(json(home)));
+  it("gives each Up Next row a sortable reorder handle", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(home)));
     renderListen();
-    const first = await screen.findByTestId("queue-episode-2");
-    const second = screen.getByTestId("queue-episode-3");
-    const transfer = { data: "", setData(_type: string, value: string) { this.data = value; }, getData() { return this.data; } };
-    fireEvent.dragStart(first, { dataTransfer: transfer });
-    fireEvent.drop(second, { dataTransfer: transfer });
-    expect(await screen.findByRole("status", { name: "Queue update" })).toHaveTextContent("position 2");
+    const row = await screen.findByTestId("queue-episode-2");
+    const handle = within(row).getByRole("button", { name: "Reorder Episode 2" });
+    expect(handle).toBeEnabled();
+    expect(handle).toHaveAttribute("aria-roledescription", "sortable");
   });
 
   it("locks queue actions, movement, and dragging until a reorder refresh completes", async () => {
@@ -316,7 +315,7 @@ describe("ListenPage", () => {
     await user.click(within(row).getByRole("button", { name: "Move Episode 2 down" }));
 
     expect(within(row).getByRole("button", { name: "Move Episode 2 down" })).toBeDisabled();
-    expect(row).toHaveAttribute("draggable", "false");
+    expect(within(row).getByRole("button", { name: "Reorder Episode 2" })).toHaveAttribute("aria-disabled", "true");
     expect(within(row).getByRole("button", { name: "Archive" })).toBeDisabled();
 
     reorder.resolve(new Response(null, { status: 204 }));
@@ -324,7 +323,7 @@ describe("ListenPage", () => {
     expect(within(row).getByRole("button", { name: "Move Episode 2 down" })).toBeDisabled();
     refresh.resolve(json(home));
     await waitFor(() => expect(within(row).getByRole("button", { name: "Move Episode 2 down" })).toBeEnabled());
-    expect(row).toHaveAttribute("draggable", "true");
+    expect(within(row).getByRole("button", { name: "Reorder Episode 2" })).toHaveAttribute("aria-disabled", "false");
   });
 
   it("marks the active Inbox player through player ownership and emits no later incomplete sync", async () => {
