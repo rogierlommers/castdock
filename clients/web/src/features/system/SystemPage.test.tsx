@@ -127,6 +127,22 @@ describe("SystemPage", () => {
     }
   });
 
+  it("labels and colours each client: Web, iOS, and others neutrally", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(system([
+      { ...event("2026-11-20T10:00:00Z", "from web"), client: "web" },
+      { ...event("2026-11-20T10:01:00Z", "from ios"), client: "ios" },
+      { ...event("2026-11-20T10:02:00Z", "from cli"), client: "cli" },
+    ]))));
+    renderSystem();
+    const list = await screen.findByRole("list", { name: "Network events" });
+    const badges = [...list.querySelectorAll(".network-event-client")].map((badge) => [badge.textContent, badge.className]);
+    expect(badges).toEqual([
+      ["Cli", "network-event-client client-other"],
+      ["iOS", "network-event-client client-ios"],
+      ["Web", "network-event-client client-web"],
+    ]);
+  });
+
   it("retains the previous safe snapshot and disconnects on malformed stream data", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(system([event("2026-11-20T11:00:00Z", "keep me")]))));
     renderSystem();

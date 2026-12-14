@@ -15,6 +15,11 @@
   --color-success: #1e6b34;
   --color-success-surface: #e6f4ea;
   --color-success-border: #b7dfc2;
+  /* Network-event client badges: Web blue and iOS purple, after the system colours the iOS app uses. */
+  --color-client-web: #0a5fb4;
+  --color-client-web-surface: rgb(0 122 255 / 12%);
+  --color-client-ios: #7a2fb8;
+  --color-client-ios-surface: rgb(175 82 222 / 14%);
   /* Episode actions follow the iOS app's orange tint; captions use a deeper shade to stay readable on light tiles. */
   --color-action: #a65200;
   --color-action-fill: #ff9500;
@@ -56,6 +61,10 @@
     --color-success: #5dd879;
     --color-success-surface: rgb(48 209 88 / 14%);
     --color-success-border: rgb(48 209 88 / 32%);
+    --color-client-web: #64a8ff;
+    --color-client-web-surface: rgb(10 132 255 / 22%);
+    --color-client-ios: #d08bff;
+    --color-client-ios-surface: rgb(191 90 242 / 22%);
     --color-action: #ff9f0a;
     --color-action-fill: #ff9f0a;
     --color-on-action-fill: #1c1c1e;

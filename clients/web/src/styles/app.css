@@ -287,7 +287,9 @@ p {
 .network-event-request { color: var(--color-text-secondary); grid-area: request; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .network-event-status { color: var(--color-text-secondary); font-variant-numeric: tabular-nums; grid-area: status; text-align: end; }
 .network-event-status-error { color: var(--color-danger); font-weight: 700; }
-.network-event-client { grid-area: client; justify-self: end; padding-block: .1rem; }
+.network-event-client { background: var(--color-surface-muted); border-radius: 999px; color: var(--color-text-secondary); font-size: .75rem; font-weight: 600; grid-area: client; justify-self: end; padding: .1rem .5rem; white-space: nowrap; }
+.network-event-client.client-web { background: var(--color-client-web-surface); color: var(--color-client-web); }
+.network-event-client.client-ios { background: var(--color-client-ios-surface); color: var(--color-client-ios); }
 .network-event-new { animation: network-event-arrive 320ms ease-out; background: color-mix(in srgb, var(--color-accent) 16%, transparent); border-inline-start-color: var(--color-accent); transition: none; }
 .network-event-new-badge { animation: network-event-pulse 1s ease-in-out 2; background: var(--color-accent); border-radius: 999px; color: var(--color-surface); flex: none; font-size: .68rem; font-weight: 800; letter-spacing: .04em; padding: .05rem .4rem; text-transform: uppercase; }
 @keyframes network-event-arrive { from { opacity: 0; transform: translateY(-.5rem); } to { opacity: 1; transform: none; } }
