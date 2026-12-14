@@ -107,6 +107,49 @@ actor APIClient {
         try await decoded(path: "/api/system")
     }
 
+    /// The server's live network-event history. Each element is a complete, newest-first snapshot,
+    /// sent once on connect and again whenever an event is recorded. The stream ends when the server
+    /// closes the connection; cancelling the consuming task closes it early.
+    nonisolated func networkEventSnapshots() -> AsyncThrowingStream<[SystemInfo.NetworkEvent], Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    try await self.streamNetworkEvents(into: continuation)
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    private func streamNetworkEvents(into continuation: AsyncThrowingStream<[SystemInfo.NetworkEvent], Error>.Continuation) async throws {
+        var (bytes, response) = try await openNetworkEventStream()
+        if response.statusCode == 401 {
+            try await reauthenticate()
+            (bytes, response) = try await openNetworkEventStream()
+            if response.statusCode == 401 { throw APIError.unauthorized }
+        }
+        guard response.statusCode == 200 else { throw APIError.server(response.statusCode) }
+        var parser = NetworkEventStreamParser()
+        for try await line in bytes.lines {
+            if let snapshot = try parser.consume(line) { continuation.yield(snapshot) }
+        }
+    }
+
+    private func openNetworkEventStream() async throws -> (URLSession.AsyncBytes, HTTPURLResponse) {
+        guard let url = URL(string: "/api/system/network-events/stream", relativeTo: configuration.serverURL) else {
+            throw APIError.invalidServerURL
+        }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.setValue("ios", forHTTPHeaderField: "X-CastDock-Client")
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        let (bytes, response) = try await session.bytes(for: request)
+        guard let response = response as? HTTPURLResponse else { throw APIError.invalidResponse }
+        return (bytes, response)
+    }
+
     func subscribe(url: String) async throws -> SubscribeResult {
         let body = try encoder.encode(["url": url])
         let (data, response) = try await authenticatedRequest(path: "/api/feeds", method: "POST", body: body)
@@ -251,5 +294,41 @@ actor APIClient {
         let (data, response) = try await session.data(for: request)
         guard let response = response as? HTTPURLResponse else { throw APIError.invalidResponse }
         return (data, response)
+    }
+}
+
+/// Reads the server's `text/event-stream` of network-event snapshots line by line.
+///
+/// The server sends each snapshot as `event: network-events` followed by a single `data:` line of
+/// JSON, plus `:` keepalive comments. Blank lines are not relied on, because `AsyncBytes.lines`
+/// does not report them.
+struct NetworkEventStreamParser {
+    private var eventName: String?
+
+    /// Returns a snapshot when `line` completes a `network-events` message.
+    /// Throws `APIError.invalidResponse` for a snapshot that is not valid event JSON.
+    mutating func consume(_ line: String) throws -> [SystemInfo.NetworkEvent]? {
+        if line.isEmpty || line.hasPrefix(":") {
+            if line.isEmpty { eventName = nil }
+            return nil
+        }
+        if let name = Self.value(of: "event", in: line) {
+            eventName = name
+            return nil
+        }
+        guard let data = Self.value(of: "data", in: line) else { return nil }
+        defer { eventName = nil }
+        guard eventName == "network-events" else { return nil }
+        do {
+            return try JSONDecoder().decode([SystemInfo.NetworkEvent].self, from: Data(data.utf8))
+        } catch {
+            throw APIError.invalidResponse
+        }
+    }
+
+    private static func value(of field: String, in line: String) -> String? {
+        guard line.hasPrefix(field + ":") else { return nil }
+        let value = line.dropFirst(field.count + 1)
+        return String(value.hasPrefix(" ") ? value.dropFirst() : value)
     }
 }

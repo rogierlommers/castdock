@@ -11,6 +11,10 @@ struct SystemView: View {
     @State private var loadError: String?
     @State private var isSyncing = false
     @State private var confirmsDisconnect = false
+    @StateObject private var networkEvents = NetworkEventFeed()
+    @State private var networkEventStreamAttempt = 0
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         NavigationStack {
@@ -20,7 +24,6 @@ struct SystemView: View {
                     statisticsSection(system.statistics)
                     runtimeSection(system)
                     configurationSection(system.configuration)
-                    networkEventsSection(system.networkEvents)
                 } else if let loadError {
                     Section("Server") {
                         Label(loadError, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
@@ -30,9 +33,19 @@ struct SystemView: View {
                     Section("Server") { LoadingRow() }
                 }
                 cacheSection
+                if system != nil { networkEventsSection }
+                Section {} footer: {
+                    Text(appVersion).frame(maxWidth: .infinity)
+                }
             }
             .navigationTitle("System")
+            // Streams only while System is on screen and the app is active, like the web page.
+            .task(id: NetworkEventStreamKey(active: scenePhase == .active, attempt: networkEventStreamAttempt)) {
+                guard scenePhase == .active else { return }
+                await networkEvents.run { model.networkEventSnapshots() }
+            }
             .refreshable {
+                if networkEvents.connection == .disconnected { networkEventStreamAttempt += 1 }
                 await loadSystem()
                 await model.refreshCachedFiles()
             }
@@ -150,19 +163,26 @@ struct SystemView: View {
         }
     }
 
-    private func networkEventsSection(_ events: [SystemInfo.NetworkEvent]) -> some View {
+    private var networkEventsSection: some View {
         Section {
-            if events.isEmpty {
-                CompactEmptyRow(systemImage: "network", text: "No requests since the server started")
+            if networkEvents.rows.isEmpty {
+                CompactEmptyRow(systemImage: "network", text: "No client network events recorded since startup.")
             } else {
-                DisclosureGroup("Last network events · \(events.count)") {
-                    ForEach(Array(events.enumerated()), id: \.offset) { _, event in
-                        NetworkEventRow(event: event)
-                    }
+                ForEach(networkEvents.rows) { row in
+                    let isNew = networkEvents.freshIDs.contains(row.id)
+                    NetworkEventRow(event: row.event, isNew: isNew)
+                        .listRowBackground(NetworkEventRowBackground(isNew: isNew))
                 }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.32), value: networkEvents.rows.map(\.id))
+            }
+        } header: {
+            HStack {
+                Text("Last network events")
+                Spacer()
+                NetworkEventConnectionBadge(connection: networkEvents.connection)
             }
         } footer: {
-            Text("Most recent client requests, newest first. Cleared when CastDock restarts.")
+            Text("Most recent client requests, newest first. Events are cleared when CastDock restarts.")
         }
     }
 
@@ -184,11 +204,7 @@ struct SystemView: View {
         } header: {
             Text("Offline cache")
         } footer: {
-            VStack(spacing: 24) {
-                Text("Artwork is cached for active episodes. Up Next audio downloads over Wi-Fi or cellular and is removed when its episode is archived.")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Text(appVersion)
-            }
+            Text("Artwork is cached for active episodes. Up Next audio downloads over Wi-Fi or cellular and is removed when its episode is archived.")
         }
     }
 
@@ -225,7 +241,9 @@ struct SystemView: View {
 
     private func loadSystem() async {
         do {
-            system = try await model.withClient { try await $0.system() }
+            let loaded = try await model.withClient { try await $0.system() }
+            system = loaded
+            networkEvents.seed(loaded.networkEvents)
             loadError = nil
         } catch is CancellationError {
             return
@@ -277,45 +295,224 @@ private struct StatisticTile: View {
     }
 }
 
+private struct NetworkEventStreamKey: Hashable {
+    let active: Bool
+    let attempt: Int
+}
+
+/// One event, laid out like the web page on a narrow screen: what happened and which client on
+/// the first line; when, the request and its status on the second.
 private struct NetworkEventRow: View {
     let event: SystemInfo.NetworkEvent
+    let isNew: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
-                Text(event.method)
-                    .font(.caption2.weight(.bold).monospaced())
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1)
-                    .background(Color.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 4))
-                Text(event.path)
+                Text(event.description.isEmpty ? "Client request" : event.description)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                if isNew { NewEventBadge() }
+                Spacer(minLength: 6)
+                Text(event.client.isEmpty ? "Unknown" : event.client.capitalized)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Color.secondary.opacity(0.15), in: Capsule())
+            }
+            HStack(spacing: 4) {
+                if let date = APIDate.parse(event.occurredAt) {
+                    Text(date, format: .relative(presentation: .named))
+                        .fixedSize()
+                    Text("·")
+                }
+                Text("\(event.method) \(event.path)")
                     .font(.caption.monospaced())
                     .lineLimit(1)
                     .truncationMode(.middle)
-                Spacer(minLength: 4)
+                Spacer(minLength: 6)
                 Text("\(event.status)")
-                    .font(.caption.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(statusColor)
+                    .monospacedDigit()
+                    .fontWeight(isError ? .bold : .regular)
+                    .foregroundStyle(isError ? Color.red : Color.secondary)
+                    .accessibilityLabel("HTTP \(event.status)")
             }
-            HStack(spacing: 4) {
-                Text(event.client.isEmpty ? "Unknown client" : event.client)
-                if let date = APIDate.parse(event.occurredAt) {
-                    Text("·")
-                    Text(date, format: .relative(presentation: .named))
-                }
-            }
-            .font(.caption2)
+            .font(.caption)
             .foregroundStyle(.secondary)
         }
+        .padding(.vertical, 1)
         .accessibilityElement(children: .combine)
     }
 
-    private var statusColor: Color {
-        switch event.status {
-        case 200..<300: .green
-        case 300..<400: .blue
-        case 400..<500: .orange
-        default: .red
+    private var isError: Bool { event.status >= 400 }
+}
+
+/// The highlight for a newly arrived event: an orange tint and a leading bar that appear at once
+/// and fade out when the highlight ends, as on the web page.
+private struct NetworkEventRowBackground: View {
+    let isNew: Bool
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            Color(.secondarySystemGroupedBackground)
+            Color.orange.opacity(isNew ? 0.18 : 0)
+            Rectangle().fill(Color.orange).frame(width: 3).opacity(isNew ? 1 : 0)
         }
+        .animation(isNew ? nil : .easeOut(duration: 1.2), value: isNew)
+    }
+}
+
+private struct NewEventBadge: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var dimmed = false
+
+    var body: some View {
+        Text("NEW")
+            .font(.system(size: 10, weight: .heavy))
+            .kerning(0.4)
+            .foregroundStyle(.white)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .background(Color.orange, in: Capsule())
+            .opacity(dimmed ? 0.45 : 1)
+            .accessibilityLabel("New")
+            .task {
+                guard !reduceMotion else { return }
+                for _ in 0..<2 {
+                    withAnimation(.easeInOut(duration: 0.5)) { dimmed = true }
+                    try? await Task.sleep(for: .milliseconds(500))
+                    withAnimation(.easeInOut(duration: 0.5)) { dimmed = false }
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+            }
+    }
+}
+
+private struct NetworkEventConnectionBadge: View {
+    let connection: NetworkEventFeed.Connection
+
+    var body: some View {
+        Text(label)
+            .font(.caption.weight(.bold))
+            .textCase(nil)
+            .foregroundStyle(connection == .live ? Color.orange : Color.secondary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 3)
+            .background(Color.secondary.opacity(0.15), in: Capsule())
+            .accessibilityLabel("Network events: \(label)")
+    }
+
+    private var label: String {
+        switch connection {
+        case .connecting: "Connecting"
+        case .live: "Live"
+        case .disconnected: "Disconnected"
+        }
+    }
+}
+
+/// Live network events for the System page: the server's snapshots, with keys that stay stable as
+/// newer events are prepended and a timed highlight for events that arrive while it is shown.
+@MainActor
+final class NetworkEventFeed: ObservableObject {
+    enum Connection: Equatable { case connecting, live, disconnected }
+
+    struct Row: Identifiable, Equatable {
+        let id: String
+        let event: SystemInfo.NetworkEvent
+    }
+
+    @Published private(set) var rows: [Row] = []
+    @Published private(set) var connection: Connection = .connecting
+    @Published private(set) var freshIDs: Set<String> = []
+
+    private let highlightDuration: Duration
+    private let retryDelays: [Duration]
+    private var seen: Set<String>?
+    private var receivedStreamSnapshot = false
+    private var expiries: [String: ContinuousClock.Instant] = [:]
+    private var expiryTask: Task<Void, Never>?
+
+    init(
+        highlightDuration: Duration = .seconds(4),
+        retryDelays: [Duration] = [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(16)]
+    ) {
+        self.highlightDuration = highlightDuration
+        self.retryDelays = retryDelays
+    }
+
+    /// Shows the snapshot from `GET /api/system` until the live stream delivers its own.
+    func seed(_ events: [SystemInfo.NetworkEvent]) {
+        guard !receivedStreamSnapshot else { return }
+        apply(events)
+    }
+
+    /// Follows the live stream until cancelled, reconnecting with backoff after failures.
+    func run(_ open: () -> AsyncThrowingStream<[SystemInfo.NetworkEvent], Error>) async {
+        var retries = 0
+        while !Task.isCancelled {
+            connection = .connecting
+            do {
+                for try await snapshot in open() {
+                    retries = 0
+                    receivedStreamSnapshot = true
+                    connection = .live
+                    apply(snapshot)
+                }
+            } catch {}
+            guard !Task.isCancelled else { return }
+            connection = .disconnected
+            guard retries < retryDelays.count else { return }
+            try? await Task.sleep(for: retryDelays[retries])
+            retries += 1
+        }
+    }
+
+    private func apply(_ events: [SystemInfo.NetworkEvent]) {
+        let newestFirst = events.enumerated().sorted { left, right in
+            let leftDate = APIDate.parse(left.element.occurredAt) ?? .distantPast
+            let rightDate = APIDate.parse(right.element.occurredAt) ?? .distantPast
+            return leftDate == rightDate ? left.offset < right.offset : leftDate > rightDate
+        }.map(\.element)
+        rows = Self.withStableIDs(newestFirst)
+
+        let ids = rows.map(\.id)
+        defer { seen = Set(ids) }
+        // The first snapshot is the baseline: opening System highlights nothing.
+        guard let previous = seen else { return }
+        let added = ids.filter { !previous.contains($0) }
+        guard !added.isEmpty else { return }
+        let expiresAt = ContinuousClock.now + highlightDuration
+        for id in added { expiries[id] = expiresAt }
+        freshIDs = Set(expiries.keys)
+        scheduleExpiry()
+    }
+
+    private func scheduleExpiry() {
+        expiryTask?.cancel()
+        guard let next = expiries.values.min() else { return }
+        expiryTask = Task { [weak self] in
+            try? await Task.sleep(until: next, clock: .continuous)
+            guard !Task.isCancelled, let self else { return }
+            let now = ContinuousClock.now
+            self.expiries = self.expiries.filter { $0.value > now }
+            self.freshIDs = Set(self.expiries.keys)
+            self.scheduleExpiry()
+        }
+    }
+
+    /// Identical events are numbered from the oldest, so prepending newer events never renumbers them.
+    nonisolated static func withStableIDs(_ events: [SystemInfo.NetworkEvent]) -> [Row] {
+        var occurrences: [String: Int] = [:]
+        var rows: [Row] = []
+        rows.reserveCapacity(events.count)
+        for event in events.reversed() {
+            let base = "\(event.occurredAt)|\(event.client)|\(event.method)|\(event.path)|\(event.status)"
+            let occurrence = occurrences[base, default: 0]
+            occurrences[base] = occurrence + 1
+            rows.append(Row(id: "\(base)|\(occurrence)", event: event))
+        }
+        return rows.reversed()
     }
 }
