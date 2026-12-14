@@ -450,8 +450,8 @@ func TestOpenLogsMigrationProgress(t *testing.T) {
 		`msg="applying database migration"`,
 		`msg="database migration applied"`,
 		`msg="database migrations complete"`,
-		`current_version=6`,
-		`applied=6`,
+		`current_version=7`,
+		`applied=7`,
 	} {
 		if !strings.Contains(firstRun.String(), expected) {
 			t.Fatalf("first migration log missing %q: %s", expected, firstRun.String())
@@ -636,5 +636,145 @@ func TestDeleteFeedRemovesAllFeedDataAndCompactsQueue(t *testing.T) {
 	}
 	if err := store.DeleteFeed(ctx, removed.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("second DeleteFeed() error = %v, want ErrNotFound", err)
+	}
+}
+
+// A browser fires pause immediately before ended, so the completion write
+// arrives a millisecond after an ordinary save. Timestamps whose fraction ends
+// in zero must still order correctly, or the completion is dropped as stale and
+// Up Next never advances.
+func TestSavePlaybackCompletionAfterTrailingZeroTimestampAdvancesQueue(t *testing.T) {
+	for _, previous := range []time.Time{
+		time.Date(2026, 12, 14, 10, 0, 5, 120_000_000, time.UTC),
+		time.Date(2026, 12, 14, 10, 0, 5, 0, time.UTC),
+	} {
+		t.Run(previous.Format(time.RFC3339Nano), func(t *testing.T) {
+			ctx := context.Background()
+			store, err := Open(ctx, filepath.Join(t.TempDir(), "castdock.db"), discardLogger())
+			if err != nil {
+				t.Fatalf("Open() error = %v", err)
+			}
+			t.Cleanup(func() { store.Close() })
+			feed, _, err := store.AddFeed(ctx, "https://example.com/feed.xml")
+			if err != nil {
+				t.Fatalf("AddFeed() error = %v", err)
+			}
+			if err := store.SaveParsedFeed(ctx, feed.ID, podcast.ParsedFeed{
+				Title: "Example podcast",
+				Episodes: []podcast.ParsedEpisode{
+					{GUID: "current", Title: "Current", EnclosureURL: "https://cdn.example.com/current.mp3"},
+					{GUID: "next", Title: "Next", EnclosureURL: "https://cdn.example.com/next.mp3"},
+				},
+			}, true); err != nil {
+				t.Fatalf("SaveParsedFeed() error = %v", err)
+			}
+			episodes, err := store.EpisodesForFeed(ctx, feed.ID, 10, 0)
+			if err != nil {
+				t.Fatalf("EpisodesForFeed() error = %v", err)
+			}
+			ids := map[string]int64{}
+			for _, episode := range episodes {
+				ids[episode.GUID] = episode.ID
+			}
+			for _, guid := range []string{"current", "next"} {
+				if err := store.SetEpisodeState(ctx, ids[guid], podcast.EpisodeStateQueued); err != nil {
+					t.Fatalf("queue %s: %v", guid, err)
+				}
+			}
+
+			if _, err := store.SavePlayback(ctx, playback.State{
+				EpisodeID: ids["current"], Position: 59.9, Duration: 60, ClientUpdatedAt: previous,
+			}); err != nil {
+				t.Fatalf("pause SavePlayback() error = %v", err)
+			}
+			advanced, err := store.SavePlayback(ctx, playback.State{
+				EpisodeID: ids["current"], Position: 60, Duration: 60, Completed: true,
+				ClientUpdatedAt: previous.Add(time.Millisecond),
+			})
+			if err != nil || !advanced {
+				t.Fatalf("completed SavePlayback() = %v, %v; want queue advance", advanced, err)
+			}
+			completed, err := store.Episode(ctx, ids["current"])
+			if err != nil || !completed.Completed || completed.State != podcast.EpisodeStateArchived {
+				t.Fatalf("completed episode = %+v, %v", completed, err)
+			}
+		})
+	}
+}
+
+func TestFixedWidthTimestampMigrationNormalizesExistingRows(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "castdock.db")
+	store, err := Open(ctx, path, discardLogger())
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	feed, _, err := store.AddFeed(ctx, "https://example.com/feed.xml")
+	if err != nil {
+		t.Fatalf("AddFeed() error = %v", err)
+	}
+	if err := store.SaveParsedFeed(ctx, feed.ID, podcast.ParsedFeed{
+		Title:    "Example podcast",
+		Episodes: []podcast.ParsedEpisode{{GUID: "one", Title: "One", EnclosureURL: "https://cdn.example.com/one.mp3"}},
+	}, true); err != nil {
+		t.Fatalf("SaveParsedFeed() error = %v", err)
+	}
+	// Simulate a database written before migration 7 with trimmed fractions.
+	for _, statement := range []string{
+		`UPDATE feeds SET created_at = '2026-11-07T08:00:00Z', updated_at = '2026-11-07T08:00:00.5Z'`,
+		`UPDATE episodes SET published_at = '2026-11-07T08:00:00Z', created_at = '2026-11-07T08:00:00.12Z', updated_at = '2026-11-07T08:00:00.123456789Z', chapters_retry_at = NULL`,
+		`INSERT INTO playback(episode_id, position_seconds, duration_seconds, completed, playing, client_updated_at, updated_at)
+			SELECT id, 10, 60, 0, 0, '2026-12-14T10:00:05.12Z', '2026-12-14T10:00:05Z' FROM episodes`,
+		`DELETE FROM schema_migrations WHERE version = 7`,
+	} {
+		if _, err := store.db.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("prepare legacy rows: %v", err)
+		}
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+
+	store, err = Open(ctx, path, discardLogger())
+	if err != nil {
+		t.Fatalf("reopen Open() error = %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+	var values [9]sql.NullString
+	if err := store.db.QueryRowContext(ctx, `
+		SELECT f.created_at, f.updated_at, e.published_at, e.created_at, e.updated_at, e.chapters_retry_at, p.client_updated_at, p.updated_at, ''
+		FROM feeds f JOIN episodes e ON e.feed_id = f.id JOIN playback p ON p.episode_id = e.id`).Scan(
+		&values[0], &values[1], &values[2], &values[3], &values[4], &values[5], &values[6], &values[7], &values[8]); err != nil {
+		t.Fatalf("read migrated rows: %v", err)
+	}
+	want := []string{
+		"2026-11-07T08:00:00.000000000Z", "2026-11-07T08:00:00.500000000Z",
+		"2026-11-07T08:00:00.000000000Z", "2026-11-07T08:00:00.120000000Z", "2026-11-07T08:00:00.123456789Z",
+	}
+	for i, expected := range want {
+		if values[i].String != expected {
+			t.Errorf("migrated value %d = %q, want %q", i, values[i].String, expected)
+		}
+	}
+	if values[5].Valid {
+		t.Errorf("NULL chapters_retry_at migrated to %q", values[5].String)
+	}
+	if values[6].String != "2026-12-14T10:00:05.120000000Z" || values[7].String != "2026-12-14T10:00:05.000000000Z" {
+		t.Errorf("migrated playback times = %q, %q", values[6].String, values[7].String)
+	}
+
+	var episodeID int64
+	if err := store.db.QueryRowContext(ctx, `SELECT id FROM episodes`).Scan(&episodeID); err != nil {
+		t.Fatalf("read episode id: %v", err)
+	}
+	if _, err := store.SavePlayback(ctx, playback.State{
+		EpisodeID: episodeID, Position: 60, Duration: 60, Completed: true,
+		ClientUpdatedAt: time.Date(2026, 12, 14, 10, 0, 5, 121_000_000, time.UTC),
+	}); err != nil {
+		t.Fatalf("SavePlayback() error = %v", err)
+	}
+	episode, err := store.Episode(ctx, episodeID)
+	if err != nil || !episode.Completed {
+		t.Fatalf("newer write after migration was rejected: %+v, %v", episode, err)
 	}
 }
