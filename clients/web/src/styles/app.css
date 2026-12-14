@@ -269,10 +269,19 @@ p {
 .configuration-list dd { margin: 0; overflow-wrap: anywhere; }
 .read-only-badge { background: var(--color-surface-muted); border-radius: 999px; color: var(--color-text-secondary); font-size: .8rem; font-weight: 700; padding: var(--space-1) var(--space-3); white-space: nowrap; }
 .connection-live { color: var(--color-accent); }
-.network-event-list { display: grid; gap: 0; list-style-position: inside; margin: 0; padding: 0; }
-.network-event-list li { border-block-start: 1px solid var(--color-border); padding-block: var(--space-3); }
-.network-event-list p { color: var(--color-text-secondary); margin: var(--space-2) 0 0; overflow-wrap: anywhere; }
-.network-event-summary { align-items: center; display: flex; gap: var(--space-2); justify-content: space-between; }
+.network-event-list { display: grid; font-size: .875rem; gap: 0; list-style: none; margin: 0; padding: 0; }
+.network-event { align-items: center; border-block-start: 1px solid var(--color-border); border-inline-start: 3px solid transparent; column-gap: var(--space-3); display: grid; grid-template-areas: "time description request status client"; grid-template-columns: 7.5rem minmax(9rem, 1fr) minmax(0, 1.5fr) 2.5rem 4rem; padding: var(--space-2) var(--space-2) var(--space-2) var(--space-1); transition: background-color 1.2s ease, border-color 1.2s ease; }
+.network-event-time { color: var(--color-text-secondary); font-variant-numeric: tabular-nums; grid-area: time; white-space: nowrap; }
+.network-event-description { align-items: center; display: flex; gap: var(--space-2); grid-area: description; min-width: 0; }
+.network-event-description strong { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.network-event-request { color: var(--color-text-secondary); grid-area: request; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.network-event-status { color: var(--color-text-secondary); font-variant-numeric: tabular-nums; grid-area: status; text-align: end; }
+.network-event-status-error { color: var(--color-danger); font-weight: 700; }
+.network-event-client { grid-area: client; justify-self: end; padding-block: .1rem; }
+.network-event-new { animation: network-event-arrive 320ms ease-out; background: color-mix(in srgb, var(--color-accent) 16%, transparent); border-inline-start-color: var(--color-accent); transition: none; }
+.network-event-new-badge { animation: network-event-pulse 1s ease-in-out 2; background: var(--color-accent); border-radius: 999px; color: var(--color-surface); flex: none; font-size: .68rem; font-weight: 800; letter-spacing: .04em; padding: .05rem .4rem; text-transform: uppercase; }
+@keyframes network-event-arrive { from { opacity: 0; transform: translateY(-.5rem); } to { opacity: 1; transform: none; } }
+@keyframes network-event-pulse { 50% { opacity: .45; } }
 
 .route-section {
   min-height: min(32rem, calc(100vh - 4rem));
@@ -337,6 +346,7 @@ p {
 }
 
 @media (max-width: 48rem) {
+  .network-event { grid-template-areas: "description description client" "time request status"; grid-template-columns: auto minmax(0, 1fr) auto; row-gap: 2px; }
   .app-shell {
     padding-block-end: calc(var(--control-min-size) + 7rem + var(--refresh-status-height));
     padding-inline-start: 0;
