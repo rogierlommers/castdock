@@ -14,10 +14,15 @@ export function useNetworkEvents(initialEvents: NetworkEvent[] | undefined) {
   const { loseAuthorization } = useAuth();
   const [events, setEvents] = useState<NetworkEvent[]>(() => newestFirst(initialEvents ?? []));
   const [connection, setConnection] = useState<NetworkEventConnection>("connecting");
+  // True once events hold a real snapshot (initial or streamed), not the empty placeholder.
+  const [loaded, setLoaded] = useState(initialEvents !== undefined);
   const receivedStreamSnapshot = useRef(false);
 
   useEffect(() => {
-    if (!receivedStreamSnapshot.current && initialEvents !== undefined) setEvents(newestFirst(initialEvents));
+    if (!receivedStreamSnapshot.current && initialEvents !== undefined) {
+      setEvents(newestFirst(initialEvents));
+      setLoaded(true);
+    }
   }, [initialEvents]);
 
   useEffect(() => {
@@ -88,6 +93,7 @@ export function useNetworkEvents(initialEvents: NetworkEvent[] | undefined) {
         }
         receivedStreamSnapshot.current = true;
         setEvents(newestFirst(snapshot));
+        setLoaded(true);
         setConnection("live");
       });
       nextSource.onerror = () => {
@@ -106,7 +112,7 @@ export function useNetworkEvents(initialEvents: NetworkEvent[] | undefined) {
     };
   }, [loseAuthorization]);
 
-  return { connection, events };
+  return { connection, events, loaded };
 }
 
 function isSessionStatus(value: unknown): value is SessionStatus {

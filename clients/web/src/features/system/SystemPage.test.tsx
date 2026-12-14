@@ -97,6 +97,36 @@ describe("SystemPage", () => {
     expect(document.querySelector("img")).toBeNull();
   });
 
+  it("highlights only events that arrive after the first snapshot, then clears the highlight", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const initial = [event("2026-11-20T10:00:00Z", "older"), event("2026-11-20T11:00:00Z", "newer")];
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(system(initial))));
+      renderSystem();
+      const list = await screen.findByRole("list", { name: "Network events" });
+      const source = FakeEventSource.instances[0];
+      act(() => source.emit("network-events", initial));
+      expect(within(list).queryByText("New")).not.toBeInTheDocument();
+
+      act(() => source.emit("network-events", [...initial, event("2026-11-20T11:30:00Z", "arrived")]));
+      const rows = within(list).getAllByRole("listitem");
+      expect(rows.map((row) => row.dataset.new)).toEqual(["true", undefined, undefined]);
+      expect(within(rows[0]).getByText("New")).toBeInTheDocument();
+      expect(rows[0]).toHaveTextContent("arrived");
+
+      act(() => { vi.advanceTimersByTime(2_000); });
+      act(() => source.emit("network-events", [...initial, event("2026-11-20T11:30:00Z", "arrived"), event("2026-11-20T11:31:00Z", "followed")]));
+      expect(within(list).getAllByText("New")).toHaveLength(2);
+      act(() => { vi.advanceTimersByTime(2_000); });
+      expect(within(list).getAllByRole("listitem").map((row) => row.dataset.new)).toEqual(["true", undefined, undefined, undefined]);
+      act(() => { vi.advanceTimersByTime(2_000); });
+      expect(within(list).queryByText("New")).not.toBeInTheDocument();
+      expect(within(list).getAllByRole("listitem").every((row) => row.dataset.new === undefined)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("retains the previous safe snapshot and disconnects on malformed stream data", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(system([event("2026-11-20T11:00:00Z", "keep me")]))));
     renderSystem();
