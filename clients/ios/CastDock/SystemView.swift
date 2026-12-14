@@ -314,12 +314,7 @@ private struct NetworkEventRow: View {
                     .lineLimit(1)
                 if isNew { NewEventBadge() }
                 Spacer(minLength: 6)
-                Text(event.client.isEmpty ? "Unknown" : event.client.capitalized)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(Color.secondary.opacity(0.15), in: Capsule())
+                NetworkClientBadge(client: event.client)
             }
             HStack(spacing: 4) {
                 if let date = APIDate.parse(event.occurredAt) {
@@ -346,6 +341,38 @@ private struct NetworkEventRow: View {
     }
 
     private var isError: Bool { event.status >= 400 }
+}
+
+/// The client that made a request, in that client's colour: blue for Web and purple for iOS, as on
+/// the web System page. Other or future clients are neutral.
+private struct NetworkClientBadge: View {
+    let client: String
+
+    var body: some View {
+        Text(label)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(color)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(color.opacity(0.18), in: Capsule())
+    }
+
+    private var label: String {
+        switch client.lowercased() {
+        case "ios": "iOS"
+        case "web": "Web"
+        case "": "Unknown"
+        default: client.capitalized
+        }
+    }
+
+    private var color: Color {
+        switch client.lowercased() {
+        case "ios": .purple
+        case "web": .blue
+        default: .secondary
+        }
+    }
 }
 
 /// The highlight for a newly arrived event: an orange tint and a leading bar that appear at once
