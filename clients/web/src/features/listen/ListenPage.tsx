@@ -1,5 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState, type DragEvent } from "react";
+import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
+import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import { useRef, useState, type ReactNode } from "react";
 
 import { coordinateAuthoritativeRefresh } from "../../api/authoritativeRefresh";
 import { apiRequest, type APIPath } from "../../api/client";
@@ -15,12 +18,19 @@ export function ListenPage() {
   const player = usePlayer();
   const [mutationStatus, setMutationStatus] = useState("");
   const [queueAnnouncement, setQueueAnnouncement] = useState("");
-  const [draggedId, setDraggedId] = useState<number>();
+  // The order shown while a dropped move is saved, so the row stays where it was dropped.
+  const [previewIds, setPreviewIds] = useState<number[]>();
   const [pendingEpisodeIds, setPendingEpisodeIds] = useState<Set<number>>(() => new Set());
   const pendingEpisodeIdsRef = useRef(new Set<number>());
   const latestMutation = useRef(0);
   const home = useQuery({ queryKey: ["home"], queryFn: ({ signal }) => apiRequest<Home>("/api/home", { signal }) });
   const visibleQueue = (home.data?.upNext ?? []).filter((episode) => episode.id !== player.episode?.id);
+  const displayedQueue = previewIds ? orderedByIds(visibleQueue, previewIds) : visibleQueue;
+  const sensors = useSensors(
+    // A short distance keeps a tap on the handle from starting a drag.
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
 
   async function refreshAuthoritative(episodeId?: number) {
     await queryClient.invalidateQueries({ queryKey: ["home"], refetchType: "none" });
@@ -65,15 +75,34 @@ export function ListenPage() {
   }
 
   async function reorder(episode: Episode, targetPosition: number) {
-    if (targetPosition < 1 || targetPosition > visibleQueue.length) return;
+    if (targetPosition < 1 || targetPosition > visibleQueue.length) return false;
     const absoluteTarget = absoluteQueuePosition(home.data?.upNext ?? [], visibleQueue, episode.id, targetPosition, player.episode?.id);
-    if (absoluteTarget === undefined || episode.queuePosition === absoluteTarget) return;
+    if (absoluteTarget === undefined || episode.queuePosition === absoluteTarget) return false;
     const succeeded = await mutate("Queue move", () => apiRequest<void>("/api/queue/reorder", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ episodeId: episode.id, targetPosition: absoluteTarget }),
     }), episode.id);
     setQueueAnnouncement(succeeded ? `${episode.title} moved to position ${absoluteTarget}.` : `${episode.title} was not moved.`);
+    return succeeded;
   }
+
+  async function dropQueueEpisode({ active, over }: DragEndEvent) {
+    if (!over || active.id === over.id) return;
+    const ids = displayedQueue.map((episode) => episode.id);
+    const from = ids.indexOf(Number(active.id));
+    const to = ids.indexOf(Number(over.id));
+    const episode = displayedQueue[from];
+    if (from < 0 || to < 0 || !episode) return;
+    setPreviewIds(arrayMove(ids, from, to));
+    try {
+      await reorder(episode, to + 1);
+    } finally {
+      setPreviewIds(undefined);
+    }
+  }
+
+  const titleOf = (id: number | string) => displayedQueue.find((episode) => episode.id === Number(id))?.title ?? "episode";
+  const positionOf = (id: number | string) => displayedQueue.findIndex((episode) => episode.id === Number(id)) + 1;
 
   function inboxActions(episode: Episode): EpisodeAction[] {
     const pending = pendingEpisodeIds.has(episode.id);
@@ -109,14 +138,6 @@ export function ListenPage() {
     ];
   }
 
-  function dropOn(event: DragEvent, targetPosition: number) {
-    event.preventDefault();
-    const id = draggedId ?? Number(event.dataTransfer.getData("text/plain"));
-    const episode = visibleQueue.find((item) => item.id === id);
-    if (episode) void reorder(episode, targetPosition);
-    setDraggedId(undefined);
-  }
-
   if (home.isPending) return <section className="list-section route-section"><h1 id="listen-heading" tabIndex={-1}>Listen</h1><p role="status">Loading Listen…</p></section>;
   if (home.isError) return <section className="list-section route-section"><h1 id="listen-heading" tabIndex={-1}>Listen</h1><p role="alert">We couldn’t load Listen. Check the connection and try again.</p><Button onClick={() => void home.refetch()} type="button">Try again</Button></section>;
   return (
@@ -125,28 +146,83 @@ export function ListenPage() {
       {mutationStatus && <p className={mutationStatus.includes("couldn’t") ? "form-error" : "secondary-text"} role={mutationStatus.includes("couldn’t") ? "alert" : "status"}>{mutationStatus}</p>}
       <p aria-label="Queue update" className="visually-hidden" role="status">{queueAnnouncement}</p>
       <EpisodeSection empty="Inbox zero" episodes={home.data?.inbox ?? []} label={`Inbox · ${home.data?.inbox.length ?? 0}`} render={(episode) => <EpisodeRow actions={inboxActions(episode)} episode={episode} key={episode.id} />} />
-      <EpisodeSection empty="Nothing queued" episodes={visibleQueue} label={`Up Next · ${visibleQueue.length}`} render={(episode, index) => {
+      <EpisodeSection empty="Nothing queued" episodes={displayedQueue} label={`Up Next · ${visibleQueue.length}`} wrap={(rows) => (
+        <DndContext
+          accessibility={{
+            screenReaderInstructions: { draggable: "To reorder an episode, press Space or Enter to pick it up. Use the up and down arrow keys to move it. Press Space or Enter to drop it, or Escape to cancel." },
+            announcements: {
+              onDragStart: ({ active }) => `Picked up ${titleOf(active.id)}, position ${positionOf(active.id)} of ${displayedQueue.length}.`,
+              onDragOver: ({ active, over }) => over ? `${titleOf(active.id)} is over position ${positionOf(over.id)} of ${displayedQueue.length}.` : `${titleOf(active.id)} is no longer over Up Next.`,
+              onDragEnd: ({ active, over }) => over ? `${titleOf(active.id)} dropped at position ${positionOf(over.id)} of ${displayedQueue.length}.` : `${titleOf(active.id)} was dropped outside Up Next and not moved.`,
+              onDragCancel: ({ active }) => `Moving ${titleOf(active.id)} was canceled.`,
+            },
+          }}
+          collisionDetection={closestCenter}
+          onDragEnd={(event) => void dropQueueEpisode(event)}
+          sensors={sensors}
+        >
+          <SortableContext items={displayedQueue.map((episode) => episode.id)} strategy={verticalListSortingStrategy}>{rows}</SortableContext>
+        </DndContext>
+      )} render={(episode, index) => {
         const pending = pendingEpisodeIds.has(episode.id);
         return (
-        <EpisodeRow
-          actions={queueActions(episode)}
-          drag={pending ? undefined : { onDragStart: (event) => { setDraggedId(episode.id); event.dataTransfer.setData("text/plain", String(episode.id)); }, onDragOver: (event) => event.preventDefault(), onDrop: (event) => dropOn(event, index + 1) }}
-          episode={episode}
-          key={episode.id}
-          movement={visibleQueue.length < 2 ? undefined : [
-            { label: `Move ${episode.title} up`, shortLabel: "Up", icon: "moveUp", disabled: pending || index === 0, onAction: () => void reorder(episode, index) },
-            { label: `Move ${episode.title} down`, shortLabel: "Down", icon: "moveDown", disabled: pending || index === visibleQueue.length - 1, onAction: () => void reorder(episode, index + 2) },
-          ]}
-          testId={`queue-episode-${episode.id}`}
-        />
+          <SortableQueueItem disabled={pending || previewIds !== undefined || displayedQueue.length < 2} episode={episode} key={episode.id}>
+            {(handle) => (
+              <EpisodeRow
+                actions={queueActions(episode)}
+                episode={episode}
+                handle={handle}
+                movement={displayedQueue.length < 2 ? undefined : [
+                  { label: `Move ${episode.title} up`, shortLabel: "Up", icon: "moveUp", disabled: pending || index === 0, onAction: () => void reorder(episode, index) },
+                  { label: `Move ${episode.title} down`, shortLabel: "Down", icon: "moveDown", disabled: pending || index === displayedQueue.length - 1, onAction: () => void reorder(episode, index + 2) },
+                ]}
+                testId={`queue-episode-${episode.id}`}
+              />
+            )}
+          </SortableQueueItem>
         );
       }} />
     </div>
   );
 }
 
-function EpisodeSection({ label, empty, episodes, render }: { label: string; empty: string; episodes: Episode[]; render: (episode: Episode, index: number) => React.ReactNode }) {
-  return <section aria-label={label} className="list-section episode-section"><div className="section-heading"><h2>{label}</h2></div>{episodes.length === 0 ? <div className="empty-state" role="status">{empty}</div> : <div className="episode-list">{episodes.map(render)}</div>}</section>;
+function EpisodeSection({ label, empty, episodes, render, wrap }: { label: string; empty: string; episodes: Episode[]; render: (episode: Episode, index: number) => ReactNode; wrap?: (rows: ReactNode) => ReactNode }) {
+  const rows = <div className="episode-list">{episodes.map(render)}</div>;
+  return <section aria-label={label} className="list-section episode-section"><div className="section-heading"><h2>{label}</h2></div>{episodes.length === 0 ? <div className="empty-state" role="status">{empty}</div> : wrap ? wrap(rows) : rows}</section>;
+}
+
+/** An Up Next row that moves with dnd-kit: drag its grip handle, or focus it and use Space and the arrow keys. */
+function SortableQueueItem({ episode, disabled, children }: { episode: Episode; disabled: boolean; children: (handle: ReactNode) => ReactNode }) {
+  // dnd-kit marks a disabled handle aria-disabled and ignores it. It is never HTML-disabled, because
+  // that would drop keyboard focus from the handle while a dropped move is saved.
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: episode.id, disabled });
+  const handle = (
+    <button
+      {...attributes}
+      {...listeners}
+      aria-label={`Reorder ${episode.title}`}
+      className="queue-drag-handle"
+      ref={setActivatorNodeRef}
+      title="Drag to reorder; Space or Enter picks up, arrow keys move, Escape cancels"
+      type="button"
+    >
+      <svg aria-hidden="true" focusable="false" height="18" viewBox="0 0 24 24" width="18">
+        {[6, 12, 18].flatMap((y) => [9, 15].map((x) => <circle cx={x} cy={y} fill="currentColor" key={`${x}-${y}`} r="1.7" />))}
+      </svg>
+    </button>
+  );
+  return (
+    <div className={isDragging ? "queue-item is-dragging" : "queue-item"} ref={setNodeRef} style={{ transform: CSS.Translate.toString(transform), transition }}>
+      {children(handle)}
+    </div>
+  );
+}
+
+function orderedByIds(episodes: Episode[], ids: number[]) {
+  const byId = new Map(episodes.map((episode) => [episode.id, episode]));
+  const ordered = ids.flatMap((id) => byId.get(id) ?? []);
+  // Anything the server added meanwhile stays visible at the end.
+  return [...ordered, ...episodes.filter((episode) => !ids.includes(episode.id))];
 }
 
 function absoluteQueuePosition(all: Episode[], visible: Episode[], episodeId: number, visibleTarget: number, activeId?: number) {
