@@ -374,6 +374,81 @@ final class CastDockTests: XCTestCase {
     }
 
     @MainActor
+    func testRefreshDuringUpNextAdvanceDoesNotStopTheNextEpisode() async throws {
+        let client = try makeClient()
+        let player = PlayerController(player: StubAVPlayer())
+        let model = AppModel(configuration: try carPlayConfiguration(), client: client, player: player)
+        player.cachedMediaURL = nil
+        let finishedJSON = episodeJSON(id: 1, completed: true, position: 60)
+        let nextJSON = episodeJSON(id: 2, position: 0)
+        TestURLProtocol.requestHandler = { request in
+            let body: String
+            switch (request.httpMethod, request.url?.path) {
+            case ("POST", "/api/episodes/1/playback"): body = #"{"nextEpisodeUrl":"/episodes/2"}"#
+            case (_, "/api/home"): body = #"{"inbox":[],"upNext":[\#(nextJSON)]}"#
+            case (_, "/api/episodes/1"): body = finishedJSON
+            case (_, "/api/episodes/2"): body = nextJSON
+            default: body = "{}"
+            }
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+        }
+        defer { player.stop(); TestURLProtocol.requestHandler = nil }
+        await player.load(try makeEpisode(), client: client)
+
+        // Hold the next episode's load while a refresh (for example, unlocking the phone) completes.
+        let lookupStarted = expectation(description: "The next episode is loading")
+        var lookup: CheckedContinuation<URL?, Never>?
+        player.cachedMediaURL = { _ in
+            await withCheckedContinuation { continuation in
+                lookup = continuation
+                lookupStarted.fulfill()
+            }
+        }
+        let advance = Task { await player.playbackDidReachEnd() }
+        await fulfillment(of: [lookupStarted], timeout: 2)
+        await model.refresh()
+        lookup?.resume(returning: nil)
+        await advance.value
+
+        XCTAssertEqual(player.episode?.id, 2)
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertNil(player.errorMessage)
+    }
+
+    @MainActor
+    func testFailedCompletionIsRetriedAndStillAdvancesUpNext() async throws {
+        let client = try makeClient()
+        let player = PlayerController(player: StubAVPlayer())
+        player.cachedMediaURL = nil
+        player.completionRetryDelays = [.milliseconds(10)]
+        let nextJSON = episodeJSON(id: 2, position: 0)
+        let attempts = OSAllocatedUnfairLock(initialState: 0)
+        TestURLProtocol.requestHandler = { request in
+            let body: String
+            switch (request.httpMethod, request.url?.path) {
+            case ("POST", "/api/episodes/1/playback"):
+                // The first attempt reaches the server but its response is lost; the retry then finds
+                // the episode already archived, so the server reports no next episode.
+                if attempts.withLock({ $0 += 1; return $0 }) == 1 { throw URLError(.networkConnectionLost) }
+                body = "{}"
+            case (_, "/api/home"): body = #"{"inbox":[],"upNext":[\#(nextJSON)]}"#
+            case (_, "/api/episodes/2"): body = nextJSON
+            default: body = "{}"
+            }
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+        }
+        defer { player.stop(); TestURLProtocol.requestHandler = nil }
+        await player.load(try makeEpisode(), client: client)
+
+        await player.playbackDidReachEnd()
+
+        XCTAssertEqual(attempts.withLock { $0 }, 2)
+        XCTAssertEqual(player.episode?.id, 2)
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertNil(player.errorMessage)
+    }
+
+    @MainActor
     func testCanceledDisplayRefreshDoesNotRecordASyncError() async throws {
         let model = AppModel(configuration: try carPlayConfiguration(), client: try makeClient(), player: PlayerController(player: StubAVPlayer()))
         let requested = expectation(description: "Refresh is waiting for a response")

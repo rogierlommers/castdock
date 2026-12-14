@@ -1,6 +1,7 @@
 @preconcurrency import AVFoundation
 import MediaPlayer
 import Combine
+import UIKit
 
 struct PlayerErrorState {
     var media: String?
@@ -88,6 +89,8 @@ final class PlayerController: ObservableObject {
     private var playbackSyncRevision = 0
     private var savedPlaybackSyncRevision = 0
     private var mediaLoadGeneration = 0
+    /// Waits between attempts to save a completion; tests shorten it.
+    var completionRetryDelays: [Duration] = [.seconds(1), .seconds(2), .seconds(4), .seconds(8)]
 
     init(player: AVPlayer = AVPlayer(), audioSession: PlaybackAudioSession = PlaybackAudioSession()) {
         self.player = player
@@ -150,7 +153,7 @@ final class PlayerController: ObservableObject {
         let item = AVPlayerItem(url: url)
         player.replaceCurrentItem(with: item)
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
-            Task { @MainActor in await self?.finished() }
+            Task { @MainActor in await self?.playbackDidReachEnd() }
         }
         let resumeAt = CMTime(seconds: episode.positionSeconds, preferredTimescale: 600)
         await player.seek(to: resumeAt, toleranceBefore: .zero, toleranceAfter: .zero)
@@ -370,33 +373,92 @@ final class PlayerController: ObservableObject {
         suppressPlaybackSync = false
     }
 
-    private func finished() async {
+    /// Saves the completion and starts the server's next Up Next episode.
+    ///
+    /// The phone is usually locked here, and iOS suspends an app soon after its audio stops, so the
+    /// save, the next-episode lookup and the start of playback run under a background task.
+    /// `suppressPlaybackSync` stays set until the next episode loads: it keeps a refresh that is in flight
+    /// at the same moment from calling `reconcileEpisode`, which would see the finished episode as
+    /// completed and `stop()` the player, cancelling the load of the next episode.
+    func playbackDidReachEnd() async {
+        guard let episode, let client else { return }
+        let generation = mediaLoadGeneration
+        let backgroundTask = BackgroundTask(name: "Advance Up Next")
+        defer { backgroundTask.end() }
+        let isCurrent = { [weak self] in
+            guard let self else { return false }
+            return self.mediaLoadGeneration == generation && self.episode?.id == episode.id
+        }
         isPlaying = false
-        await save(completed: true)
+        suppressPlaybackSync = true
+        updateNowPlaying()
+        defer { if isCurrent() { suppressPlaybackSync = false } }
+
+        var retries = 0
+        var response: PlaybackUpdateResponse?
+        while response == nil {
+            do {
+                response = try await client.savePlayback(episodeID: episode.id, update: playbackUpdate(completed: true))
+            } catch {
+                guard isCurrent() else { return }
+                errors.connectivity = error.localizedDescription
+                onSyncCompleted?(client, error.localizedDescription)
+                guard retries < completionRetryDelays.count else { return }
+                try? await Task.sleep(for: completionRetryDelays[retries])
+                retries += 1
+                guard isCurrent() else { return }
+            }
+        }
+        onSyncCompleted?(client, nil)
+        errors.clearConnectivity()
+        // Runs after the next episode loads, so the refresh it starts sees the new episode.
+        defer { onPlaybackCompleted?(episode.id) }
+        guard isCurrent() else { return }
+        savedPlaybackSyncRevision = playbackSyncRevision
+
+        do {
+            var nextID = response?.nextEpisodeUrl.flatMap { Int64($0.split(separator: "/").last ?? "") }
+            if nextID == nil, retries > 0 {
+                // A failed attempt may have reached the server and advanced the queue already, so a
+                // retry no longer reports the next episode; Up Next's head is the same episode.
+                nextID = try await client.home().upNext.first?.id
+            }
+            guard let nextID, isCurrent() else { return }
+            let next = try await client.episode(id: nextID)
+            guard isCurrent() else { return }
+            await load(next, client: client, autoplay: true)
+        } catch {
+            guard isCurrent() else { return }
+            errors.connectivity = error.localizedDescription
+            onSyncCompleted?(client, error.localizedDescription)
+        }
     }
+
+    private func playbackUpdate(completed: Bool) -> PlaybackUpdate {
+        PlaybackUpdate(
+            position: completed ? max(duration, currentTime) : currentTime,
+            duration: duration,
+            completed: completed,
+            playing: !completed && isPlaying,
+            clientUpdatedAt: Self.timestampFormatter.string(from: Date())
+        )
+    }
+
+    /// Millisecond precision keeps writes made in the same second in order on the server.
+    private static let timestampFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
 
     private func save(completed: Bool) async {
         guard let episode, let client else { return }
         let revision = playbackSyncRevision
         do {
-            let update = PlaybackUpdate(
-                position: completed ? max(duration, currentTime) : currentTime,
-                duration: duration,
-                completed: completed,
-                playing: isPlaying,
-                clientUpdatedAt: ISO8601DateFormatter().string(from: Date())
-            )
-            let response = try await client.savePlayback(episodeID: episode.id, update: update)
+            _ = try await client.savePlayback(episodeID: episode.id, update: playbackUpdate(completed: completed))
             onSyncCompleted?(client, nil)
             savedPlaybackSyncRevision = max(savedPlaybackSyncRevision, revision)
             errors.clearConnectivity()
-            if completed { onPlaybackCompleted?(episode.id) }
-            if completed,
-               let path = response.nextEpisodeUrl,
-               let nextID = Int64(path.split(separator: "/").last ?? "") {
-                let next = try await client.episode(id: nextID)
-                await load(next, client: client, autoplay: true)
-            }
         } catch {
             errors.connectivity = error.localizedDescription
             onSyncCompleted?(client, error.localizedDescription)
@@ -426,5 +488,23 @@ final class PlayerController: ObservableObject {
             MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Float(playbackRate) : 0
         ]
+    }
+}
+
+/// Keeps the app running briefly in the background; ends itself if iOS's time runs out first.
+@MainActor
+private final class BackgroundTask {
+    private var identifier = UIBackgroundTaskIdentifier.invalid
+
+    init(name: String) {
+        identifier = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            self?.end()
+        }
+    }
+
+    func end() {
+        guard identifier != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(identifier)
+        identifier = .invalid
     }
 }

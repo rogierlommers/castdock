@@ -959,7 +959,12 @@ func compactQueueAfter(ctx context.Context, tx *sql.Tx, position int64) error {
 	return nil
 }
 
-func formatTime(value time.Time) string { return value.UTC().Format(time.RFC3339Nano) }
+// storedTimeLayout is fixed-width so stored TEXT timestamps order correctly
+// when SQLite compares them as strings. time.RFC3339Nano trims trailing zeros,
+// which made "05.121Z" sort before "05.12Z" and dropped newer playback writes.
+const storedTimeLayout = "2006-01-02T15:04:05.000000000Z07:00"
+
+func formatTime(value time.Time) string { return value.UTC().Format(storedTimeLayout) }
 
 func parseTime(value string) time.Time {
 	parsed, _ := time.Parse(time.RFC3339Nano, value)
