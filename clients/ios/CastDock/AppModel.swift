@@ -166,6 +166,12 @@ final class AppModel: ObservableObject {
         try await withClient { try await $0.feed(id: id, page: page) }
     }
 
+    /// The server's live network-event snapshots; fails immediately when not connected.
+    func networkEventSnapshots() -> AsyncThrowingStream<[SystemInfo.NetworkEvent], Error> {
+        guard let apiClient else { return AsyncThrowingStream { $0.finish(throwing: APIError.unauthorized) } }
+        return apiClient.networkEventSnapshots()
+    }
+
     /// Runs a read or library-management request against the current connection.
     func withClient<Value>(_ operation: (APIClient) async throws -> Value) async throws -> Value {
         guard let apiClient else { throw APIError.unauthorized }

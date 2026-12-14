@@ -373,6 +373,119 @@ final class CastDockTests: XCTestCase {
         XCTAssertNil(model.errorMessage)
     }
 
+    func testNetworkEventStreamParserReadsSnapshotsAndIgnoresKeepalivesAndOtherEvents() throws {
+        var parser = NetworkEventStreamParser()
+        let snapshot = #"[{"occurredAt":"2026-12-14T10:00:00Z","client":"web","description":"Home synchronized","method":"GET","path":"/api/home","status":200}]"#
+        XCTAssertNil(try parser.consume(": keepalive"))
+        XCTAssertNil(try parser.consume("event: other"))
+        XCTAssertNil(try parser.consume("data: [1]"))
+        XCTAssertNil(try parser.consume("event: network-events"))
+        let events = try XCTUnwrap(parser.consume("data: \(snapshot)"))
+        XCTAssertEqual(events.map(\.description), ["Home synchronized"])
+        XCTAssertNil(try parser.consume("data: \(snapshot)"), "Data without a new event name is not a snapshot.")
+        XCTAssertNil(try parser.consume("event: network-events"))
+        XCTAssertThrowsError(try parser.consume("data: {not json"))
+    }
+
+    func testNetworkEventSnapshotsStreamFromTheServer() async throws {
+        let client = try makeClient()
+        let body = """
+        : keepalive
+
+        event: network-events
+        data: [\(networkEventJSON(at: "2026-12-14T10:00:01Z", description: "Episode queued", status: 404)),\(networkEventJSON(at: "2026-12-14T10:00:00Z", description: "Home synchronized"))]
+
+        event: network-events
+        data: []
+
+        """
+        let requests = OSAllocatedUnfairLock<[URLRequest]>(initialState: [])
+        TestURLProtocol.requestHandler = { request in
+            requests.withLock { $0.append(request) }
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "text/event-stream"])!, Data(body.utf8))
+        }
+        defer { TestURLProtocol.requestHandler = nil }
+
+        var snapshots: [[SystemInfo.NetworkEvent]] = []
+        for try await snapshot in client.networkEventSnapshots() { snapshots.append(snapshot) }
+
+        XCTAssertEqual(snapshots.map { $0.map(\.description) }, [["Episode queued", "Home synchronized"], []])
+        XCTAssertEqual(snapshots.first?.first?.status, 404)
+        let request = try XCTUnwrap(requests.withLock { $0.first })
+        XCTAssertEqual(request.url?.path, "/api/system/network-events/stream")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-CastDock-Client"), "ios")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Accept"), "text/event-stream")
+    }
+
+    @MainActor
+    func testNetworkEventFeedHighlightsOnlyArrivalsAndKeepsEachHighlightForItsDuration() async throws {
+        let feed = NetworkEventFeed(highlightDuration: .milliseconds(300), retryDelays: [])
+        let older = try networkEvent(at: "2026-12-14T10:00:00Z", description: "older")
+        let newer = try networkEvent(at: "2026-12-14T10:00:01Z", description: "newer")
+        feed.seed([older, newer])
+        XCTAssertEqual(feed.rows.map(\.event.description), ["newer", "older"])
+        XCTAssertTrue(feed.freshIDs.isEmpty, "The first snapshot is the baseline.")
+
+        let (stream, continuation) = AsyncThrowingStream<[SystemInfo.NetworkEvent], Error>.makeStream()
+        let running = Task { await feed.run { stream } }
+        defer { running.cancel() }
+        continuation.yield([newer, older])
+        try await waitUntil { feed.connection == .live }
+        XCTAssertTrue(feed.freshIDs.isEmpty)
+
+        let arrived = try networkEvent(at: "2026-12-14T10:00:02Z", description: "arrived")
+        continuation.yield([arrived, newer, older])
+        try await waitUntil { feed.freshIDs.count == 1 }
+        XCTAssertEqual(feed.rows.first?.event.description, "arrived")
+        XCTAssertEqual(feed.freshIDs, [feed.rows[0].id])
+        let existingIDs = feed.rows.dropFirst().map(\.id)
+
+        try await Task.sleep(for: .milliseconds(150))
+        let followed = try networkEvent(at: "2026-12-14T10:00:03Z", description: "followed")
+        continuation.yield([followed, arrived, newer, older])
+        try await waitUntil { feed.freshIDs.count == 2 }
+        XCTAssertEqual(Array(feed.rows.dropFirst(2).map(\.id)), existingIDs, "Prepending keeps existing row IDs.")
+
+        // "arrived" expires first; "followed" keeps its own highlight a little longer.
+        try await waitUntil { feed.freshIDs.count == 1 }
+        XCTAssertEqual(feed.freshIDs, [feed.rows[0].id])
+        try await waitUntil { feed.freshIDs.isEmpty }
+    }
+
+    @MainActor
+    func testNetworkEventFeedKeepsRowsAndReportsDisconnectedWhenTheStreamFails() async throws {
+        let feed = NetworkEventFeed(retryDelays: [])
+        feed.seed([try networkEvent(at: "2026-12-14T10:00:00Z", description: "keep me")])
+        await feed.run { AsyncThrowingStream { $0.finish(throwing: APIError.invalidResponse) } }
+        XCTAssertEqual(feed.connection, .disconnected)
+        XCTAssertEqual(feed.rows.map(\.event.description), ["keep me"])
+    }
+
+    func testNetworkEventStableIDsDistinguishIdenticalEvents() throws {
+        let event = try networkEvent(at: "2026-12-14T10:00:00Z", description: "same")
+        let first = NetworkEventFeed.withStableIDs([event, event])
+        XCTAssertEqual(Set(first.map(\.id)).count, 2)
+        let later = NetworkEventFeed.withStableIDs([event, event, event])
+        XCTAssertEqual(Array(later.dropFirst().map(\.id)), first.map(\.id))
+    }
+
+    private func networkEventJSON(at occurredAt: String, description: String, status: Int = 200) -> String {
+        #"{"occurredAt":"\#(occurredAt)","client":"web","description":"\#(description)","method":"GET","path":"/api/home","status":\#(status)}"#
+    }
+
+    private func networkEvent(at occurredAt: String, description: String) throws -> SystemInfo.NetworkEvent {
+        try JSONDecoder().decode(SystemInfo.NetworkEvent.self, from: Data(networkEventJSON(at: occurredAt, description: description).utf8))
+    }
+
+    @MainActor
+    private func waitUntil(timeout: Duration = .seconds(2), _ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + timeout
+        while !condition() {
+            guard ContinuousClock.now < deadline else { return XCTFail("Timed out waiting for condition") }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
     @MainActor
     func testRefreshDuringUpNextAdvanceDoesNotStopTheNextEpisode() async throws {
         let client = try makeClient()
