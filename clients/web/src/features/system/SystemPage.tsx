@@ -83,7 +83,7 @@ function NetworkEvents({ connection, events, ready }: { connection: NetworkEvent
                 <span className="network-event-description"><strong>{event.description}</strong>{isNew && <span className="network-event-new-badge">New</span>}</span>
                 <code className="network-event-request" title={`${event.method} ${event.path}`}>{event.method} {event.path}</code>
                 <span className={event.status >= 400 ? "network-event-status network-event-status-error" : "network-event-status"}><span className="visually-hidden">HTTP </span>{event.status}</span>
-                <span className="state-badge network-event-client">{event.client}</span>
+                <span className={`network-event-client client-${clientKind(event.client)}`}>{clientLabel(event.client)}</span>
               </li>
             );
           })}
@@ -147,6 +147,18 @@ function useFreshKeys(keys: string[], ready: boolean) {
 
   return fresh;
 }
+
+/** Web and iOS get their own badge colours; any other or future client is neutral. */
+const clientKind = (client: string) => {
+  const normalized = client.toLowerCase();
+  return normalized === "web" || normalized === "ios" ? normalized : "other";
+};
+const clientLabel = (client: string) => {
+  const normalized = client.toLowerCase();
+  if (normalized === "ios") return "iOS";
+  if (normalized === "web") return "Web";
+  return client === "" ? "Unknown" : client.charAt(0).toUpperCase() + client.slice(1);
+};
 
 const yesNo = (value: boolean) => value ? "Yes" : "No";
 const connectionLabel = (connection: NetworkEventConnection) => connection === "connecting" ? "Connecting" : connection === "live" ? "Live" : "Disconnected";
