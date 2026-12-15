@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct SubscriptionRoute: Hashable {
     let feedID: Int64
@@ -16,7 +17,7 @@ struct SubscriptionView: View {
     @State private var feed: Feed?
     @State private var showsFullDescription = false
     @State private var notesEpisode: Episode?
-    @State private var confirmsUnsubscribe = false
+    @State private var unsubscribeTarget: UnsubscribeTarget?
     @State private var isUnsubscribing = false
     @State private var unsubscribeError: String?
 
@@ -33,34 +34,23 @@ struct SubscriptionView: View {
                     openSubscription: nil
                 )
             }
-            if feed != nil {
-                Section {
-                    Button(role: .destructive) {
-                        confirmsUnsubscribe = true
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                if isUnsubscribing {
+                    ProgressView().accessibilityLabel("Unsubscribing")
+                } else if let feed {
+                    Menu {
+                        SubscriptionMenuItems(feed: feed) { unsubscribeTarget = UnsubscribeTarget(feed: feed) }
                     } label: {
-                        if isUnsubscribing {
-                            HStack { ProgressView(); Text("Unsubscribing…") }
-                        } else {
-                            Label("Unsubscribe", systemImage: "trash")
-                        }
+                        Image(systemName: "ellipsis.circle")
                     }
-                    .disabled(isUnsubscribing)
-                } footer: {
-                    Text("Removes this podcast with all of its episodes, playback progress, chapters, and downloaded files.")
+                    .accessibilityLabel("Podcast actions")
+                    .unsubscribeConfirmation(for: $unsubscribeTarget) { _ in
+                        Task { await unsubscribe() }
+                    }
                 }
             }
-        }
-        .confirmationDialog(
-            "Unsubscribe from \(feed?.title ?? route.title)?",
-            isPresented: $confirmsUnsubscribe,
-            titleVisibility: .visible
-        ) {
-            Button("Yes, Unsubscribe", role: .destructive) {
-                Task { await unsubscribe() }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("All episodes, playback progress, chapters, and downloaded files for this podcast will be deleted. This can’t be undone.")
         }
         .alert("Couldn’t Unsubscribe", isPresented: Binding(
             get: { unsubscribeError != nil },
@@ -135,5 +125,60 @@ struct SubscriptionView: View {
             }
         }
         .padding(.vertical, 4)
+    }
+}
+
+/// The podcast chosen for unsubscribing, kept while its confirmation is shown.
+struct UnsubscribeTarget: Identifiable, Equatable {
+    let feedID: Int64
+    let title: String
+    var id: Int64 { feedID }
+
+    init(feed: Feed) {
+        feedID = feed.id
+        title = feed.displayTitle
+    }
+}
+
+/// Per-podcast actions shared by the Library row's context menu and the podcast page's toolbar menu.
+struct SubscriptionMenuItems: View {
+    let feed: Feed
+    let unsubscribe: () -> Void
+
+    var body: some View {
+        Button("Copy Feed URL", systemImage: "doc.on.doc") {
+            UIPasteboard.general.string = feed.url
+        }
+        if let siteURL = feed.siteURL {
+            Link(destination: siteURL) {
+                Label("Publisher Site", systemImage: "safari")
+            }
+        }
+        Divider()
+        Button("Unsubscribe", systemImage: "trash", role: .destructive, action: unsubscribe)
+    }
+}
+
+extension View {
+    /// The one confirmation every Unsubscribe entry point goes through; `perform` runs only after
+    /// the person confirms.
+    func unsubscribeConfirmation(
+        for target: Binding<UnsubscribeTarget?>,
+        perform: @escaping (UnsubscribeTarget) -> Void
+    ) -> some View {
+        confirmationDialog(
+            "Unsubscribe from \(target.wrappedValue?.title ?? "this podcast")?",
+            isPresented: Binding(
+                get: { target.wrappedValue != nil },
+                set: { if !$0 { target.wrappedValue = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: target.wrappedValue
+        ) { chosen in
+            Button("Unsubscribe", role: .destructive) { perform(chosen) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("All episodes, playback progress, chapters, and downloaded files for this podcast will be deleted. This can’t be undone.")
+        }
     }
 }
