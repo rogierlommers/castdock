@@ -7,7 +7,7 @@ import { Button } from "../../components/Control";
 import { usePlayer } from "../../player/PlayerProvider";
 import { PLAYBACK_RATES } from "../../player/playbackRates";
 import { FeedErrorNotice } from "./FeedErrorNotice";
-import { errorMessage, feedPath, type FeedDetail, LibraryEpisodeList, MutationStatus, Pagination, refreshLibraryQueries, safeHTTPURL, usePageParameter } from "./library";
+import { errorMessage, feedPath, type FeedDetail, LibraryEpisodeList, MutationStatus, Pagination, refreshLibraryQueries, removeSubscription, safeHTTPURL, usePageParameter } from "./library";
 
 interface SpeedUpdate {
   feedId: number;
@@ -110,16 +110,12 @@ export function FeedPage() {
     setUnsubscribing(true);
     setStatus(`Unsubscribing from ${title}…`);
     try {
-      await apiRequest<void>(feedPath(id), { method: "DELETE" });
+      await removeSubscription(id, queryClient, player);
     } catch (error) {
       setUnsubscribing(false);
       setStatus(errorMessage(error, "The subscription could not be removed."));
       return;
     }
-    // The server deleted every episode of this feed, so an episode of it in
-    // the player can no longer save progress.
-    if (player.episode?.feedId === id) player.stop();
-    queryClient.removeQueries({ queryKey: ["feed", id] });
     navigate("/library", { replace: true, state: { status: `Unsubscribed from ${title}.` } });
     try { await refreshLibraryQueries(queryClient); }
     catch { /* The deletion is authoritative while queries retry later. */ }

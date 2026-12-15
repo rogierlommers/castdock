@@ -337,6 +337,57 @@ describe("LibraryRoutes", () => {
     expect(stop).toHaveBeenCalledTimes(1);
   });
 
+  it("unsubscribes from a Subscriptions tile only after confirmation and stays on Subscriptions", async () => {
+    activeEpisodeId = 1;
+    let deleted = false;
+    const other = { ...feed, id: 10, title: "Other Show", lastSuccess: "2026-12-01T00:00:00Z" };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+      const path = String(input);
+      if (path === "/api/feeds/9" && options?.method === "DELETE") { deleted = true; return noContent(); }
+      if (path === "/api/feeds") return json({ items: deleted ? [other] : [{ ...feed, lastSuccess: "2026-12-01T00:00:00Z" }, other], page: 1, hasPrevious: false, hasNext: false });
+      if (path === "/api/library/import") return json({});
+      throw new Error(`Unexpected request ${path}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderLibrary();
+    const user = userEvent.setup();
+    const remove = await screen.findByRole("button", { name: "Unsubscribe from The Example Show" });
+    await user.click(remove);
+    expect(screen.getByText("Unsubscribe from The Example Show?")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("button", { name: "Yes, unsubscribe" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Unsubscribe from The Example Show" })).toHaveFocus();
+    expect(deleted).toBe(false);
+
+    await user.click(screen.getByRole("button", { name: "Unsubscribe from The Example Show" }));
+    await user.click(screen.getByRole("button", { name: "Yes, unsubscribe" }));
+    expect(await screen.findByText("Unsubscribed from The Example Show.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Unsubscribe from The Example Show" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Other Show/ })).toBeInTheDocument();
+    expect(screen.getByLabelText("Current location").textContent).toBe("/library");
+    expect(screen.getByRole("heading", { name: "Library" })).toHaveFocus();
+    expect(fetchMock).toHaveBeenCalledWith("/api/feeds/9", expect.objectContaining({ method: "DELETE" }));
+    expect(stop).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the tile and its confirmation when unsubscribing from Subscriptions fails", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+      const path = String(input);
+      if (path === "/api/feeds/9" && options?.method === "DELETE") return json({ error: { code: "internal_error", message: "The request could not be completed." } }, 500);
+      if (path === "/api/feeds") return json({ items: [feed], page: 1, hasPrevious: false, hasNext: false });
+      if (path === "/api/library/import") return json({});
+      throw new Error(`Unexpected request ${path}`);
+    }));
+    renderLibrary();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Unsubscribe from The Example Show" }));
+    await user.click(screen.getByRole("button", { name: "Yes, unsubscribe" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("The request could not be completed.");
+    expect(screen.getByRole("button", { name: "Yes, unsubscribe" })).toBeEnabled();
+    expect(stop).not.toHaveBeenCalled();
+  });
+
   it("keeps the subscription page and player when unsubscribing fails", async () => {
     activeEpisodeId = 1;
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
