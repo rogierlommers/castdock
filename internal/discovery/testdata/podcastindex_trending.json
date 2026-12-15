@@ -1,0 +1,1 @@
+{"status": "true", "feeds": [{"id": 9, "url": "https://trend.example/feed", "title": "Trending One", "author": "A", "image": "https://cdn.example/t.png", "newestItemPublishTime": 1765100000, "language": "en", "categories": {"55": "News"}}], "count": 1}

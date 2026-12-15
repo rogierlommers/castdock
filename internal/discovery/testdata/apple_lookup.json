@@ -1,0 +1,4 @@
+{"resultCount": 2, "results": [
+  {"collectionId": 111, "collectionName": "Accidental Tech Podcast", "artistName": "ATP", "feedUrl": "https://atp.fm/rss", "artworkUrl600": "https://is1.example/600.jpg", "genres": ["Technology"]},
+  {"collectionId": 333, "collectionName": "Chart Leader", "artistName": "Someone", "feedUrl": "https://leader.example/feed", "artworkUrl600": "https://is1.example/leader.jpg", "genres": ["News", "Podcasts"]}
+]}

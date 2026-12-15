@@ -13,6 +13,7 @@ import (
 
 	"github.com/rlommers/castdock/internal/auth"
 	"github.com/rlommers/castdock/internal/config"
+	"github.com/rlommers/castdock/internal/discovery"
 	"github.com/rlommers/castdock/internal/server"
 	"github.com/rlommers/castdock/internal/storage"
 	"github.com/rlommers/castdock/internal/syndication"
@@ -54,12 +55,21 @@ func run() error {
 	} else if err := store.ClearSessions(ctx); err != nil {
 		return err
 	}
+	var directory discovery.Provider
+	switch cfg.DiscoveryProvider {
+	case config.DiscoveryPodcastIndex:
+		directory = discovery.NewPodcastIndex(cfg.PodcastIndexKey, cfg.PodcastIndexSecret)
+	case config.DiscoveryApple:
+		directory = discovery.NewApple()
+	}
+	discoveryService := discovery.NewService(directory, store, discovery.Options{Logger: logger})
 	webServer, err := server.New(store, feedService, logger, server.Options{
 		MaxOPMLBytes:   cfg.MaxOPMLBytes,
 		MaxOPMLFeeds:   cfg.MaxOPMLFeeds,
 		AccessLog:      cfg.AccessLogEnabled,
 		Authentication: authentication,
 		Chapters:       chapterService,
+		Discovery:      discoveryService,
 		SystemConfig: server.SystemConfiguration{
 			StartedAt:             startedAt,
 			ListenAddress:         cfg.ListenAddr,
@@ -75,6 +85,7 @@ func run() error {
 			AccessLogEnabled:      cfg.AccessLogEnabled,
 			AuthenticationEnabled: cfg.AuthenticationEnabled(),
 			SessionTTL:            cfg.SessionTTL,
+			DiscoveryProvider:     discoveryService.Info().Provider,
 		},
 	})
 	if err != nil {

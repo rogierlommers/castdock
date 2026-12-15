@@ -110,6 +110,10 @@ func networkEventDescription(method, path string) string {
 		return "System synchronized"
 	case method == http.MethodGet && path == "/api/system/network-events/stream":
 		return "System network events streamed"
+	case method == http.MethodGet && path == "/api/discover/search":
+		return "Podcast directory searched"
+	case method == http.MethodGet && strings.HasPrefix(path, "/api/discover"):
+		return "Podcast directory browsed"
 	case method == http.MethodGet && path == "/healthz":
 		return "Health checked"
 	case method == http.MethodDelete && strings.HasPrefix(path, "/api/feeds/"):

@@ -17,6 +17,7 @@ import (
 
 	apidocs "github.com/rlommers/castdock/api"
 	authn "github.com/rlommers/castdock/internal/auth"
+	"github.com/rlommers/castdock/internal/discovery"
 	"github.com/rlommers/castdock/internal/playback"
 	"github.com/rlommers/castdock/internal/podcast"
 	"github.com/rlommers/castdock/internal/storage"
@@ -69,6 +70,8 @@ type SystemConfiguration struct {
 	AccessLogEnabled      bool
 	AuthenticationEnabled bool
 	SessionTTL            time.Duration
+	// DiscoveryProvider is the directory's display name, or empty when off.
+	DiscoveryProvider string
 }
 
 type Options struct {
@@ -78,6 +81,8 @@ type Options struct {
 	SystemConfig   SystemConfiguration
 	Authentication *authn.Manager
 	Chapters       ChapterRequester
+	// Discovery searches a podcast directory; nil disables discovery.
+	Discovery *discovery.Service
 }
 
 type Server struct {
@@ -91,6 +96,7 @@ type Server struct {
 	systemConfig   SystemConfiguration
 	authentication *authn.Manager
 	chapters       ChapterRequester
+	discovery      *discovery.Service
 	handler        http.Handler
 }
 
@@ -112,6 +118,7 @@ func New(repository Repository, service *syndication.Service, logger *slog.Logge
 		networkEvents: &networkEventStore{},
 		maxOPMLBytes:  options.MaxOPMLBytes, maxOPMLFeeds: options.MaxOPMLFeeds, accessLog: options.AccessLog,
 		systemConfig: systemConfig, authentication: authentication, chapters: options.Chapters,
+		discovery: options.Discovery,
 	}
 	openAPI, err := apidocs.Files.ReadFile("openapi.yaml")
 	if err != nil {
@@ -608,7 +615,7 @@ func (s *Server) networkEventStreamSessionValid(r *http.Request) bool {
 }
 
 func isStructuredAPIPath(path string) bool {
-	return isLibraryAPIPath(path) || path == "/api/history" || path == "/api/system" || path == "/api/system/network-events/stream"
+	return isLibraryAPIPath(path) || path == "/api/discover" || strings.HasPrefix(path, "/api/discover/") || path == "/api/history" || path == "/api/system" || path == "/api/system/network-events/stream"
 }
 
 func applicationVersion() string {

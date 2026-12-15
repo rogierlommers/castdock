@@ -24,7 +24,7 @@ const system = (networkEvents: NetworkEvent[] = []): System => ({
   runtime: { applicationVersion: "1.2.3", goVersion: "go1.26", startedAt: "2026-11-20T10:00:00Z", uptime: "2h0m0s" },
   statistics: { feedCount: 3, episodeCount: 40, inboxCount: 4, queuedCount: 5, archivedCount: 31, completedCount: 20, inProgressCount: 2, databaseBytes: 1536, latestFeedScan: "2026-11-20T11:30:00Z" },
   networkEvents,
-  configuration: { listenAddress: ":8080", databasePath: "/data/castdock.db", refreshInterval: "1h", refreshConcurrency: 3, httpTimeout: "15s", maxFeedBytes: 1048576, maxOPMLBytes: 2048, maxOPMLFeeds: 500, allowPrivateFeeds: false, logLevel: "info", accessLogEnabled: true, authenticationEnabled: true, sessionTTL: "24h" },
+  configuration: { listenAddress: ":8080", databasePath: "/data/castdock.db", refreshInterval: "1h", refreshConcurrency: 3, httpTimeout: "15s", maxFeedBytes: 1048576, maxOPMLBytes: 2048, maxOPMLFeeds: 500, allowPrivateFeeds: false, logLevel: "info", accessLogEnabled: true, authenticationEnabled: true, sessionTTL: "24h", discoveryProvider: "Apple" },
 });
 
 class FakeEventSource {
@@ -68,7 +68,7 @@ describe("SystemPage", () => {
     expect(screen.getByText("Nov 20, 2026")).toBeInTheDocument();
     expect(screen.getByText("2h0m0s")).toBeInTheDocument();
     const configuration = screen.getByRole("region", { name: "Effective configuration" });
-    for (const label of ["Listen address", "Database path", "Refresh interval", "Refresh concurrency", "Feed HTTP timeout", "Maximum feed size", "Maximum OPML size", "Maximum OPML feeds", "Allow private feeds", "Log level", "Access log enabled", "Authentication enabled", "Session lifetime"]) {
+    for (const label of ["Listen address", "Database path", "Refresh interval", "Refresh concurrency", "Feed HTTP timeout", "Maximum feed size", "Maximum OPML size", "Maximum OPML feeds", "Allow private feeds", "Log level", "Access log enabled", "Authentication enabled", "Session lifetime", "Podcast directory"]) {
       expect(within(configuration).getByText(label)).toBeInTheDocument();
     }
     expect(screen.queryByText("futureSecret")).not.toBeInTheDocument();

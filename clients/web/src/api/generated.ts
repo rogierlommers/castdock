@@ -21,6 +21,83 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/discover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Describe the configured podcast directory
+         * @description Clients show the Discover interface and its filters only for what the directory supports. Each directory honors at most one of the country and language filters.
+         */
+        get: operations["getDiscovery"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/discover/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search the podcast directory
+         * @description Results are cached briefly on the server. Filters the directory cannot honor are ignored.
+         */
+        get: operations["searchDirectory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/discover/trending": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List trending podcasts
+         * @description Podcast Index trending feeds, or Apple's top-podcasts chart for the country (United States when none is given). Filters the directory cannot honor are ignored.
+         */
+        get: operations["trendingDirectory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/discover/categories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List directory categories */
+        get: operations["listDirectoryCategories"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/history": {
         parameters: {
             query?: never;
@@ -569,6 +646,47 @@ export interface components {
             authenticationEnabled: boolean;
             /** @description Go duration string */
             sessionTTL: string;
+            /** @description Podcast directory name (Podcast Index, Apple) or Off */
+            discoveryProvider: string;
+        };
+        DiscoveryInfo: {
+            enabled: boolean;
+            /** @description Directory display name; absent when disabled */
+            provider?: string;
+            capabilities: {
+                search: boolean;
+                trending: boolean;
+                categories: boolean;
+                countryFilter: boolean;
+                languageFilter: boolean;
+            };
+        };
+        /** @description An untrusted directory suggestion. Text is plain (no markup); URLs are absolute HTTP(S). */
+        DirectoryPodcast: {
+            title: string;
+            author: string;
+            /** Format: uri */
+            feedUrl: string;
+            /** Format: uri */
+            artworkUrl?: string;
+            description: string;
+            language?: string;
+            categories: string[];
+            episodeCount?: number;
+            /** Format: date-time */
+            lastUpdated?: string;
+            /** @description The library already has this feed */
+            subscribed: boolean;
+        };
+        DirectoryPodcastList: {
+            items: components["schemas"]["DirectoryPodcast"][];
+        };
+        DirectoryCategory: {
+            id: string;
+            name: string;
+        };
+        DirectoryCategoryList: {
+            items: components["schemas"]["DirectoryCategory"][];
         };
         NetworkEvent: {
             /** Format: date-time */
@@ -701,6 +819,24 @@ export interface components {
         };
     };
     responses: {
+        /** @description The podcast directory returned an unexpected response (directory_error) */
+        DirectoryAPIError: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["APIError"];
+            };
+        };
+        /** @description Discovery is turned off (discovery_disabled) or the directory is rate limited or timed out (directory_unavailable) */
+        DiscoveryUnavailableAPIError: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["APIError"];
+            };
+        };
         /** @description Invalid request input */
         BadAPIRequest: {
             headers: {
@@ -739,6 +875,11 @@ export interface components {
         };
     };
     parameters: {
+        /** @description Two-letter ISO 3166-1 country code. Honored when capabilities.countryFilter is true. */
+        DiscoveryCountry: string;
+        /** @description Two-letter ISO 639-1 language code. Honored when capabilities.languageFilter is true. */
+        DiscoveryLanguage: string;
+        DiscoveryLimit: number;
         /** @description Native clients set this header on writes that do not carry browser Origin metadata. */
         ClientHeader: string;
         /** @description Numeric episode ID */
@@ -779,6 +920,125 @@ export interface operations {
                 };
                 content?: never;
             };
+        };
+    };
+    getDiscovery: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Directory availability and capabilities */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscoveryInfo"];
+                };
+            };
+            401: components["responses"]["UnauthorizedAPIError"];
+        };
+    };
+    searchDirectory: {
+        parameters: {
+            query: {
+                q: string;
+                /** @description Two-letter ISO 3166-1 country code. Honored when capabilities.countryFilter is true. */
+                country?: components["parameters"]["DiscoveryCountry"];
+                /** @description Two-letter ISO 639-1 language code. Honored when capabilities.languageFilter is true. */
+                lang?: components["parameters"]["DiscoveryLanguage"];
+                limit?: components["parameters"]["DiscoveryLimit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Matching podcasts in directory order */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryPodcastList"];
+                };
+            };
+            400: components["responses"]["BadAPIRequest"];
+            401: components["responses"]["UnauthorizedAPIError"];
+            500: components["responses"]["InternalAPIError"];
+            502: components["responses"]["DirectoryAPIError"];
+            503: components["responses"]["DiscoveryUnavailableAPIError"];
+        };
+    };
+    trendingDirectory: {
+        parameters: {
+            query?: {
+                /** @description A category id from GET /api/discover/categories */
+                category?: string;
+                /** @description Two-letter ISO 3166-1 country code. Honored when capabilities.countryFilter is true. */
+                country?: components["parameters"]["DiscoveryCountry"];
+                /** @description Two-letter ISO 639-1 language code. Honored when capabilities.languageFilter is true. */
+                lang?: components["parameters"]["DiscoveryLanguage"];
+                limit?: components["parameters"]["DiscoveryLimit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Trending podcasts, most popular first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryPodcastList"];
+                };
+            };
+            400: components["responses"]["BadAPIRequest"];
+            401: components["responses"]["UnauthorizedAPIError"];
+            500: components["responses"]["InternalAPIError"];
+            502: components["responses"]["DirectoryAPIError"];
+            503: components["responses"]["DiscoveryUnavailableAPIError"];
+        };
+    };
+    listDirectoryCategories: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Categories sorted by name */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryCategoryList"];
+                };
+            };
+            401: components["responses"]["UnauthorizedAPIError"];
+            /** @description The directory has no categories (not_supported) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            500: components["responses"]["InternalAPIError"];
+            502: components["responses"]["DirectoryAPIError"];
+            503: components["responses"]["DiscoveryUnavailableAPIError"];
         };
     };
     getPlayHistory: {

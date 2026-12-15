@@ -26,7 +26,7 @@ describe("persistent player browser integration", () => {
         runtime: { applicationVersion: "test", goVersion: "go-test", startedAt: "2026-11-20T10:00:00Z", uptime: "2h" },
         statistics: { feedCount: 1, episodeCount: 1, inboxCount: 0, queuedCount: 1, archivedCount: 0, completedCount: 0, inProgressCount: 1, databaseBytes: 1024 },
         networkEvents: [],
-        configuration: { listenAddress: ":8080", databasePath: "/data/test.db", refreshInterval: "1h", refreshConcurrency: 1, httpTimeout: "15s", maxFeedBytes: 1024, maxOPMLBytes: 1024, maxOPMLFeeds: 10, allowPrivateFeeds: false, logLevel: "info", accessLogEnabled: false, authenticationEnabled: false, sessionTTL: "24h" },
+        configuration: { listenAddress: ":8080", databasePath: "/data/test.db", refreshInterval: "1h", refreshConcurrency: 1, httpTimeout: "15s", maxFeedBytes: 1024, maxOPMLBytes: 1024, maxOPMLFeeds: 10, allowPrivateFeeds: false, logLevel: "info", accessLogEnabled: false, authenticationEnabled: false, sessionTTL: "24h", discoveryProvider: "Off" },
       }));
       return new Response(JSON.stringify({}));
     }));

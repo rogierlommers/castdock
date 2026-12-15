@@ -16,7 +16,6 @@ import (
 	"github.com/mmcdole/gofeed"
 	contenthtml "github.com/rlommers/castdock/internal/content"
 	"github.com/rlommers/castdock/internal/podcast"
-	xhtml "golang.org/x/net/html"
 )
 
 var ErrFeedTooLarge = errors.New("feed exceeds configured size limit")
@@ -193,37 +192,7 @@ func mapFeed(feed *gofeed.Feed) podcast.ParsedFeed {
 	return result
 }
 
-func plainText(value string) string {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return ""
-	}
-	root, err := xhtml.Parse(strings.NewReader(value))
-	if err != nil {
-		return value
-	}
-	var output strings.Builder
-	var walk func(*xhtml.Node)
-	walk = func(node *xhtml.Node) {
-		if node.Type == xhtml.ElementNode && (node.Data == "script" || node.Data == "style") {
-			return
-		}
-		if node.Type == xhtml.TextNode {
-			text := strings.TrimSpace(node.Data)
-			if text != "" {
-				if output.Len() > 0 {
-					output.WriteByte(' ')
-				}
-				output.WriteString(text)
-			}
-		}
-		for child := node.FirstChild; child != nil; child = child.NextSibling {
-			walk(child)
-		}
-	}
-	walk(root)
-	return strings.Join(strings.Fields(output.String()), " ")
-}
+func plainText(value string) string { return contenthtml.PlainText(value) }
 
 func parseDuration(value string) int {
 	value = strings.TrimSpace(value)
