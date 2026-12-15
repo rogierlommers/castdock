@@ -1,0 +1,4 @@
+{"resultCount": 2, "results": [
+  {"wrapperType": "track", "kind": "podcast", "collectionId": 111, "collectionName": "Accidental Tech Podcast", "artistName": "Marco Arment, Casey Liss, John Siracusa", "feedUrl": "https://atp.fm/rss", "artworkUrl100": "https://is1.example/100.jpg", "artworkUrl600": "https://is1.example/600.jpg", "genres": ["Technology", "Podcasts"], "trackCount": 650, "releaseDate": "2026-12-11T22:00:00Z"},
+  {"wrapperType": "track", "kind": "podcast", "collectionId": 222, "collectionName": "No Feed", "artistName": "Nobody", "genres": ["Podcasts"]}
+]}

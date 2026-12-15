@@ -158,12 +158,17 @@ go test ./internal/syndication -run '^TestParseOPMLNestedAndDeduplicated$'
 | `CASTDOCK_AUTH_PASSWORD` | empty | Single-user password; keep it secret and never commit a populated `.env` |
 | `CASTDOCK_SESSION_SECRET` | empty | Required with authentication; at least 32 random bytes used to hash and bind persistent sessions |
 | `CASTDOCK_SESSION_TTL` | `720h` | Login session lifetime across CastDock restarts |
+| `CASTDOCK_DISCOVERY_PROVIDER` | `auto` | Podcast directory for search and browse: `auto`, `podcastindex`, `apple`, or `off` |
+| `CASTDOCK_PODCASTINDEX_KEY` | empty | Podcast Index API key; set together with the secret |
+| `CASTDOCK_PODCASTINDEX_SECRET` | empty | Podcast Index API secret; never logged or displayed |
 
 Every runtime setting is read from the environment and validated during startup. There are no application config files or runtime CLI flags.
 
 When authentication is enabled, the SPA shell remains public so it can render Sign In, while protected APIs and Swagger require an opaque session. `/api/session` and `/healthz` remain public. Session tokens are random, only keyed hashes are stored in SQLite, and unexpired sessions survive backend restarts. Signing out through `DELETE /api/session` revokes the stored session immediately. Changing the username, password, or `CASTDOCK_SESSION_SECRET` invalidates existing sessions; disabling authentication clears them. Keep the secret stable and outside source control, and rotate it when a global logout is required. Generate a suitable value with `openssl rand -base64 48`. The System area reports only whether authentication is enabled and the session lifetime; it never displays credentials or the session secret.
 
 Authenticated deployments must set `CASTDOCK_SESSION_SECRET` before upgrading to the persistent-session release. The migration creates an empty session table, so the upgrade itself requires one final login; sessions created afterward survive normal restarts. Restore the database and the matching session secret together when preserving sessions across disaster recovery, or use a new secret to invalidate restored sessions.
+
+Podcast discovery searches a public directory so you can find shows without knowing their feed URL. With `auto`, CastDock uses [Podcast Index](https://podcastindex.org) when both of its keys are set (free at https://api.podcastindex.org) and Apple's public iTunes Search API otherwise; `off` hides discovery entirely. The Go service makes these requests, so keys never reach a browser or app, and answers are cached briefly and rate limited. Search terms, plus the chosen country or language filter, are sent to the directory; nothing else about you or your library is. Apple filters by country and Podcast Index by language. Directory results are only suggestions: subscribing still goes through the normal feed fetch and its safety checks. The System area shows only which directory is active.
 
 Logs are written to stdout as human-readable `key=value` text. Set `CASTDOCK_LOG_LEVEL=debug` for playback-position saves and one detailed completion event per feed refresh. Set `CASTDOCK_ACCESS_LOG_ENABLED=true` independently to emit request method, path, status, response size, and duration at `info`. Logs intentionally identify feeds by database ID, title, and hostname rather than full URL because private feed URLs may contain subscription tokens.
 
@@ -189,6 +194,7 @@ Configure these GitHub repository secrets before the first publishing run:
 | `internal/podcast/` | Podcast, feed, subscription, and episode domain records |
 | `internal/playback/` | Playback-state validation |
 | `internal/syndication/` | Safe RSS retrieval, parsing, chapter lookup, OPML import, and refresh orchestration |
+| `internal/discovery/` | Podcast directory search and trending (Podcast Index, Apple) with caching and rate limits |
 | `internal/storage/` | SQLite migrations and persistence |
 | `internal/server/` | HTTP routes, middleware, API handlers, and SPA delivery |
 | `clients/web/` | React/TypeScript web client source and frontend tests |

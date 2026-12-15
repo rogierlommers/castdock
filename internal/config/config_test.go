@@ -86,3 +86,40 @@ func TestDefaultFeedLimitAllowsLargePodcastFeeds(t *testing.T) {
 		t.Fatalf("defaultMaxFeedBytes = %d, want %d", defaultMaxFeedBytes, 32<<20)
 	}
 }
+
+func TestLoadResolvesDiscoveryProvider(t *testing.T) {
+	cases := []struct {
+		name, provider, key, secret, want string
+		wantErr                           bool
+	}{
+		{name: "auto without keys falls back to Apple", provider: "", want: DiscoveryApple},
+		{name: "explicit auto with keys uses Podcast Index", provider: "auto", key: "k", secret: "s", want: DiscoveryPodcastIndex},
+		{name: "apple stays apple even with keys", provider: "Apple", key: "k", secret: "s", want: DiscoveryApple},
+		{name: "off", provider: "off", want: DiscoveryOff},
+		{name: "podcastindex with keys", provider: "podcastindex", key: "k", secret: "s", want: DiscoveryPodcastIndex},
+		{name: "podcastindex without keys", provider: "podcastindex", wantErr: true},
+		{name: "key without secret", provider: "auto", key: "k", wantErr: true},
+		{name: "secret without key", provider: "apple", secret: "s", wantErr: true},
+		{name: "unknown provider", provider: "spotify", wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("CASTDOCK_DISCOVERY_PROVIDER", tc.provider)
+			t.Setenv("CASTDOCK_PODCASTINDEX_KEY", tc.key)
+			t.Setenv("CASTDOCK_PODCASTINDEX_SECRET", tc.secret)
+			cfg, err := Load()
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("Load() error = nil, want error (provider %q)", cfg.DiscoveryProvider)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Load() error = %v", err)
+			}
+			if cfg.DiscoveryProvider != tc.want {
+				t.Fatalf("DiscoveryProvider = %q, want %q", cfg.DiscoveryProvider, tc.want)
+			}
+		})
+	}
+}

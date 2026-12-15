@@ -1,0 +1,10 @@
+{
+  "status": "true",
+  "feeds": [
+    {"id": 1, "title": "Go Time", "url": "https://changelog.com/gotime/feed", "author": "Changelog Media", "description": "<p>Your source for <b>Go</b> news.</p>", "image": "https://cdn.example/gotime-small.png", "artwork": "https://cdn.example/gotime.png", "language": "en-US", "categories": {"104": "Tech", "102": "Technology"}, "episodeCount": 300, "lastUpdateTime": 1765000000, "dead": 0},
+    {"id": 2, "title": "Dead Show", "url": "https://dead.example/feed", "language": "en", "dead": 1},
+    {"id": 3, "title": "Tweakers Podcast", "url": "https://tweakers.example/feed", "ownerName": "Tweakers", "description": "Nederlandse tech", "image": "https://cdn.example/tw.png", "language": "nl", "categories": null, "episodeCount": 12, "lastUpdateTime": 0, "dead": 0},
+    {"id": 4, "title": "No URL", "url": "", "language": "en", "dead": 0}
+  ],
+  "count": 4
+}

@@ -48,6 +48,7 @@ function SystemDetails({ system }: { system: System }) {
     ["Access log enabled", yesNo(system.configuration.accessLogEnabled)],
     ["Authentication enabled", yesNo(system.configuration.authenticationEnabled)],
     ["Session lifetime", system.configuration.sessionTTL],
+    ["Podcast directory", system.configuration.discoveryProvider],
   ];
   return <><DefinitionSection heading="Runtime" rows={runtimeRows} /><StatisticsSection statistics={system.statistics} /><DefinitionSection heading="Effective configuration" readOnly rows={configurationRows} /></>;
 }

@@ -52,6 +52,7 @@ type apiSystemConfiguration struct {
 	AccessLogEnabled      bool   `json:"accessLogEnabled"`
 	AuthenticationEnabled bool   `json:"authenticationEnabled"`
 	SessionTTL            string `json:"sessionTTL"`
+	DiscoveryProvider     string `json:"discoveryProvider"`
 }
 
 func (s *Server) apiHistory(w http.ResponseWriter, r *http.Request) {
@@ -102,6 +103,13 @@ func newAPISystemConfiguration(configuration SystemConfiguration) apiSystemConfi
 		MaxOPMLBytes: configuration.MaxOPMLBytes, MaxOPMLFeeds: configuration.MaxOPMLFeeds,
 		AllowPrivateFeeds: configuration.AllowPrivateFeeds, LogLevel: configuration.LogLevel,
 		AccessLogEnabled: configuration.AccessLogEnabled, AuthenticationEnabled: configuration.AuthenticationEnabled,
-		SessionTTL: configuration.SessionTTL.String(),
+		SessionTTL: configuration.SessionTTL.String(), DiscoveryProvider: discoveryProviderLabel(configuration.DiscoveryProvider),
 	}
+}
+
+func discoveryProviderLabel(provider string) string {
+	if provider == "" {
+		return "Off"
+	}
+	return provider
 }

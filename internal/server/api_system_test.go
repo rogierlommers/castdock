@@ -124,7 +124,7 @@ func TestAPISystemReturnsExplicitAllowListedData(t *testing.T) {
 		RefreshInterval: time.Hour, RefreshConcurrency: 4, HTTPTimeout: 20 * time.Second,
 		MaxFeedBytes: 32 << 20, MaxOPMLBytes: 5 << 20, MaxOPMLFeeds: 500,
 		AllowPrivateFeeds: true, LogLevel: "DEBUG", AccessLogEnabled: true,
-		AuthenticationEnabled: true, SessionTTL: 30 * 24 * time.Hour,
+		AuthenticationEnabled: true, SessionTTL: 30 * 24 * time.Hour, DiscoveryProvider: "Podcast Index",
 	}})
 	server.networkEvents.record(networkEvent{OccurredAt: latestScan, Client: "ios", Description: "Home synchronized", Method: http.MethodGet, Path: "/api/home", Status: http.StatusOK})
 	response := httptest.NewRecorder()
@@ -146,7 +146,7 @@ func TestAPISystemReturnsExplicitAllowListedData(t *testing.T) {
 		t.Fatalf("top-level fields=%v", payload)
 	}
 	body := response.Body.String()
-	for _, expected := range []string{`"feedCount":12`, `"databaseBytes":2097152`, `"listenAddress":"0.0.0.0:8080"`, `"maxOPMLFeeds":500`, `"authenticationEnabled":true`, `"description":"Home synchronized"`} {
+	for _, expected := range []string{`"feedCount":12`, `"databaseBytes":2097152`, `"listenAddress":"0.0.0.0:8080"`, `"maxOPMLFeeds":500`, `"authenticationEnabled":true`, `"discoveryProvider":"Podcast Index"`, `"description":"Home synchronized"`} {
 		if !strings.Contains(body, expected) {
 			t.Errorf("system response missing %s: %s", expected, body)
 		}
@@ -155,6 +155,15 @@ func TestAPISystemReturnsExplicitAllowListedData(t *testing.T) {
 		if strings.Contains(body, forbidden) {
 			t.Errorf("system response exposed %q: %s", forbidden, body)
 		}
+	}
+}
+
+func TestAPISystemReportsDiscoveryOff(t *testing.T) {
+	server := newSystemAPITestServer(t, &fakeRepository{}, Options{})
+	response := httptest.NewRecorder()
+	server.Handler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "http://castdock.test/api/system", nil))
+	if !strings.Contains(response.Body.String(), `"discoveryProvider":"Off"`) {
+		t.Fatalf("system response = %s", response.Body.String())
 	}
 }
 

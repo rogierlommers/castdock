@@ -19,6 +19,13 @@ const (
 	defaultMaxOPMLBytes = int64(5 << 20)
 )
 
+// Discovery providers, as resolved from CASTDOCK_DISCOVERY_PROVIDER.
+const (
+	DiscoveryPodcastIndex = "podcastindex"
+	DiscoveryApple        = "apple"
+	DiscoveryOff          = "off"
+)
+
 type Config struct {
 	ListenAddr         string
 	DatabasePath       string
@@ -35,6 +42,10 @@ type Config struct {
 	SessionSecret      string
 	SessionTTL         time.Duration
 	LogLevel           slog.Level
+	// DiscoveryProvider is the resolved directory: podcastindex, apple, or off.
+	DiscoveryProvider  string
+	PodcastIndexKey    string
+	PodcastIndexSecret string
 }
 
 func Load() (Config, error) {
@@ -108,6 +119,29 @@ func Load() (Config, error) {
 	}
 	if cfg.AuthenticationEnabled() && cfg.SessionSecret == "" {
 		errs = append(errs, errors.New("CASTDOCK_SESSION_SECRET is required when authentication is enabled"))
+	}
+
+	cfg.PodcastIndexKey = strings.TrimSpace(os.Getenv("CASTDOCK_PODCASTINDEX_KEY"))
+	cfg.PodcastIndexSecret = strings.TrimSpace(os.Getenv("CASTDOCK_PODCASTINDEX_SECRET"))
+	podcastIndexConfigured := cfg.PodcastIndexKey != "" && cfg.PodcastIndexSecret != ""
+	if (cfg.PodcastIndexKey == "") != (cfg.PodcastIndexSecret == "") {
+		errs = append(errs, errors.New("CASTDOCK_PODCASTINDEX_KEY and CASTDOCK_PODCASTINDEX_SECRET must either both be set or both be empty"))
+	}
+	switch provider := strings.ToLower(envOrDefault("CASTDOCK_DISCOVERY_PROVIDER", "auto")); provider {
+	case "", "auto":
+		cfg.DiscoveryProvider = DiscoveryApple
+		if podcastIndexConfigured {
+			cfg.DiscoveryProvider = DiscoveryPodcastIndex
+		}
+	case DiscoveryPodcastIndex:
+		cfg.DiscoveryProvider = provider
+		if !podcastIndexConfigured {
+			errs = append(errs, errors.New("CASTDOCK_DISCOVERY_PROVIDER=podcastindex requires CASTDOCK_PODCASTINDEX_KEY and CASTDOCK_PODCASTINDEX_SECRET"))
+		}
+	case DiscoveryApple, DiscoveryOff:
+		cfg.DiscoveryProvider = provider
+	default:
+		errs = append(errs, errors.New("CASTDOCK_DISCOVERY_PROVIDER must be auto, podcastindex, apple, or off"))
 	}
 
 	if raw, ok := os.LookupEnv("CASTDOCK_LOG_LEVEL"); ok {

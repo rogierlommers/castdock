@@ -19,6 +19,8 @@ tags:
   - name: Subscriptions
   - name: Library
   - name: History
+  - name: Discovery
+    description: Search and browse a public podcast directory (Podcast Index or Apple). Search terms are sent to that directory. Results are suggestions; subscribe through POST /api/feeds.
 paths:
   /healthz:
     get:
@@ -36,6 +38,110 @@ paths:
                 example: "ok\n"
         "503":
           description: Database is unavailable
+  /api/discover:
+    get:
+      tags: [Discovery]
+      summary: Describe the configured podcast directory
+      description: Clients show the Discover interface and its filters only for what the directory supports. Each directory honors at most one of the country and language filters.
+      operationId: getDiscovery
+      responses:
+        "200":
+          description: Directory availability and capabilities
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DiscoveryInfo"
+        "401":
+          $ref: "#/components/responses/UnauthorizedAPIError"
+  /api/discover/search:
+    get:
+      tags: [Discovery]
+      summary: Search the podcast directory
+      description: Results are cached briefly on the server. Filters the directory cannot honor are ignored.
+      operationId: searchDirectory
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: {type: string, minLength: 2, maxLength: 100}
+        - $ref: "#/components/parameters/DiscoveryCountry"
+        - $ref: "#/components/parameters/DiscoveryLanguage"
+        - $ref: "#/components/parameters/DiscoveryLimit"
+      responses:
+        "200":
+          description: Matching podcasts in directory order
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DirectoryPodcastList"
+        "400":
+          $ref: "#/components/responses/BadAPIRequest"
+        "401":
+          $ref: "#/components/responses/UnauthorizedAPIError"
+        "502":
+          $ref: "#/components/responses/DirectoryAPIError"
+        "503":
+          $ref: "#/components/responses/DiscoveryUnavailableAPIError"
+        "500":
+          $ref: "#/components/responses/InternalAPIError"
+  /api/discover/trending:
+    get:
+      tags: [Discovery]
+      summary: List trending podcasts
+      description: Podcast Index trending feeds, or Apple's top-podcasts chart for the country (United States when none is given). Filters the directory cannot honor are ignored.
+      operationId: trendingDirectory
+      parameters:
+        - name: category
+          in: query
+          required: false
+          description: A category id from GET /api/discover/categories
+          schema: {type: string, pattern: "^[0-9A-Za-z_-]{1,32}$"}
+        - $ref: "#/components/parameters/DiscoveryCountry"
+        - $ref: "#/components/parameters/DiscoveryLanguage"
+        - $ref: "#/components/parameters/DiscoveryLimit"
+      responses:
+        "200":
+          description: Trending podcasts, most popular first
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DirectoryPodcastList"
+        "400":
+          $ref: "#/components/responses/BadAPIRequest"
+        "401":
+          $ref: "#/components/responses/UnauthorizedAPIError"
+        "502":
+          $ref: "#/components/responses/DirectoryAPIError"
+        "503":
+          $ref: "#/components/responses/DiscoveryUnavailableAPIError"
+        "500":
+          $ref: "#/components/responses/InternalAPIError"
+  /api/discover/categories:
+    get:
+      tags: [Discovery]
+      summary: List directory categories
+      operationId: listDirectoryCategories
+      responses:
+        "200":
+          description: Categories sorted by name
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DirectoryCategoryList"
+        "404":
+          description: The directory has no categories (not_supported)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedAPIError"
+        "502":
+          $ref: "#/components/responses/DirectoryAPIError"
+        "503":
+          $ref: "#/components/responses/DiscoveryUnavailableAPIError"
+        "500":
+          $ref: "#/components/responses/InternalAPIError"
   /api/history:
     get:
       tags: [History]
@@ -713,6 +819,23 @@ components:
       in: cookie
       name: castdock_session
   parameters:
+    DiscoveryCountry:
+      name: country
+      in: query
+      required: false
+      description: Two-letter ISO 3166-1 country code. Honored when capabilities.countryFilter is true.
+      schema: {type: string, pattern: "^[A-Za-z]{2}$"}
+    DiscoveryLanguage:
+      name: lang
+      in: query
+      required: false
+      description: Two-letter ISO 639-1 language code. Honored when capabilities.languageFilter is true.
+      schema: {type: string, pattern: "^[A-Za-z]{2}$"}
+    DiscoveryLimit:
+      name: limit
+      in: query
+      required: false
+      schema: {type: integer, minimum: 1, maximum: 50, default: 20}
     ClientHeader:
       name: X-CastDock-Client
       in: header
@@ -749,6 +872,18 @@ components:
         minimum: 1
         default: 1
   responses:
+    DirectoryAPIError:
+      description: The podcast directory returned an unexpected response (directory_error)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/APIError"
+    DiscoveryUnavailableAPIError:
+      description: Discovery is turned off (discovery_disabled) or the directory is rate limited or timed out (directory_unavailable)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/APIError"
     BadAPIRequest:
       description: Invalid request input
       content:
@@ -895,7 +1030,7 @@ components:
         latestFeedScan: {type: string, format: date-time}
     SystemConfiguration:
       type: object
-      required: [listenAddress, databasePath, refreshInterval, refreshConcurrency, httpTimeout, maxFeedBytes, maxOPMLBytes, maxOPMLFeeds, allowPrivateFeeds, logLevel, accessLogEnabled, authenticationEnabled, sessionTTL]
+      required: [listenAddress, databasePath, refreshInterval, refreshConcurrency, httpTimeout, maxFeedBytes, maxOPMLBytes, maxOPMLFeeds, allowPrivateFeeds, logLevel, accessLogEnabled, authenticationEnabled, sessionTTL, discoveryProvider]
       additionalProperties: false
       properties:
         listenAddress: {type: string}
@@ -911,6 +1046,69 @@ components:
         accessLogEnabled: {type: boolean}
         authenticationEnabled: {type: boolean}
         sessionTTL: {type: string, description: Go duration string}
+        discoveryProvider: {type: string, description: "Podcast directory name (Podcast Index, Apple) or Off"}
+    DiscoveryInfo:
+      type: object
+      required: [enabled, capabilities]
+      additionalProperties: false
+      properties:
+        enabled: {type: boolean}
+        provider: {type: string, description: Directory display name; absent when disabled}
+        capabilities:
+          type: object
+          required: [search, trending, categories, countryFilter, languageFilter]
+          additionalProperties: false
+          properties:
+            search: {type: boolean}
+            trending: {type: boolean}
+            categories: {type: boolean}
+            countryFilter: {type: boolean}
+            languageFilter: {type: boolean}
+    DirectoryPodcast:
+      type: object
+      description: An untrusted directory suggestion. Text is plain (no markup); URLs are absolute HTTP(S).
+      required: [title, author, feedUrl, description, categories, subscribed]
+      additionalProperties: false
+      properties:
+        title: {type: string}
+        author: {type: string}
+        feedUrl: {type: string, format: uri}
+        artworkUrl: {type: string, format: uri}
+        description: {type: string, maxLength: 500}
+        language: {type: string}
+        categories:
+          type: array
+          maxItems: 10
+          items: {type: string}
+        episodeCount: {type: integer, minimum: 1}
+        lastUpdated: {type: string, format: date-time}
+        subscribed: {type: boolean, description: The library already has this feed}
+    DirectoryPodcastList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/DirectoryPodcast"
+    DirectoryCategory:
+      type: object
+      required: [id, name]
+      additionalProperties: false
+      properties:
+        id: {type: string}
+        name: {type: string}
+    DirectoryCategoryList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/DirectoryCategory"
     NetworkEvent:
       type: object
       required: [occurredAt, client, description, method, path, status]
