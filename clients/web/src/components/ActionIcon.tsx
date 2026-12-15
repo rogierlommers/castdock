@@ -9,7 +9,9 @@ export type ActionIconName =
   | "moveDown"
   | "addToQueue"
   | "removeFromQueue"
-  | "delete";
+  | "delete"
+  | "chapters"
+  | "podcast";
 
 /** Line icons drawn on a 24×24 grid in the current text color, after the SF Symbols the iOS app uses. */
 const paths: Record<ActionIconName, string> = {
@@ -24,6 +26,8 @@ const paths: Record<ActionIconName, string> = {
   addToQueue: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 8v8M8 12h8",
   removeFromQueue: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM8 12h8",
   delete: "M4 6.5h16M9.5 6.5V4h5v2.5M6.5 6.5l1 13.5h9l1-13.5M10 10.5v6M14 10.5v6",
+  chapters: "M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",
+  podcast: "M4 9.5h16v10.5H4zM6 6.5h12M8 3.5h8",
 };
 
 export function ActionIcon({ name }: { name: ActionIconName }) {

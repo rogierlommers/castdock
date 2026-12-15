@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { components } from "../api/generated";
@@ -82,7 +83,7 @@ function renderUnseededPlayer() {
 function renderPlayerChrome() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   queryClient.setQueryData(["home"], { inbox: [], upNext: [] });
-  return render(<QueryClientProvider client={queryClient}><PlayerProvider><LoadWithoutEpisode /></PlayerProvider></QueryClientProvider>);
+  return render(<QueryClientProvider client={queryClient}><MemoryRouter><PlayerProvider><LoadWithoutEpisode /></PlayerProvider></MemoryRouter></QueryClientProvider>);
 }
 
 function LoadWithoutEpisode() {
@@ -284,7 +285,7 @@ describe("PlayerProvider", () => {
     vi.stubGlobal("fetch", fetchMock);
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     queryClient.setQueryData(["home"], { inbox: [], upNext: [] });
-    render(<QueryClientProvider client={queryClient}><PlayerProvider><Harness /><PlayerChrome /></PlayerProvider></QueryClientProvider>);
+    render(<QueryClientProvider client={queryClient}><MemoryRouter><PlayerProvider><Harness /><PlayerChrome /></PlayerProvider></MemoryRouter></QueryClientProvider>);
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     await user.click(screen.getByRole("button", { name: "Load" }));
     const audio = screen.getByTestId("castdock-audio") as HTMLAudioElement;
@@ -378,7 +379,7 @@ describe("PlayerProvider", () => {
     vi.stubGlobal("fetch", fetchMock);
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     queryClient.setQueryData(["home"], { inbox: [], upNext: [] });
-    render(<QueryClientProvider client={queryClient}><PlayerProvider><Harness /><PlayerChrome /></PlayerProvider></QueryClientProvider>);
+    render(<QueryClientProvider client={queryClient}><MemoryRouter><PlayerProvider><Harness /><PlayerChrome /></PlayerProvider></MemoryRouter></QueryClientProvider>);
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     await user.click(screen.getByRole("button", { name: "Load" }));
     const audio = screen.getByTestId("castdock-audio") as HTMLAudioElement;
@@ -565,7 +566,7 @@ describe("PlayerProvider", () => {
     vi.stubGlobal("fetch", fetchMock);
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     queryClient.setQueryData(["home"], { inbox: [], upNext: [] });
-    render(<QueryClientProvider client={queryClient}><PlayerProvider><Harness /><PlayerChrome /></PlayerProvider></QueryClientProvider>);
+    render(<QueryClientProvider client={queryClient}><MemoryRouter><PlayerProvider><Harness /><PlayerChrome /></PlayerProvider></MemoryRouter></QueryClientProvider>);
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
 
     await user.click(screen.getByRole("button", { name: "Load" }));
@@ -573,7 +574,13 @@ describe("PlayerProvider", () => {
     expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith("/chapters"))).toBe(false);
     await user.click(screen.getByRole("button", { name: "Open full player" }));
 
-    expect(await screen.findByText("Chapters (3)")).toBeInTheDocument();
+    const chaptersTile = await screen.findByRole("button", { name: "Chapters, 3" });
+    expect(chaptersTile).toHaveTextContent("Chapters");
+    expect(chaptersTile).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("region", { name: "Chapters" })).not.toBeInTheDocument();
+    await user.click(chaptersTile);
+    expect(chaptersTile).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("region", { name: "Chapters" })).toBeInTheDocument();
     expect(screen.queryByText("Sponsor")).not.toBeInTheDocument();
     // The episode resumes at 35 seconds: inside the first listed chapter.
     expect(screen.getByText("Chapter 1 of 3")).toBeInTheDocument();
@@ -602,7 +609,7 @@ describe("PlayerProvider", () => {
       String(input).endsWith("/chapters") ? json({ status: "none", chapters: [] }) : json(withArtwork)));
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     queryClient.setQueryData(["home"], { inbox: [], upNext: [] });
-    render(<QueryClientProvider client={queryClient}><PlayerProvider><Harness /><PlayerChrome /></PlayerProvider></QueryClientProvider>);
+    render(<QueryClientProvider client={queryClient}><MemoryRouter><PlayerProvider><Harness /><PlayerChrome /></PlayerProvider></MemoryRouter></QueryClientProvider>);
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
 
     await user.click(screen.getByRole("button", { name: "Load" }));
@@ -633,7 +640,7 @@ describe("PlayerProvider", () => {
       String(input).endsWith("/chapters") ? json({ status: "none", chapters: [] }) : json(episode)));
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     queryClient.setQueryData(["home"], { inbox: [], upNext: [] });
-    render(<QueryClientProvider client={queryClient}><PlayerProvider><Harness /><PlayerChrome /></PlayerProvider></QueryClientProvider>);
+    render(<QueryClientProvider client={queryClient}><MemoryRouter><PlayerProvider><Harness /><PlayerChrome /></PlayerProvider></MemoryRouter></QueryClientProvider>);
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
 
     await user.click(screen.getByRole("button", { name: "Load" }));
@@ -641,7 +648,70 @@ describe("PlayerProvider", () => {
     await waitFor(() => expect(queryClient.getQueryData(["chapters", episode.id])).toBeDefined());
 
     expect(screen.queryByRole("button", { name: "Next chapter" })).not.toBeInTheDocument();
-    expect(screen.queryByText(/Chapters \(/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Chapters/ })).not.toBeInTheDocument();
+    expect(within(screen.getByRole("group", { name: "Player actions" })).getAllByRole("button").map((tile) => tile.textContent)).toEqual(["Notes", "Podcast", "Played"]);
+  });
+
+  it("shows the full player's actions as one row of tiles", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path.endsWith("/chapters")) return json({ status: "none", chapters: [] });
+      if (path === "/api/episodes/7/played") return new Response(null, { status: 204 });
+      if (path === "/api/home") return json({ inbox: [], upNext: [] });
+      if (path === "/api/episodes/7") return json(episode);
+      return json({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    queryClient.setQueryData(["home"], { inbox: [], upNext: [] });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <PlayerProvider>
+            <Harness />
+            <Routes><Route path="/" element={<p>Home route</p>} /><Route path="/library/feeds/:id" element={<p>Feed route</p>} /></Routes>
+            <PlayerChrome />
+          </PlayerProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    await user.click(await screen.findByRole("button", { name: "Open full player" }));
+    const bar = screen.getByRole("group", { name: "Player actions" });
+
+    // The speed tile shows the feed's rate and opens a native menu; its name contains the visible caption.
+    const speed = within(bar).getByRole("combobox", { name: "Playback speed" });
+    expect(speed).toHaveValue("1.5");
+    expect(speed.closest("label")).toHaveTextContent("1.5×Speed");
+    await user.selectOptions(speed, "2");
+    expect(await screen.findByLabelText("rate")).toHaveTextContent("2");
+
+    // Notes toggles the show notes inline.
+    const notes = within(bar).getByRole("button", { name: "Show notes" });
+    expect(notes).toHaveTextContent("Notes");
+    expect(notes).toHaveAttribute("aria-expanded", "false");
+    await user.click(notes);
+    expect(notes).toHaveAccessibleName("Hide show notes");
+    expect(notes).toHaveAttribute("aria-expanded", "true");
+    expect(within(screen.getByRole("region", { name: "Show notes" })).getByText("Notes")).toBeInTheDocument();
+    await user.click(notes);
+    expect(screen.queryByRole("region", { name: "Show notes" })).not.toBeInTheDocument();
+
+    // Podcast closes the full player and opens the feed page; playback keeps going in the mini player.
+    const podcast = within(bar).getByRole("button", { name: "All episodes of Syntax" });
+    expect(podcast).toHaveTextContent("Podcast");
+    await user.click(podcast);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByText("Feed route")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Now playing" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Open full player" }));
+    const played = screen.getByRole("button", { name: "Mark as played" });
+    expect(played).toHaveTextContent("Played");
+    await user.click(played);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/episodes/7/played", expect.objectContaining({ method: "POST" })));
   });
 
   it("shows an accessible canonical-load error when no episode is active", async () => {

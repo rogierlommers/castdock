@@ -204,6 +204,7 @@ describe.each([320, 375, 1280])("authenticated shell at %ipx", (width) => {
       if (path === "/api/session") return Response.json({ authenticationEnabled: false, authenticated: true });
       if (path === "/api/home") return Response.json({ inbox: [episode], upNext: [] });
       if (path === "/api/episodes/7") return Response.json(episode);
+      if (path === "/api/episodes/7/chapters") return Response.json({ status: "fetched", source: "json", chapters: [{ startSeconds: 0, title: "Intro", hidden: false }, { startSeconds: 60, title: "Main", hidden: false }] });
       if (path === "/api/episodes/7/queue" && options?.method === "POST") return new Response(null, { status: 204 });
       if (path === "/api/feeds" && options?.method === "POST") return Response.json({ outcome: "existing", feed });
       if (path === "/api/feeds") return Response.json({ items: [feed], page: 1, hasPrevious: false, hasNext: false });
@@ -256,6 +257,17 @@ describe.each([320, 375, 1280])("authenticated shell at %ipx", (width) => {
       expect(visible(control)).toBe(true);
       if (control instanceof HTMLButtonElement) expectAccessibleTarget(control);
     }
+    // The player's five action tiles share one row inside the full player, each at least 44 px wide.
+    await vi.waitUntil(() => dialog.querySelector('[aria-label="Chapters, 2"]'));
+    const playerBar = dialog.querySelector<HTMLElement>('[aria-label="Player actions"]')!;
+    const playerTiles = Array.from(playerBar.children) as HTMLElement[];
+    expect(playerTiles.map((tile) => Array.from(tile.querySelectorAll("span")).at(-1)?.textContent)).toEqual(["Speed", "Notes", "Chapters", "Podcast", "Played"]);
+    for (const tile of playerTiles) expectAccessibleTarget(tile);
+    expect(new Set(playerTiles.map((tile) => tile.getBoundingClientRect().top)).size).toBe(1);
+    expect(playerBar.getBoundingClientRect().right).toBeLessThanOrEqual(dialog.getBoundingClientRect().right);
+    // With chapters the transport row holds five controls, and the full player must not scroll sideways.
+    for (const label of ["Previous chapter", "Next chapter"]) expectAccessibleTarget(dialog.querySelector<HTMLElement>(`[aria-label="${label}"]`)!);
+    expect(dialog.scrollWidth).toBeLessThanOrEqual(dialog.clientWidth);
     dialog.querySelector<HTMLButtonElement>('[aria-label="Close full player"]')!.click();
 
     const queue = await vi.waitUntil(() => document.querySelector<HTMLButtonElement>('button[aria-label="Play Last"]'));

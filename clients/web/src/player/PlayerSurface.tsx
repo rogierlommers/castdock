@@ -1,7 +1,8 @@
 import { type CSSProperties, useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router";
 
 import { formatDuration, formatPlayTimeLeft } from "../lib/formatters";
-import { ActionIcon } from "../components/ActionIcon";
+import { ActionButton } from "../components/EpisodeRow";
 import { ShowNotes } from "../components/ShowNotes";
 import { PLAYBACK_RATES } from "./playbackRates";
 import {
@@ -46,6 +47,9 @@ function ExpandedPlayer() {
   const artworkButtonRef = useRef<HTMLButtonElement>(null);
   const episode = player.episode;
   const chaptersQuery = useEpisodeChapters(episode?.id);
+  const navigate = useNavigate();
+  const [panel, setPanel] = useState<"notes" | "chapters">();
+  const [markingPlayed, setMarkingPlayed] = useState(false);
   useEffect(() => {
     const dialog = dialogRef.current;
     const focusables = () => Array.from(dialog?.querySelectorAll<HTMLElement>('button, select, a[href], input:not([disabled])') ?? []);
@@ -68,7 +72,7 @@ function ExpandedPlayer() {
     document.addEventListener("keydown", keydown);
     return () => { document.removeEventListener("keydown", keydown); queueMicrotask(() => miniPlayerRef.current?.focus()); };
   }, [closeExpanded, miniPlayerRef]);
-  useEffect(() => { setArtworkOpen(false); artworkOpenRef.current = false; }, [episode?.id]);
+  useEffect(() => { setArtworkOpen(false); artworkOpenRef.current = false; setPanel(undefined); }, [episode?.id]);
   if (!episode) return null;
   const openArtwork = () => { artworkOpenRef.current = true; setArtworkOpen(true); };
   const closeArtwork = () => { artworkOpenRef.current = false; setArtworkOpen(false); queueMicrotask(() => artworkButtonRef.current?.focus()); };
@@ -80,6 +84,12 @@ function ExpandedPlayer() {
   const progressMax = Math.max(player.duration, 1);
   const progressValue = Math.min(player.currentTime, progressMax);
   const progressStyle = { "--progress": `${(progressValue / progressMax) * 100}%` } as CSSProperties;
+  const togglePanel = (name: "notes" | "chapters") => setPanel((open) => open === name ? undefined : name);
+  const openPodcast = () => { closeExpanded(); void navigate(`/library/feeds/${episode.feedId}`); };
+  const markPlayed = async () => {
+    setMarkingPlayed(true);
+    try { await player.markPlayed(); } finally { setMarkingPlayed(false); }
+  };
   return (
     <div className="player-backdrop">
       <div aria-label={`Now playing ${episode.title}`} aria-modal="true" className="expanded-player" ref={dialogRef} role="dialog">
@@ -110,26 +120,32 @@ function ExpandedPlayer() {
           <button aria-label="Forward 15 seconds" className="player-transport" onClick={() => player.seekBy(15)} type="button"><PlayerIcon name="forward" /><span aria-hidden="true" className="player-skip-seconds">15</span></button>
           {chapters.length > 0 && <button aria-label="Next chapter" className="player-transport" disabled={nextStart === undefined} onClick={() => nextStart !== undefined && player.seekTo(nextStart)} type="button"><PlayerIcon name="nextChapter" /></button>}
         </div>
-        <div className="player-actions">
-          <label className="player-pill player-speed">
-            <span className="visually-hidden">Playback speed</span>
-            <PlayerIcon name="speed" />
-            <select value={player.playbackRate} onChange={(event) => void player.setPlaybackRate(Number(event.target.value))}>{PLAYBACK_RATES.map((rate) => <option key={rate} value={rate}>{rate}×</option>)}</select>
+        {/* One row of iOS-style tiles, like the Now Playing action bar in the iOS app. */}
+        <div aria-label="Player actions" className="episode-actions player-action-bar" role="group">
+          <label className="episode-action player-speed-tile">
+            <span aria-hidden="true" className="player-speed-value">{formatRate(player.playbackRate)}</span>
+            <span aria-hidden="true">Speed</span>
+            <select aria-label="Playback speed" value={player.playbackRate} onChange={(event) => void player.setPlaybackRate(Number(event.target.value))}>{PLAYBACK_RATES.map((rate) => <option key={rate} value={rate}>{formatRate(rate)}</option>)}</select>
           </label>
-          <button className="player-pill" onClick={() => void player.markPlayed()} type="button"><ActionIcon name="played" />Mark as played</button>
+          <ActionButton action={{ label: panel === "notes" ? "Hide show notes" : "Show notes", shortLabel: "Notes", icon: "notes", expanded: panel === "notes", onAction: () => togglePanel("notes") }} />
+          {chapters.length > 0 && <ActionButton action={{ label: `Chapters, ${chapters.length}`, shortLabel: "Chapters", icon: "chapters", expanded: panel === "chapters", onAction: () => togglePanel("chapters") }} />}
+          <ActionButton action={{ label: `All episodes of ${episode.podcastTitle}`, shortLabel: "Podcast", icon: "podcast", onAction: openPodcast }} />
+          <ActionButton action={{ label: "Mark as played", shortLabel: "Played", icon: "played", disabled: markingPlayed, onAction: () => void markPlayed() }} />
         </div>
         {(player.error || player.rateError) && <p className="form-error" role="alert">{player.rateError || player.error}</p>}
-        <div className="player-sections">
-          {chapters.length > 0 && <ChapterList chapters={chapters} currentIndex={currentIndex} onSelect={player.seekTo} />}
-          <details className="player-section"><summary>Show notes</summary><ShowNotes fallback={episode.description} html={episode.descriptionHtml} /></details>
-        </div>
+        {panel === "notes" && <section aria-label="Show notes" className="player-panel"><ShowNotes fallback={episode.description} html={episode.descriptionHtml} /></section>}
+        {panel === "chapters" && chapters.length > 0 && <ChapterList chapters={chapters} currentIndex={currentIndex} onSelect={player.seekTo} />}
         {artworkOpen && episode.imageUrl && <ArtworkViewer onClose={closeArtwork} src={episode.imageUrl} title={episode.title} />}
       </div>
     </div>
   );
 }
 
-type PlayerIconName = "close" | "play" | "pause" | "rewind" | "forward" | "previousChapter" | "nextChapter" | "speed";
+function formatRate(rate: number) {
+  return `${rate}×`;
+}
+
+type PlayerIconName = "close" | "play" | "pause" | "rewind" | "forward" | "previousChapter" | "nextChapter";
 
 /** Transport glyphs on a 24×24 grid in the current text color, after the SF Symbols the iOS player uses. */
 function PlayerIcon({ name }: { name: PlayerIconName }) {
@@ -142,7 +158,6 @@ function PlayerIcon({ name }: { name: PlayerIconName }) {
     forward: "M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 3.5v3.7h-3.7",
     previousChapter: "M5 5h2.5v14H5zM19 5.6v12.8c0 .8-.9 1.2-1.5.7L9.3 12.8c-.5-.4-.5-1.2 0-1.6l8.2-6.3c.6-.5 1.5-.1 1.5.7z",
     nextChapter: "M16.5 5H19v14h-2.5zM5 5.6v12.8c0 .8.9 1.2 1.5.7l8.2-6.3c.5-.4.5-1.2 0-1.6L6.5 4.9C5.9 4.4 5 4.8 5 5.6z",
-    speed: "M4.5 16a7.5 7.5 0 1 1 15 0M12 16l3.5-4.5",
   };
   return (
     <svg aria-hidden="true" className="player-icon" fill={filled ? "currentColor" : "none"} focusable="false" stroke={filled ? "none" : "currentColor"} strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" viewBox="0 0 24 24">
@@ -165,8 +180,7 @@ function ArtworkViewer({ onClose, src, title }: { onClose: () => void; src: stri
 
 function ChapterList({ chapters, currentIndex, onSelect }: { chapters: Chapter[]; currentIndex: number; onSelect: (seconds: number) => void }) {
   return (
-    <details className="player-section player-chapters">
-      <summary>Chapters ({chapters.length})</summary>
+    <section aria-label="Chapters" className="player-panel player-chapters">
       <ol className="chapter-list">
         {chapters.map((chapter, index) => {
           const link = safeChapterLink(chapter.url);
@@ -188,6 +202,6 @@ function ChapterList({ chapters, currentIndex, onSelect }: { chapters: Chapter[]
           );
         })}
       </ol>
-    </details>
+    </section>
   );
 }

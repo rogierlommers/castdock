@@ -16,6 +16,8 @@ export interface EpisodeAction {
   disabled?: boolean;
   /** The primary action, filled with the accent color like the iOS app. */
   prominent?: boolean;
+  /** For a tile that shows or hides a section: whether that section is open. */
+  expanded?: boolean;
 }
 
 export function EpisodeRow({
@@ -90,10 +92,12 @@ export function EpisodeRow({
   );
 }
 
-function ActionButton({ action }: { action: EpisodeAction }) {
+/** One iOS-style action tile: an icon over a compact caption, named by the action's full label. */
+export function ActionButton({ action }: { action: EpisodeAction }) {
   const caption = action.shortLabel ?? action.label;
   return (
     <button
+      aria-expanded={action.expanded}
       aria-label={caption === action.label ? undefined : action.label}
       className={`episode-action${action.prominent ? " prominent" : ""}`}
       disabled={action.disabled}

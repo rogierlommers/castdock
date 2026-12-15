@@ -354,7 +354,7 @@ p {
 .player-progress::-moz-range-thumb { background: var(--fill); block-size: 14px; border: 0; border-radius: 50%; inline-size: 14px; }
 .player-progress:hover::-webkit-slider-thumb, .player-progress:active::-webkit-slider-thumb { transform: scale(1.3); }
 .player-times { color: var(--color-text-secondary); display: flex; font-size: .8rem; font-variant-numeric: tabular-nums; justify-content: space-between; margin-block-start: calc(var(--space-1) * -1); }
-.player-controls { align-items: center; display: flex; gap: clamp(var(--space-2), 5vw, var(--space-5)); justify-content: center; }
+.player-controls { align-items: center; display: flex; gap: clamp(var(--space-1), 3vw, var(--space-5)); justify-content: center; }
 .player-transport { align-items: center; background: transparent; border: 0; border-radius: 50%; color: var(--color-text); cursor: pointer; display: inline-flex; justify-content: center; min-block-size: 3.25rem; min-inline-size: 3.25rem; padding: 0; position: relative; }
 .player-transport:hover:not(:disabled) { background: var(--color-action-tile); }
 .player-transport .player-icon { block-size: 2.25rem; inline-size: 2.25rem; }
@@ -364,21 +364,16 @@ p {
 .player-play:hover { transform: scale(1.05); }
 .player-play:active { transform: scale(.95); }
 .player-play .player-icon { block-size: 2.25rem; inline-size: 2.25rem; }
-.player-actions { display: flex; gap: var(--space-2); justify-content: center; }
-.player-pill { align-items: center; background: var(--color-action-tile); border: 0; border-radius: 999px; color: var(--color-text); cursor: pointer; display: inline-flex; font-size: .9rem; font-weight: 600; gap: var(--space-2); padding: 0 var(--space-4); position: relative; }
-.player-pill:hover, .player-pill:focus-within { background: var(--color-action-tile-hover); }
-.player-pill .player-icon, .player-pill .action-icon { block-size: 1.15rem; color: var(--color-action); inline-size: 1.15rem; }
-.player-speed select { appearance: none; background: transparent; border: 0; color: inherit; cursor: pointer; field-sizing: content; font-variant-numeric: tabular-nums; font-weight: 600; min-inline-size: 2.5rem; padding: 0; }
-.player-speed select:focus-visible { outline: none; }
-.player-speed:has(select:focus-visible) { outline: 3px solid var(--color-focus); outline-offset: 3px; }
+.player-action-bar { justify-content: center; min-width: 0; }
+.player-speed-tile { position: relative; }
+.player-speed-tile .player-speed-value { font-size: 1rem; font-variant-numeric: tabular-nums; line-height: 20px; }
+/* The native select covers the whole tile, so a click or tap anywhere opens the rate menu. */
+.player-speed-tile select { appearance: none; background: transparent; border: 0; color: transparent; cursor: pointer; font: inherit; inset: 0; opacity: 0; position: absolute; }
+.player-speed-tile:hover { background: var(--color-action-tile-hover); }
+.player-speed-tile:has(select:focus-visible) { outline: 3px solid var(--color-focus); outline-offset: 2px; }
+.player-panel { border-block: 1px solid var(--color-border); padding-block: var(--space-2) var(--space-3); }
+.player-panel .chapter-list { margin-block-start: 0; }
 .player-current-chapter { font-size: .9rem; overflow-wrap: anywhere; }
-.player-sections { border-block-start: 1px solid var(--color-border); display: grid; }
-.player-section { border-block-end: 1px solid var(--color-border); }
-.player-section > summary { align-items: center; cursor: pointer; display: flex; font-weight: 600; justify-content: space-between; list-style: none; min-block-size: var(--control-min-size); }
-.player-section > summary::-webkit-details-marker { display: none; }
-.player-section > summary::after { border-block-end: 2px solid var(--color-text-secondary); border-inline-end: 2px solid var(--color-text-secondary); block-size: .5rem; content: ""; inline-size: .5rem; margin-inline-end: var(--space-2); transform: rotate(45deg); transition: transform var(--motion-fast) ease; }
-.player-section[open] > summary::after { transform: rotate(-135deg); }
-.player-section[open] { padding-block-end: var(--space-3); }
 .chapter-list { display: grid; gap: var(--space-1); list-style: none; margin: var(--space-2) 0 0; padding: 0; }
 .chapter-list li { align-items: center; display: flex; gap: var(--space-1); }
 .chapter-seek { align-items: center; background: transparent; border: 0; border-radius: var(--radius-small); color: inherit; cursor: pointer; display: flex; flex: 1; gap: var(--space-3); min-height: var(--control-min-size); min-width: 0; padding: var(--space-1) var(--space-2); text-align: start; }
@@ -618,10 +613,13 @@ p {
   }
 }
 
-/* The narrowest phones: give episode actions the section padding so six 44px tiles still fit on one row. */
+/* The narrowest phones: give episode actions the section padding so six 44px tiles still fit on one row, and fit the player's transport row. */
 @media (max-width: 359px) {
   .list-section { padding-inline: var(--space-2); }
   .episode-actions { gap: 2px; }
+  /* With chapter buttons the transport row holds five controls; keep them 44 px so it fits beside the player padding. */
+  .player-controls { gap: var(--space-1); }
+  .player-transport { min-inline-size: 2.75rem; }
 }
 
 .feed-error { background: color-mix(in srgb, var(--color-danger) 8%, var(--color-surface)); border: 1px solid color-mix(in srgb, var(--color-danger) 30%, transparent); border-radius: var(--radius-small); display: flex; gap: var(--space-3); margin-block-start: var(--space-3); padding: var(--space-3); }
