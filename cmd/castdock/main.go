@@ -62,7 +62,7 @@ func run() error {
 	case config.DiscoveryApple:
 		directory = discovery.NewApple()
 	}
-	discoveryService := discovery.NewService(directory, store, discovery.Options{Logger: logger})
+	discoveryService := discovery.NewService(directory, store, discovery.Options{Logger: logger, Previewer: fetcher})
 	webServer, err := server.New(store, feedService, logger, server.Options{
 		MaxOPMLBytes:   cfg.MaxOPMLBytes,
 		MaxOPMLFeeds:   cfg.MaxOPMLFeeds,

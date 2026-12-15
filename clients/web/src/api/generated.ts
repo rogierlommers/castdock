@@ -98,6 +98,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/discover/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview a show from its own feed
+         * @description Fetches and parses the feed with the same URL, redirect, private-network and size rules as subscribing, stores nothing, and caches the answer for an hour. Use it to show what a directory result is about before subscribing.
+         */
+        get: operations["previewDirectoryPodcast"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/history": {
         parameters: {
             query?: never;
@@ -681,6 +701,23 @@ export interface components {
         DirectoryPodcastList: {
             items: components["schemas"]["DirectoryPodcast"][];
         };
+        /** @description Read from the show's own feed. Text is plain (no markup). */
+        DirectoryPreview: {
+            title: string;
+            description: string;
+            /** Format: uri */
+            siteUrl?: string;
+            episodeCount: number;
+            /** Format: date-time */
+            lastPublished?: string;
+            latestEpisodes: {
+                title: string;
+                /** Format: date-time */
+                publishedAt?: string;
+                durationSeconds?: number;
+            }[];
+            subscribed: boolean;
+        };
         DirectoryCategory: {
             id: string;
             name: string;
@@ -1038,6 +1075,51 @@ export interface operations {
             };
             500: components["responses"]["InternalAPIError"];
             502: components["responses"]["DirectoryAPIError"];
+            503: components["responses"]["DiscoveryUnavailableAPIError"];
+        };
+    };
+    previewDirectoryPodcast: {
+        parameters: {
+            query: {
+                /** @description A feedUrl from a directory result */
+                url: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Show description and recent episodes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryPreview"];
+                };
+            };
+            400: components["responses"]["BadAPIRequest"];
+            401: components["responses"]["UnauthorizedAPIError"];
+            /** @description Previews are not available on this server (not_supported) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            500: components["responses"]["InternalAPIError"];
+            /** @description The show's feed could not be loaded (feed_unavailable) */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
             503: components["responses"]["DiscoveryUnavailableAPIError"];
         };
     };

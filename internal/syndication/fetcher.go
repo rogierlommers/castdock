@@ -223,3 +223,14 @@ func firstNonEmpty(values ...string) string {
 	}
 	return ""
 }
+
+// Preview fetches and parses a feed without storing anything, for showing
+// what a show is about before subscribing. The usual URL, redirect,
+// private-network and size rules apply.
+func (f *Fetcher) Preview(ctx context.Context, rawURL string) (podcast.ParsedFeed, error) {
+	result, err := f.Fetch(ctx, podcast.Feed{URL: rawURL})
+	if err != nil {
+		return podcast.ParsedFeed{}, err
+	}
+	return result.Feed, nil
+}

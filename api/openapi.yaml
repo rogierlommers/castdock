@@ -142,6 +142,45 @@ paths:
           $ref: "#/components/responses/DiscoveryUnavailableAPIError"
         "500":
           $ref: "#/components/responses/InternalAPIError"
+  /api/discover/preview:
+    get:
+      tags: [Discovery]
+      summary: Preview a show from its own feed
+      description: Fetches and parses the feed with the same URL, redirect, private-network and size rules as subscribing, stores nothing, and caches the answer for an hour. Use it to show what a directory result is about before subscribing.
+      operationId: previewDirectoryPodcast
+      parameters:
+        - name: url
+          in: query
+          required: true
+          description: A feedUrl from a directory result
+          schema: {type: string, format: uri}
+      responses:
+        "200":
+          description: Show description and recent episodes
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DirectoryPreview"
+        "400":
+          $ref: "#/components/responses/BadAPIRequest"
+        "401":
+          $ref: "#/components/responses/UnauthorizedAPIError"
+        "404":
+          description: Previews are not available on this server (not_supported)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "502":
+          description: The show's feed could not be loaded (feed_unavailable)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "503":
+          $ref: "#/components/responses/DiscoveryUnavailableAPIError"
+        "500":
+          $ref: "#/components/responses/InternalAPIError"
   /api/history:
     get:
       tags: [History]
@@ -1093,6 +1132,29 @@ components:
           maxItems: 50
           items:
             $ref: "#/components/schemas/DirectoryPodcast"
+    DirectoryPreview:
+      type: object
+      description: Read from the show's own feed. Text is plain (no markup).
+      required: [title, description, episodeCount, latestEpisodes, subscribed]
+      additionalProperties: false
+      properties:
+        title: {type: string}
+        description: {type: string, maxLength: 1500}
+        siteUrl: {type: string, format: uri}
+        episodeCount: {type: integer, minimum: 0}
+        lastPublished: {type: string, format: date-time}
+        latestEpisodes:
+          type: array
+          maxItems: 3
+          items:
+            type: object
+            required: [title]
+            additionalProperties: false
+            properties:
+              title: {type: string}
+              publishedAt: {type: string, format: date-time}
+              durationSeconds: {type: integer, minimum: 1}
+        subscribed: {type: boolean}
     DirectoryCategory:
       type: object
       required: [id, name]
