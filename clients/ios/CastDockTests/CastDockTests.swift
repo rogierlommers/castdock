@@ -1332,6 +1332,130 @@ final class CastDockTests: XCTestCase {
         XCTAssertTrue(upload.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("multipart/form-data; boundary=") == true)
     }
 
+    // MARK: Discover
+
+    private func directoryPodcastJSON(_ title: String, subscribed: Bool = false) -> String {
+        let slug = title.lowercased().replacingOccurrences(of: " ", with: "-")
+        return #"{"title":"\#(title)","author":"\#(title) Host","feedUrl":"https://\#(slug).example/feed","artworkUrl":"https://\#(slug).example/art.jpg","description":"About \#(title)","categories":["News"],"episodeCount":42,"lastUpdated":"2026-12-14T06:00:00Z","subscribed":\#(subscribed)}"#
+    }
+
+    func testDiscoveryRequestsSendOnlyGivenFiltersAndDecodeTheSharedContract() async throws {
+        let requests = OSAllocatedUnfairLock(initialState: [URLRequest]())
+        let podcast = directoryPodcastJSON("Deep Dive")
+        TestURLProtocol.requestHandler = { request in
+            requests.withLock { $0.append(request) }
+            let (status, body): (Int, String) = switch request.url?.path ?? "" {
+            case "/api/discover": (200, #"{"enabled":true,"provider":"Apple","capabilities":{"search":true,"trending":true,"categories":false,"countryFilter":true,"languageFilter":false}}"#)
+            case "/api/discover/search", "/api/discover/trending": (200, #"{"items":[\#(podcast),{"title":"","author":"","feedUrl":"https://bare.example/rss","artworkUrl":"javascript:alert(1)","description":"","categories":[],"subscribed":true}]}"#)
+            case "/api/discover/preview": (200, #"{"title":"Deep Dive","description":"Oceans.","siteUrl":"https://deep-dive.example","episodeCount":120,"lastPublished":"2026-12-14T06:00:00Z","latestEpisodes":[{"title":"Coral","publishedAt":"2026-12-14T06:00:00Z","durationSeconds":2700},{"title":"Bonus"}],"subscribed":false}"#)
+            default: (503, #"{"error":{"code":"directory_unavailable","message":"The podcast directory is busy."}}"#)
+            }
+            return (HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+        }
+        defer { TestURLProtocol.requestHandler = nil }
+
+        let client = try makeClient()
+        let info = try await client.discoveryInfo()
+        XCTAssertEqual(info.provider, "Apple")
+        XCTAssertTrue(info.capabilities.countryFilter)
+        let results = try await client.searchDirectory("C++ & more", country: "nl")
+        _ = try await client.trendingPodcasts(language: "en")
+        _ = try await client.trendingPodcasts()
+        let preview = try await client.previewPodcast(feedURL: "https://deep-dive.example/feed?a=1&b=2")
+
+        let sent = requests.withLock { $0 }
+        XCTAssertEqual(sent[1].url?.query(percentEncoded: true), "country=nl&q=C%2B%2B%20%26%20more")
+        XCTAssertEqual(sent[2].url?.query(percentEncoded: true), "lang=en")
+        XCTAssertNil(sent[3].url?.query(percentEncoded: true), "Empty filters are left out")
+        XCTAssertEqual(sent[4].url?.query(percentEncoded: true), "url=https://deep-dive.example/feed?a%3D1%26b%3D2")
+        XCTAssertEqual(sent[4].url?.path, "/api/discover/preview")
+
+        XCTAssertEqual(results.count, 2)
+        XCTAssertEqual(results[0].author, "Deep Dive Host")
+        XCTAssertEqual(results[0].artworkURL?.absoluteString, "https://deep-dive.example/art.jpg")
+        XCTAssertNotNil(results[0].lastUpdatedDate)
+        XCTAssertEqual(results[1].displayTitle, "bare.example", "Untitled results fall back to the feed host")
+        XCTAssertNil(results[1].artworkURL, "Only HTTP(S) artwork is loaded")
+        XCTAssertNil(results[1].factsText)
+        XCTAssertTrue(results[1].subscribed)
+
+        XCTAssertEqual(preview.siteURL?.host(), "deep-dive.example")
+        XCTAssertEqual(preview.latestEpisodes.count, 2)
+        XCTAssertTrue(preview.latestEpisodes[0].detailText.hasSuffix("45 min"), preview.latestEpisodes[0].detailText)
+        XCTAssertEqual(preview.latestEpisodes[1].detailText, "")
+
+    }
+
+    func testDirectoryFactsAndURLSafety() {
+        XCTAssertEqual(DirectoryPodcast.facts(episodeCount: 1, latest: nil), "1 episode")
+        XCTAssertEqual(DirectoryPodcast.facts(episodeCount: 42, latest: nil), "42 episodes")
+        XCTAssertNil(DirectoryPodcast.facts(episodeCount: nil, latest: nil))
+        let facts = DirectoryPodcast.facts(episodeCount: 3, latest: Date(timeIntervalSinceNow: -3 * 86_400))
+        XCTAssertTrue(facts?.hasPrefix("3 episodes · latest ") == true, facts ?? "nil")
+        XCTAssertNil(DirectoryPodcast.safeURL("ftp://example.com/a.jpg"))
+        XCTAssertNil(DirectoryPodcast.safeURL("/relative.jpg"))
+        XCTAssertNotNil(DirectoryPodcast.safeURL("HTTPS://example.com/a.jpg"))
+    }
+
+    @MainActor
+    func testDiscoverHonorsOnlyTheDirectoryFilterRemembersItAndSubscribesInPlace() async throws {
+        let defaults = UserDefaults(suiteName: "discover-\(UUID().uuidString)")!
+        defaults.set("de", forKey: DiscoverModel.countryKey)
+        defaults.set("nl", forKey: DiscoverModel.languageKey)
+        let requests = OSAllocatedUnfairLock(initialState: [String]())
+        let deepDive = directoryPodcastJSON("Deep Dive")
+        let failSearch = OSAllocatedUnfairLock(initialState: true)
+        TestURLProtocol.requestHandler = { request in
+            let path = request.url?.path ?? ""
+            requests.withLock { $0.append("\(request.httpMethod ?? "GET") \(path)\(request.url?.query.map { "?\($0)" } ?? "")") }
+            let (status, body): (Int, String) = switch path {
+            case "/api/discover": (200, #"{"enabled":true,"provider":"Apple","capabilities":{"search":true,"trending":true,"categories":false,"countryFilter":true,"languageFilter":false}}"#)
+            case "/api/discover/trending": (200, #"{"items":[\#(deepDive)]}"#)
+            case "/api/discover/search":
+                failSearch.withLock { $0 }
+                    ? (503, #"{"error":{"code":"directory_unavailable","message":"The podcast directory is busy."}}"#)
+                    : (200, #"{"items":[\#(deepDive)]}"#)
+            case "/api/feeds": (201, #"{"outcome":"created","feed":{"id":9,"url":"https://deep-dive.example/feed","title":"Deep Dive","description":"","episodeCount":3}}"#)
+            default: (500, "")
+            }
+            return (HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+        }
+        defer { TestURLProtocol.requestHandler = nil }
+
+        let model = AppModel(configuration: try carPlayConfiguration(), client: try makeClient(), player: PlayerController(player: StubAVPlayer()))
+        let discover = DiscoverModel(defaults: defaults)
+        XCTAssertEqual(discover.country, "de", "The remembered country is restored")
+        await discover.loadIfNeeded(using: model)
+        XCTAssertEqual(discover.trending.value?.map(\.title), ["Deep Dive"])
+
+        await discover.search("x")
+        XCTAssertEqual(discover.results, .idle, "One character is too short to search")
+        await discover.search("  deep   dive ")
+        XCTAssertEqual(discover.term, "deep dive")
+        XCTAssertEqual(discover.results, .failed("The podcast directory is busy."))
+        failSearch.withLock { $0 = false }
+        await discover.search("deep dive")
+        let podcast = try XCTUnwrap(discover.results.value?.first)
+        XCTAssertFalse(discover.isSubscribed(podcast))
+
+        let banner = await discover.subscribe(podcast)
+        XCTAssertEqual(banner, Banner(text: "Subscribed to Deep Dive.", style: .success))
+        XCTAssertTrue(discover.isSubscribed(podcast))
+        XCTAssertFalse(discover.isSubscribing(podcast))
+
+        // A model that has not loaded yet only stores the choice; it starts no requests.
+        let unloaded = DiscoverModel(defaults: defaults)
+        unloaded.country = ""
+        XCTAssertNil(defaults.string(forKey: DiscoverModel.countryKey), "Any country forgets the choice")
+
+        let sent = requests.withLock { $0 }
+        XCTAssertEqual(sent.first, "GET /api/discover")
+        XCTAssertTrue(sent.contains("GET /api/discover/trending?country=de"), "\(sent)")
+        XCTAssertTrue(sent.contains("GET /api/discover/search?country=de&q=deep%20dive"), "Apple gets the country but never the language: \(sent)")
+        XCTAssertFalse(sent.contains { $0.contains("lang=") })
+        XCTAssertTrue(sent.contains("POST /api/feeds"))
+    }
+
     func testSystemAndHistoryDecodeTheSharedContract() throws {
         let system = #"{"runtime":{"applicationVersion":"1.2.3","goVersion":"go1.26","startedAt":"2026-12-11T08:00:00Z","uptime":"1h0m0s"},"statistics":{"feedCount":3,"episodeCount":10,"inboxCount":1,"queuedCount":2,"archivedCount":7,"completedCount":4,"inProgressCount":1,"databaseBytes":4096},"networkEvents":[{"occurredAt":"2026-12-11T08:30:00Z","client":"ios","description":"Home","method":"GET","path":"/api/home","status":200}],"configuration":{"listenAddress":"0.0.0.0:8080","databasePath":"/data/castdock.db","refreshInterval":"1h0m0s","refreshConcurrency":4,"httpTimeout":"20s","maxFeedBytes":1,"maxOPMLBytes":2,"maxOPMLFeeds":500,"allowPrivateFeeds":false,"logLevel":"info","accessLogEnabled":false,"authenticationEnabled":true,"sessionTTL":"720h0m0s"}}"#
         let decoded = try JSONDecoder().decode(SystemInfo.self, from: Data(system.utf8))

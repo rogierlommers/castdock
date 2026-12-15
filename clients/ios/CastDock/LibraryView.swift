@@ -3,12 +3,14 @@ import SwiftUI
 enum LibrarySection: String, CaseIterable, Identifiable {
     case subscriptions
     case recent
+    case discover
 
     var id: String { rawValue }
     var title: String {
         switch self {
         case .subscriptions: "Subscriptions"
         case .recent: "Recent"
+        case .discover: "Discover"
         }
     }
 }
@@ -19,7 +21,8 @@ enum LibraryRoute: Hashable {
 }
 
 /// Library mirrors the web client: subscriptions with search across podcasts, episode titles and
-/// show notes (archived episodes included), recently published episodes, and OPML import/export. All lists are server-owned and re-fetched on return.
+/// show notes (archived episodes included), recently published episodes, Discover (the server's
+/// podcast directory), and OPML import/export. All lists are server-owned and re-fetched on return.
 struct LibraryView: View {
     @EnvironmentObject private var model: AppModel
     @SceneStorage("library.section") private var section: LibrarySection = .subscriptions
@@ -32,6 +35,8 @@ struct LibraryView: View {
     @State private var feedsError: String?
     @StateObject private var recent = PagedEpisodes()
     @StateObject private var episodeSearch = PagedEpisodes()
+    @StateObject private var discover = DiscoverModel()
+    @State private var discoverDetail: DirectoryPodcast?
 
     @State private var notesEpisode: Episode?
     @State private var routeAfterNotesDismissal: LibraryRoute?
@@ -68,6 +73,8 @@ struct LibraryView: View {
                     } footer: {
                         Text("Newest episodes across all subscriptions.")
                     }
+                case .discover:
+                    DiscoverSections(discover: discover, showDetails: { discoverDetail = $0 }, subscribe: subscribeFromDirectory)
                 }
             }
             .navigationTitle("Library")
@@ -106,6 +113,9 @@ struct LibraryView: View {
                     routeAfterNotesDismissal = .subscription(SubscriptionRoute(feedID: episode.feedId, title: episode.podcastTitle))
                     notesEpisode = nil
                 }
+            }
+            .sheet(item: $discoverDetail) { podcast in
+                DirectoryDetailSheet(discover: discover, podcast: podcast) { subscribeFromDirectory(podcast) }
             }
             .alert("Add Podcast", isPresented: $showsAddPodcast) {
                 TextField("https://example.com/feed.xml", text: $newFeedURL)
@@ -271,6 +281,8 @@ struct LibraryView: View {
             await episodeSearch.reload()
         case .recent:
             break
+        case .discover:
+            await discover.search(committedSearch)
         }
     }
 
@@ -286,6 +298,8 @@ struct LibraryView: View {
                 }
                 await recent.reload()
             }
+        case .discover:
+            await discover.loadIfNeeded(using: model)
         }
     }
 
@@ -296,6 +310,8 @@ struct LibraryView: View {
             if episodeSearch.hasLoaded { await episodeSearch.reload() }
         case .recent:
             if recent.hasLoaded { await recent.reload() } else { await loadVisibleSectionIfNeeded() }
+        case .discover:
+            await discover.loadIfNeeded(using: model)
         }
     }
 
@@ -335,6 +351,15 @@ struct LibraryView: View {
         }
     }
 
+    /// Subscribes to a directory result in place: the row turns into a checkmark and Subscriptions reloads.
+    private func subscribeFromDirectory(_ podcast: DirectoryPodcast) {
+        Task {
+            banner = Banner(text: "Subscribing to \(podcast.displayTitle)…", style: .progress)
+            banner = await discover.subscribe(podcast)
+            await loadFeeds()
+        }
+    }
+
     private func unsubscribe(_ target: UnsubscribeTarget) async {
         isWorking = true
         defer { isWorking = false }
@@ -365,7 +390,8 @@ struct LibraryView: View {
     }
 }
 
-/// Search applies to Subscriptions (podcasts, episode titles and show notes); Recent has none, as on the web.
+/// Search applies to Subscriptions (podcasts, episode titles and show notes) and Discover (the
+/// podcast directory); Recent has none, as on the web.
 private struct LibrarySearch: ViewModifier {
     let section: LibrarySection
     @Binding var text: String
@@ -374,6 +400,8 @@ private struct LibrarySearch: ViewModifier {
         switch section {
         case .subscriptions:
             content.searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "Podcasts, episode titles and show notes")
+        case .discover:
+            content.searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search podcasts by name or host")
         case .recent:
             content
         }
