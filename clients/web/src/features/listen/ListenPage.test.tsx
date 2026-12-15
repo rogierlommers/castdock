@@ -47,6 +47,21 @@ describe("ListenPage", () => {
     expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
   });
 
+  it("shows each Inbox and Up Next episode's release date under its show title", async () => {
+    const published = (episode: Episode, publishedAt?: string): Episode => ({ ...episode, publishedAt });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({
+      inbox: [published(makeEpisode(1), "2026-11-20T08:00:00Z"), makeEpisode(4)],
+      upNext: [published(makeEpisode(2, "queued", 1), "2026-10-03T08:00:00Z")],
+    })));
+    renderListen();
+    const inboxRow = (await screen.findByText("Episode 1")).closest("button")!;
+    const copy = Array.from(inboxRow.querySelector(".episode-copy")!.children).map((child) => child.textContent);
+    expect(copy.indexOf(`Released: ${new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" }).format(new Date("2026-11-20T08:00:00Z"))}`)).toBe(copy.indexOf("Podcast") + 1);
+    expect(within(inboxRow).getByText(/Released:/)).toHaveClass("episode-time");
+    expect(within(screen.getByText("Episode 2").closest("button")!).getByText(/Released:/)).toBeInTheDocument();
+    expect(within(screen.getByText("Episode 4").closest("button")!).queryByText(/Released:/)).not.toBeInTheDocument();
+  });
+
   it("queues at top with one transactional placement request, and refetches authoritative home", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(json(home))

@@ -157,7 +157,7 @@ struct ExpandableEpisodeRow: View {
                 withAnimation(.snappy) { isExpanded.toggle() }
             } label: {
                 HStack {
-                    EpisodeRow(episode: episode, artworkURL: artworkURL)
+                    EpisodeRow(episode: episode, artworkURL: artworkURL, showsReleaseDate: true)
                     Spacer(minLength: 8)
                     Image(systemName: "chevron.down")
                         .font(.footnote.weight(.semibold))

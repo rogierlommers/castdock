@@ -7,6 +7,8 @@ struct EpisodeRow: View {
 
     let episode: Episode
     let artworkURL: URL?
+    /// Shows the publisher's release date under the show title, as Listen's Inbox and Up Next do.
+    var showsReleaseDate = false
 
     var body: some View {
         HStack(spacing: Self.rowSpacing) {
@@ -14,6 +16,11 @@ struct EpisodeRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(episode.title).font(.headline).lineLimit(2)
                 Text(episode.podcastTitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                if showsReleaseDate, let publishedDate = episode.publishedDate {
+                    Text("Released: \(publishedDate.formatted(date: .abbreviated, time: .omitted))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 if let playTimeLeft = episode.playTimeLeft {
                     Text("Play time left: \(playTimeLeft)")
                         .font(.caption)

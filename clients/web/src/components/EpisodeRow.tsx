@@ -27,6 +27,7 @@ export function EpisodeRow({
   showStatus = false,
   supplemental,
   incompleteLabel = "Unplayed",
+  showReleaseDate = false,
 }: {
   episode: Episode;
   actions: EpisodeAction[];
@@ -38,6 +39,8 @@ export function EpisodeRow({
   showStatus?: boolean;
   supplemental?: ReactNode;
   incompleteLabel?: string;
+  /** Shows the publisher's release date under the show title, as Listen's Inbox and Up Next do. */
+  showReleaseDate?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [notesVisible, setNotesVisible] = useState(false);
@@ -60,6 +63,7 @@ export function EpisodeRow({
         <span className="episode-copy">
           <strong>{episode.title}</strong>
           <span className="secondary-text">{episode.podcastTitle}</span>
+          {showReleaseDate && episode.publishedAt && <span className="episode-time">Released: <time dateTime={episode.publishedAt}>{formatDate(episode.publishedAt)}</time></span>}
           {showStatus && <span className="episode-statuses"><span className="state-badge">{episode.state}</span><span className={`state-badge${episode.completed ? " played" : ""}`}>{episode.completed ? "Played" : incompleteLabel}</span>{episode.publishedAt && <span className="secondary-text">{formatDate(episode.publishedAt)}</span>}</span>}
           {supplemental}
           {timeLeft && <span className="episode-time">Play time left: {timeLeft}</span>}
