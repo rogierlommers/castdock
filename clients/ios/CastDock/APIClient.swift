@@ -157,6 +157,32 @@ actor APIClient {
         return try decoder.decode(SubscribeResult.self, from: data)
     }
 
+    // MARK: Discovery
+
+    func discoveryInfo() async throws -> DiscoveryInfo {
+        try await decoded(path: "/api/discover")
+    }
+
+    /// Searches the server's podcast directory. Empty filters are left out; the server ignores ones its directory does not honor.
+    func searchDirectory(_ term: String, country: String = "", language: String = "") async throws -> [DirectoryPodcast] {
+        let list: DirectoryPodcastList = try await decoded(path: "/api/discover/search", query: Self.discoveryQuery(["q": term, "country": country, "lang": language]))
+        return list.items
+    }
+
+    func trendingPodcasts(country: String = "", language: String = "") async throws -> [DirectoryPodcast] {
+        let list: DirectoryPodcastList = try await decoded(path: "/api/discover/trending", query: Self.discoveryQuery(["country": country, "lang": language]))
+        return list.items
+    }
+
+    /// Reads a show's own feed through the server (same safety rules as subscribing; nothing is stored).
+    func previewPodcast(feedURL: String) async throws -> DirectoryPreview {
+        try await decoded(path: "/api/discover/preview", query: ["url": feedURL])
+    }
+
+    private static func discoveryQuery(_ values: [String: String]) -> [String: String] {
+        values.filter { !$0.value.isEmpty }
+    }
+
     func refreshAllFeeds() async throws -> Bool {
         let (data, response) = try await authenticatedRequest(path: "/api/feeds/refresh", method: "POST", body: Data())
         try Self.ensure(response, data: data, accepts: [202])

@@ -332,3 +332,89 @@ enum APIDate {
             ?? (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(value))
     }
 }
+
+// MARK: Discovery
+
+/// Which podcast directory the server uses, and which filters it honors.
+struct DiscoveryInfo: Decodable, Equatable {
+    struct Capabilities: Decodable, Equatable {
+        let search: Bool
+        let trending: Bool
+        let categories: Bool
+        let countryFilter: Bool
+        let languageFilter: Bool
+    }
+
+    let enabled: Bool
+    let provider: String?
+    let capabilities: Capabilities
+}
+
+/// An untrusted directory suggestion: plain text and server-validated HTTP(S) URLs.
+struct DirectoryPodcast: Decodable, Identifiable, Equatable {
+    let title: String
+    let author: String
+    let feedUrl: String
+    let artworkUrl: String?
+    let description: String
+    let language: String?
+    let categories: [String]
+    let episodeCount: Int?
+    let lastUpdated: String?
+    let subscribed: Bool
+
+    var id: String { feedUrl }
+    var displayTitle: String { title.isEmpty ? (URL(string: feedUrl)?.host() ?? feedUrl) : title }
+    var artworkURL: URL? { DirectoryPodcast.safeURL(artworkUrl) }
+    var lastUpdatedDate: Date? { APIDate.parse(lastUpdated) }
+
+    /// "42 episodes · latest 3 days ago", or nil when the directory has neither.
+    var factsText: String? { DirectoryPodcast.facts(episodeCount: episodeCount, latest: lastUpdatedDate) }
+
+    static func facts(episodeCount: Int?, latest: Date?, now: Date = .now) -> String? {
+        var parts: [String] = []
+        if let episodeCount, episodeCount > 0 { parts.append("\(episodeCount) \(episodeCount == 1 ? "episode" : "episodes")") }
+        if let latest { parts.append("latest \(latest.formatted(.relative(presentation: .named)))") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// Only absolute HTTP(S) URLs from the directory are ever loaded or opened.
+    static func safeURL(_ value: String?) -> URL? {
+        guard let value, let url = URL(string: value), let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http", url.host() != nil else { return nil }
+        return url
+    }
+}
+
+struct DirectoryPodcastList: Decodable {
+    let items: [DirectoryPodcast]
+}
+
+/// A summary read from a show's own feed for the details sheet. Nothing is stored server-side.
+struct DirectoryPreview: Decodable, Equatable {
+    struct Episode: Decodable, Equatable {
+        let title: String
+        let publishedAt: String?
+        let durationSeconds: Int?
+
+        var detailText: String {
+            var parts: [String] = []
+            if let date = APIDate.parse(publishedAt) { parts.append(date.formatted(date: .abbreviated, time: .omitted)) }
+            if let durationSeconds, durationSeconds > 0 {
+                parts.append(Duration.seconds(max(durationSeconds, 60)).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated)))
+            }
+            return parts.joined(separator: " · ")
+        }
+    }
+
+    let title: String
+    let description: String
+    let siteUrl: String?
+    let episodeCount: Int
+    let lastPublished: String?
+    let latestEpisodes: [Episode]
+    let subscribed: Bool
+
+    var siteURL: URL? { DirectoryPodcast.safeURL(siteUrl) }
+    var lastPublishedDate: Date? { APIDate.parse(lastPublished) }
+}
