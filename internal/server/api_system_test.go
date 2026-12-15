@@ -242,6 +242,54 @@ func TestAPINetworkEventStreamSendsSnapshotsAndStopsOnCancellation(t *testing.T)
 	}
 }
 
+func TestAPINetworkEventStreamEndsOnGracefulShutdown(t *testing.T) {
+	server := newTestServer(t, &fakeRepository{})
+	listener := httptest.NewUnstartedServer(server.Handler())
+	listener.Config.RegisterOnShutdown(server.CloseStreams)
+	listener.Start()
+	t.Cleanup(listener.Close)
+
+	response, err := listener.Client().Get(listener.URL + "/api/system/network-events/stream")
+	if err != nil {
+		t.Fatalf("open stream: %v", err)
+	}
+	defer response.Body.Close()
+	firstEvent := make([]byte, len("event: network-events"))
+	if _, err := io.ReadFull(response.Body, firstEvent); err != nil || string(firstEvent) != "event: network-events" {
+		t.Fatalf("first event=%q err=%v", firstEvent, err)
+	}
+	bodyClosed := make(chan error, 1)
+	go func() {
+		_, err := io.Copy(io.Discard, response.Body)
+		bodyClosed <- err
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	started := time.Now()
+	if err := listener.Config.Shutdown(ctx); err != nil {
+		t.Fatalf("Shutdown() error=%v after %s", err, time.Since(started))
+	}
+	select {
+	case err := <-bodyClosed:
+		if err != nil {
+			t.Fatalf("stream did not end cleanly: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("stream still open after shutdown")
+	}
+
+	// A stream that arrives after shutdown began sends its snapshot and ends.
+	late := newSynchronizedStreamRecorder()
+	done := make(chan struct{})
+	go func() {
+		server.Handler().ServeHTTP(late, httptest.NewRequest(http.MethodGet, "http://castdock.test/api/system/network-events/stream", nil))
+		close(done)
+	}()
+	waitForStreamDone(t, done)
+	server.CloseStreams()
+}
+
 func TestAPINetworkEventStreamKeepsAuthenticationDisabledConnectionOpen(t *testing.T) {
 	previous := networkEventKeepaliveInterval
 	networkEventKeepaliveInterval = 5 * time.Millisecond
