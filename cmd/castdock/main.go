@@ -122,6 +122,7 @@ func run() error {
 		WriteTimeout:      2 * time.Minute,
 		IdleTimeout:       2 * time.Minute,
 	}
+	httpServer.RegisterOnShutdown(webServer.CloseStreams)
 	serverErrors := make(chan error, 1)
 	go func() {
 		logger.Info("CastDock listening", "address", cfg.ListenAddr)

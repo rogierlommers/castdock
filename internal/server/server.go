@@ -13,6 +13,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	apidocs "github.com/rlommers/castdock/api"
@@ -104,6 +105,10 @@ type Server struct {
 	traffic        *traffic.Meter
 	requests       requestCounters
 	handler        http.Handler
+	// streamsClosed ends long-lived streams on graceful shutdown, because
+	// http.Server.Shutdown waits for active handlers but never cancels them.
+	streamsClosed    chan struct{}
+	closeStreamsOnce sync.Once
 }
 
 func New(repository Repository, service *syndication.Service, logger *slog.Logger, options Options) (*Server, error) {
@@ -125,6 +130,7 @@ func New(repository Repository, service *syndication.Service, logger *slog.Logge
 		maxOPMLBytes:  options.MaxOPMLBytes, maxOPMLFeeds: options.MaxOPMLFeeds, accessLog: options.AccessLog,
 		systemConfig: systemConfig, authentication: authentication, chapters: options.Chapters,
 		discovery: options.Discovery, traffic: options.Traffic,
+		streamsClosed: make(chan struct{}),
 	}
 	if server.traffic == nil {
 		server.traffic = traffic.NewMeter(nil, logger)
@@ -140,6 +146,13 @@ func New(repository Repository, service *syndication.Service, logger *slog.Logge
 }
 
 func (s *Server) Handler() http.Handler { return s.handler }
+
+// CloseStreams ends open event streams so a graceful shutdown need not wait
+// for clients to disconnect; streams opened afterwards end at once. Register
+// it with http.Server.RegisterOnShutdown. It is safe to call more than once.
+func (s *Server) CloseStreams() {
+	s.closeStreamsOnce.Do(func() { close(s.streamsClosed) })
+}
 
 func (s *Server) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -603,6 +616,8 @@ func (s *Server) networkEventsStream(w http.ResponseWriter, r *http.Request) {
 	for {
 		select {
 		case <-r.Context().Done():
+			return
+		case <-s.streamsClosed:
 			return
 		case <-updates:
 			if !s.networkEventStreamSessionValid(r) {
