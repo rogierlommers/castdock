@@ -16,6 +16,17 @@ export type SubscribeResult = components["schemas"]["SubscribeFeedResult"];
 export const feedPath = (id: number, suffix = "") => `/api/feeds/${id}${suffix}` as APIPath;
 export const episodePath = (id: number, suffix: string) => `/api/episodes/${id}/${suffix}` as APIPath;
 
+/**
+ * Deletes a subscription on the server, then stops a loaded episode of it (its
+ * rows are gone, so it can no longer save progress) and drops its cached page.
+ * Rejects without side effects when the server refuses.
+ */
+export async function removeSubscription(feedId: number, queryClient: QueryClient, player: Pick<ReturnType<typeof usePlayer>, "episode" | "stop">) {
+  await apiRequest<void>(feedPath(feedId), { method: "DELETE" });
+  if (player.episode?.feedId === feedId) player.stop();
+  queryClient.removeQueries({ queryKey: ["feed", feedId] });
+}
+
 export function errorMessage(error: unknown, fallback: string) {
   return error instanceof APIClientError ? error.message : fallback;
 }

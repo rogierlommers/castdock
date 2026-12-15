@@ -212,6 +212,14 @@ p {
 .feed-card-url { color: var(--color-text-secondary); font-size: .8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .feed-card-state { font-size: .85rem; }
 .feed-card.pending .artwork-placeholder { opacity: .6; }
+.feed-tile { display: grid; min-width: 0; position: relative; }
+.feed-tile .feed-card { padding-inline-end: calc(var(--control-min-size) + var(--space-1)); }
+.feed-card-delete { align-items: center; background: transparent; border: 0; border-radius: var(--radius-small); color: var(--color-text-secondary); cursor: pointer; display: flex; height: var(--control-min-size); inset-block-start: var(--space-1); inset-inline-end: var(--space-1); justify-content: center; opacity: .55; padding: 0; position: absolute; width: var(--control-min-size); }
+.feed-card-delete:hover, .feed-card-delete:focus-visible { background: var(--color-danger-surface); color: var(--color-danger); opacity: 1; }
+.feed-tile:hover .feed-card-delete { opacity: 1; }
+.feed-card-confirm { align-content: center; align-items: stretch; display: grid; gap: var(--space-3); }
+.feed-card-confirm p { margin: 0; }
+.feed-card-confirm .secondary-text { display: block; font-size: .85rem; margin-block-start: var(--space-1); }
 .feed-dates { color: var(--color-text-secondary); font-size: .8rem; }
 .podcast-header { align-items: start; background: var(--color-surface); border-radius: var(--radius-medium); display: grid; gap: var(--space-4); grid-template-columns: minmax(7rem, 12rem) minmax(0, 1fr); padding: var(--space-4); }
 .podcast-header > img, .feed-artwork { border-radius: var(--radius-medium); height: auto; max-width: 12rem; object-fit: cover; width: 100%; }

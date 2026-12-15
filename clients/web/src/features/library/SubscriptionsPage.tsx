@@ -1,12 +1,14 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
 
 import { apiRequest } from "../../api/client";
+import { ActionIcon } from "../../components/ActionIcon";
 import { Button } from "../../components/Control";
 import { formatDate } from "../../lib/formatters";
+import { usePlayer } from "../../player/PlayerProvider";
 import { plural } from "./ImportExportPage";
-import { type EpisodePage, errorMessage, type FeedPage, LibraryEpisodeList, MutationStatus, Pagination, refreshLibraryQueries, safeHTTPURL, type SubscribeResult, usePageParameter } from "./library";
+import { type EpisodePage, errorMessage, type FeedPage, LibraryEpisodeList, MutationStatus, Pagination, refreshLibraryQueries, removeSubscription, safeHTTPURL, type SubscribeResult, usePageParameter } from "./library";
 import { useOPMLImport } from "./opmlImport";
 
 const searchDebounceMilliseconds = 250;
@@ -135,7 +137,7 @@ export function SubscriptionsPage() {
           </div>
           {term
             ? <SearchResults feeds={items} importRunning={importRunning} setStatus={setStatus} term={term} />
-            : <div className="feed-grid">{sortedItems.map((feed) => <FeedCard feed={feed} importRunning={importRunning} key={feed.id} />)}</div>}
+            : <div className="feed-grid">{sortedItems.map((feed) => <FeedCard feed={feed} importRunning={importRunning} key={feed.id} setStatus={setStatus} />)}</div>}
         </>)}
     </div>
   );
@@ -161,7 +163,7 @@ function SearchResults({ term, feeds, importRunning, setStatus }: { term: string
       <section aria-labelledby="subscription-results-heading" className="list-section search-results">
         <h2 id="subscription-results-heading">Subscriptions <span className="secondary-text">{matchingFeeds.length}</span></h2>
         {matchingFeeds.length > 0
-          ? <div className="feed-grid">{matchingFeeds.map((feed) => <FeedCard feed={feed} importRunning={importRunning} key={feed.id} />)}</div>
+          ? <div className="feed-grid">{matchingFeeds.map((feed) => <FeedCard feed={feed} importRunning={importRunning} key={feed.id} setStatus={setStatus} />)}</div>
           : <p className="secondary-text">No subscriptions match “{term}”.</p>}
       </section>
       <section aria-busy={episodes.isFetching} aria-labelledby="episode-results-heading" className="list-section search-results">
@@ -180,27 +182,82 @@ function SearchResults({ term, feeds, importRunning, setStatus }: { term: string
 
 type Feed = FeedPage["items"][number];
 
-function FeedCard({ feed, importRunning }: { feed: Feed; importRunning: boolean }) {
+function FeedCard({ feed, importRunning, setStatus }: { feed: Feed; importRunning: boolean; setStatus: Dispatch<SetStateAction<string>> }) {
+  const queryClient = useQueryClient();
+  const player = usePlayer();
+  const [confirming, setConfirming] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const deleteButton = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
+  const confirmTextId = useId();
   const fetched = Boolean(feed.lastSuccess);
   const title = feedTitle(feed);
+
+  useEffect(() => {
+    if (confirming || !restoreFocus.current) return;
+    restoreFocus.current = false;
+    deleteButton.current?.focus();
+  }, [confirming]);
+
+  function cancel() {
+    restoreFocus.current = true;
+    setConfirming(false);
+  }
+
+  async function unsubscribe() {
+    setRemoving(true);
+    setStatus(`Unsubscribing from ${title}…`);
+    try {
+      await removeSubscription(feed.id, queryClient, player);
+    } catch (error) {
+      setRemoving(false);
+      setStatus(errorMessage(error, "The subscription could not be removed."));
+      return;
+    }
+    // Drop the tile at once; the refresh below confirms the server's list.
+    queryClient.setQueryData<FeedPage>(["feeds"], (page) => page && { ...page, items: page.items.filter((item) => item.id !== feed.id) });
+    setStatus(`Unsubscribed from ${title}.`);
+    // The focused tile is gone, so keep keyboard users anchored on the page.
+    document.getElementById("library-heading")?.focus();
+    try { await refreshLibraryQueries(queryClient); }
+    catch { /* The deletion is authoritative while queries retry later. */ }
+  }
+
+  if (confirming) {
+    return (
+      <div aria-labelledby={confirmTextId} className="feed-card feed-card-confirm" onKeyDown={(event) => { if (event.key === "Escape" && !removing) cancel(); }} role="group">
+        <p id={confirmTextId}><strong>Unsubscribe from {title}?</strong> <span className="secondary-text">Its episodes, playback progress, and chapters are deleted. This can’t be undone.</span></p>
+        <div className="episode-actions">
+          <Button className="danger-button" disabled={removing} onClick={() => void unsubscribe()} type="button">Yes, unsubscribe</Button>
+          <Button autoFocus className="secondary-button" disabled={removing} onClick={cancel} type="button">Cancel</Button>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <Link className={`feed-card${fetched ? "" : " pending"}`} to={`/library/feeds/${feed.id}`}>
-      {safeHTTPURL(feed.imageUrl) ? <img alt="" loading="lazy" src={feed.imageUrl} /> : <span aria-hidden="true" className="artwork-placeholder">⌁</span>}
-      <span className="feed-card-text">
-        <strong className="feed-card-title">{title}</strong>
-        {fetched
-          ? <>
-            <span className="secondary-text">{plural(feed.episodeCount, "episode")}</span>
-            <span className="feed-dates">Last scan: {formatDate(feed.lastChecked)} · Latest episode: {formatDate(feed.lastEpisodePublished)}</span>
-          </>
-          : <>
-            {!feed.title && <span className="feed-card-url">{feed.url}</span>}
-            {feed.lastError
-              ? <span className="feed-card-state form-error">First fetch failed</span>
-              : <span className="feed-card-state secondary-text">{importRunning ? "Fetching…" : "Waiting for first refresh"}</span>}
-          </>}
-      </span>
-    </Link>
+    <div className="feed-tile">
+      <Link className={`feed-card${fetched ? "" : " pending"}`} to={`/library/feeds/${feed.id}`}>
+        {safeHTTPURL(feed.imageUrl) ? <img alt="" loading="lazy" src={feed.imageUrl} /> : <span aria-hidden="true" className="artwork-placeholder">⌁</span>}
+        <span className="feed-card-text">
+          <strong className="feed-card-title">{title}</strong>
+          {fetched
+            ? <>
+              <span className="secondary-text">{plural(feed.episodeCount, "episode")}</span>
+              <span className="feed-dates">Last scan: {formatDate(feed.lastChecked)} · Latest episode: {formatDate(feed.lastEpisodePublished)}</span>
+            </>
+            : <>
+              {!feed.title && <span className="feed-card-url">{feed.url}</span>}
+              {feed.lastError
+                ? <span className="feed-card-state form-error">First fetch failed</span>
+                : <span className="feed-card-state secondary-text">{importRunning ? "Fetching…" : "Waiting for first refresh"}</span>}
+            </>}
+        </span>
+      </Link>
+      <button aria-label={`Unsubscribe from ${title}`} className="feed-card-delete" onClick={() => setConfirming(true)} ref={deleteButton} title="Unsubscribe" type="button">
+        <ActionIcon name="delete" />
+      </button>
+    </div>
   );
 }
 
