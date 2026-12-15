@@ -167,6 +167,9 @@ func (s *Service) Categories(ctx context.Context) ([]Category, error) {
 	categories, err := s.provider.Categories(ctx)
 	if err != nil {
 		s.logFailure("categories", err)
+		if stale, ok := s.cache.getStale("categories"); ok && !errors.Is(err, context.Canceled) {
+			return stale.([]Category), nil
+		}
 		return nil, err
 	}
 	s.cache.put("categories", categories, categoriesTTL)
@@ -178,11 +181,17 @@ func (s *Service) cachedPodcasts(key string, ttl time.Duration, operation string
 		return cached.([]Podcast), nil
 	}
 	if !s.limiter.allow() {
+		if stale, ok := s.cache.getStale(key); ok {
+			return stale.([]Podcast), nil
+		}
 		return nil, fmt.Errorf("%w: request budget exhausted", ErrUnavailable)
 	}
 	podcasts, err := fetch()
 	if err != nil {
 		s.logFailure(operation, err)
+		if stale, ok := s.cache.getStale(key); ok && !errors.Is(err, context.Canceled) {
+			return stale.([]Podcast), nil
+		}
 		return nil, err
 	}
 	podcasts = normalizePodcasts(podcasts, limit)
@@ -246,7 +255,9 @@ func validLimit(limit int) (int, error) {
 	return limit, nil
 }
 
-// resultCache is a small LRU with per-entry expiry. Errors are never cached.
+// resultCache is a small LRU with per-entry expiry. Expired entries stay
+// until evicted so a failing directory can fall back to them. Errors are
+// never cached.
 type resultCache struct {
 	mu       sync.Mutex
 	capacity int
@@ -274,12 +285,21 @@ func (c *resultCache) get(key string) (any, bool) {
 	}
 	entry := element.Value.(*cacheEntry)
 	if !c.now().Before(entry.expires) {
-		c.order.Remove(element)
-		delete(c.entries, key)
 		return nil, false
 	}
 	c.order.MoveToFront(element)
 	return entry.value, true
+}
+
+// getStale returns an entry whether or not it has expired.
+func (c *resultCache) getStale(key string) (any, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	element, ok := c.entries[key]
+	if !ok {
+		return nil, false
+	}
+	return element.Value.(*cacheEntry).value, true
 }
 
 func (c *resultCache) put(key string, value any, ttl time.Duration) {

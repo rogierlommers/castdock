@@ -289,3 +289,24 @@ func TestServiceLogsFailuresWithoutQueries(t *testing.T) {
 		t.Fatalf("logs = %s", logs.String())
 	}
 }
+
+func TestServiceFallsBackToStaleResultsWhenTheDirectoryFails(t *testing.T) {
+	now := &clock{now: time.Unix(1765000000, 0)}
+	provider := &fakeProvider{capabilities: allCapabilities(), podcasts: []Podcast{{Title: "Cached", FeedURL: "https://cached.example/feed"}}}
+	service := NewService(provider, nil, Options{Now: now.Now})
+	if _, err := service.Trending(context.Background(), TrendingQuery{}); err != nil {
+		t.Fatalf("Trending() error = %v", err)
+	}
+	now.now = now.now.Add(trendingTTL + time.Minute)
+	provider.err = ErrUnavailable
+	results, err := service.Trending(context.Background(), TrendingQuery{})
+	if err != nil || len(results) != 1 || results[0].Title != "Cached" {
+		t.Fatalf("Trending() = %+v, %v; want stale results", results, err)
+	}
+	if provider.calls != 2 {
+		t.Fatalf("calls = %d, want a fresh attempt before falling back", provider.calls)
+	}
+	if _, err := service.Trending(context.Background(), TrendingQuery{Category: "7"}); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("uncached query error = %v, want ErrUnavailable", err)
+	}
+}

@@ -202,6 +202,16 @@ p {
 .search-results { display: grid; gap: var(--space-3); }
 .search-results h2 { align-items: baseline; display: flex; font-size: 1.15rem; gap: var(--space-2); margin: 0; }
 .search-results > p { margin: 0; }
+.discover-toolbar .library-sort select { max-width: 14rem; }
+.discover-grid { display: grid; gap: var(--space-3); grid-template-columns: repeat(auto-fill, minmax(min(100%, 21rem), 1fr)); list-style: none; margin: 0; padding: 0; }
+.discover-tile { align-items: start; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-medium); display: grid; gap: var(--space-2) var(--space-3); grid-template-areas: "art text" "art action"; grid-template-columns: 4.5rem minmax(0, 1fr); padding: var(--space-3); }
+.discover-tile img, .discover-tile .artwork-placeholder { border-radius: var(--radius-small); grid-area: art; height: 4.5rem; object-fit: cover; width: 4.5rem; }
+.discover-tile-text { display: grid; gap: var(--space-1); grid-area: text; min-width: 0; }
+.discover-tile-title { -webkit-box-orient: vertical; -webkit-line-clamp: 2; display: -webkit-box; font-size: 1rem; line-clamp: 2; margin: 0; overflow: hidden; overflow-wrap: anywhere; }
+.discover-tile-meta { font-size: .85rem; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.discover-tile-description { -webkit-box-orient: vertical; -webkit-line-clamp: 3; color: var(--color-text-secondary); display: -webkit-box; font-size: .85rem; line-clamp: 3; line-height: 1.35; margin: 0; overflow: hidden; overflow-wrap: anywhere; }
+.discover-subscribe, .discover-subscribed { grid-area: action; justify-self: start; min-height: var(--control-min-size); }
+.discover-subscribed { align-items: center; color: var(--color-success); display: inline-flex; font-size: .9rem; font-weight: 600; gap: var(--space-1); }
 .feed-grid { display: grid; gap: var(--space-3); grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); }
 .feed-card { align-items: center; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-medium); color: inherit; display: flex; gap: var(--space-3); min-height: var(--control-min-size); padding: var(--space-3); text-decoration: none; }
 .feed-card img { border-radius: var(--radius-small); height: var(--artwork-size); object-fit: cover; width: var(--artwork-size); }

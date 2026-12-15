@@ -143,7 +143,7 @@ Log upstream failures at warn level with the provider and status code. Search te
   - mark the tile Subscribed
   - show the same status messages (`existing`, `created_with_refresh_error`)
   - call `refreshLibraryQueries`
-- **Disabled or unavailable:** if `GET /api/discover` says the feature is disabled, hide the Discover entry. If it returns `directory_unavailable`, show an inline "Directory is busy, try again in a minute" message.
+- **Disabled or unavailable:** if `GET /api/discover` says the feature is disabled, the Discover page explains how to turn it on (the tab stays visible so the Library shell needs no extra request). If it returns `directory_unavailable`, show an inline "Directory is busy, try again in a minute" message.
 - **Accessibility and layout:**
   - results are in a list with `aria-live="polite"` result counts
   - buttons are at least 44 px

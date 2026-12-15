@@ -2,6 +2,8 @@ package discovery
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -14,6 +16,10 @@ const (
 	appleChartsBaseURL = "https://rss.marketingtools.apple.com"
 	appleDefaultRegion = "us"
 	appleChartSize     = 50
+	// Apple's chart host often stalls instead of failing, while good answers
+	// take one or two seconds, so give each attempt a short deadline.
+	appleChartAttempts       = 3
+	appleChartAttemptTimeout = 5 * time.Second
 )
 
 // Apple queries the public iTunes Search API and Apple's top-podcast charts.
@@ -23,10 +29,11 @@ type Apple struct {
 	searchBaseURL string
 	chartsBaseURL string
 	client        *http.Client
+	chartTimeout  time.Duration
 }
 
 func NewApple() *Apple {
-	return &Apple{searchBaseURL: appleSearchBaseURL, chartsBaseURL: appleChartsBaseURL, client: newHTTPClient()}
+	return &Apple{searchBaseURL: appleSearchBaseURL, chartsBaseURL: appleChartsBaseURL, client: newHTTPClient(), chartTimeout: appleChartAttemptTimeout}
 }
 
 func (a *Apple) Name() string { return "Apple" }
@@ -86,7 +93,7 @@ func (a *Apple) Trending(ctx context.Context, query TrendingQuery) ([]Podcast, e
 		} `json:"feed"`
 	}
 	chartURL := a.chartsBaseURL + "/api/v2/" + url.PathEscape(country) + "/podcasts/top/" + strconv.Itoa(appleChartSize) + "/podcasts.json"
-	if err := a.get(ctx, chartURL, &chart); err != nil {
+	if err := a.getChart(ctx, chartURL, &chart); err != nil {
 		return nil, err
 	}
 	ids := make([]string, 0, query.Limit)
@@ -145,6 +152,23 @@ func applePodcasts(results []appleLookupResult) []Podcast {
 		})
 	}
 	return podcasts
+}
+
+// getChart retries the chart request a few times with a short deadline each.
+func (a *Apple) getChart(ctx context.Context, endpoint string, target any) error {
+	var err error
+	for attempt := 0; attempt < appleChartAttempts; attempt++ {
+		attemptCtx, cancel := context.WithTimeout(ctx, a.chartTimeout)
+		err = a.get(attemptCtx, endpoint, target)
+		cancel()
+		if err == nil || ctx.Err() != nil {
+			return err
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			err = fmt.Errorf("%w: request timed out", ErrUnavailable)
+		}
+	}
+	return err
 }
 
 func (a *Apple) get(ctx context.Context, endpoint string, target any) error {
