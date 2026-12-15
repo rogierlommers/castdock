@@ -8,7 +8,7 @@ import { Button } from "../../components/Control";
 import { formatDate } from "../../lib/formatters";
 import { usePlayer } from "../../player/PlayerProvider";
 import { plural } from "./ImportExportPage";
-import { type EpisodePage, errorMessage, type FeedPage, LibraryEpisodeList, MutationStatus, Pagination, refreshLibraryQueries, removeSubscription, safeHTTPURL, type SubscribeResult, usePageParameter } from "./library";
+import { type EpisodePage, errorMessage, type FeedPage, LibraryEpisodeList, MutationStatus, Pagination, refreshLibraryQueries, removeSubscription, safeHTTPURL, subscribeToFeed, usePageParameter } from "./library";
 import { useOPMLImport } from "./opmlImport";
 
 const searchDebounceMilliseconds = 250;
@@ -89,12 +89,9 @@ export function SubscriptionsPage() {
     setSubscribing(true);
     setStatus("Subscribing…");
     try {
-      const result = await apiRequest<SubscribeResult>("/api/feeds", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url }) });
-      if (result.outcome === "existing") setStatus(`${result.feed.title || result.feed.url} is already in your library.`);
-      else if (result.outcome === "created_with_refresh_error") setStatus(result.refreshError ?? "Subscribed, but the first refresh failed.");
-      else setStatus(`Subscribed to ${result.feed.title || result.feed.url}.`);
+      const { message } = await subscribeToFeed(url, queryClient);
+      setStatus(message);
       form.reset();
-      await refreshLibraryQueries(queryClient);
     } catch (error) {
       setStatus(errorMessage(error, "The subscription could not be added."));
     } finally {

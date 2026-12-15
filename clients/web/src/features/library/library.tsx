@@ -27,6 +27,23 @@ export async function removeSubscription(feedId: number, queryClient: QueryClien
   queryClient.removeQueries({ queryKey: ["feed", feedId] });
 }
 
+/**
+ * Subscribes to a feed URL, refreshes the library queries, and returns the
+ * status line to show. Rejects with the server's error when it refuses.
+ */
+export async function subscribeToFeed(url: string, queryClient: QueryClient): Promise<{ result: SubscribeResult; message: string }> {
+  const result = await apiRequest<SubscribeResult>("/api/feeds", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url }) });
+  const name = result.feed.title || result.feed.url;
+  const message = result.outcome === "existing"
+    ? `${name} is already in your library.`
+    : result.outcome === "created_with_refresh_error"
+      ? result.refreshError ?? "Subscribed, but the first refresh failed."
+      : `Subscribed to ${name}.`;
+  try { await refreshLibraryQueries(queryClient); }
+  catch { /* The subscription is stored; queries retry later. */ }
+  return { result, message };
+}
+
 export function errorMessage(error: unknown, fallback: string) {
   return error instanceof APIClientError ? error.message : fallback;
 }

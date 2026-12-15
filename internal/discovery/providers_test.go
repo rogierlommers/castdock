@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -224,5 +225,49 @@ func TestAppleTrendingResolvesChartInOrder(t *testing.T) {
 	}
 	if _, err := provider.Categories(context.Background()); !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("Categories() error = %v, want ErrUnsupported", err)
+	}
+}
+
+func TestAppleTrendingRetriesAStalledChart(t *testing.T) {
+	var chartCalls int
+	var mu sync.Mutex
+	provider := newTestApple(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/podcasts.json"):
+			mu.Lock()
+			chartCalls++
+			stall := chartCalls == 1
+			mu.Unlock()
+			if stall {
+				select {
+				case <-r.Context().Done():
+				case <-time.After(2 * time.Second):
+				}
+				return
+			}
+			_, _ = w.Write(fixture(t, "apple_chart.json"))
+		case r.URL.Path == "/lookup":
+			_, _ = w.Write(fixture(t, "apple_lookup.json"))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	provider.chartTimeout = 100 * time.Millisecond
+	podcasts, err := provider.Trending(context.Background(), TrendingQuery{Limit: 10})
+	if err != nil {
+		t.Fatalf("Trending() error = %v", err)
+	}
+	if len(podcasts) != 2 || chartCalls != 2 {
+		t.Fatalf("podcasts = %d, chart calls = %d", len(podcasts), chartCalls)
+	}
+}
+
+func TestAppleTrendingGivesUpAfterRepeatedStalls(t *testing.T) {
+	provider := newTestApple(t, func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	})
+	provider.chartTimeout = 50 * time.Millisecond
+	if _, err := provider.Trending(context.Background(), TrendingQuery{Limit: 10}); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("Trending() error = %v, want ErrUnavailable", err)
 	}
 }

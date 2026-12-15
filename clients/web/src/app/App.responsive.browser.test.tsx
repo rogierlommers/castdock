@@ -116,6 +116,59 @@ describe.each([320, 375, 1280])("authenticated shell at %ipx", (width) => {
     expectAccessibleTarget(exportCard.querySelector<HTMLElement>("a[download]")!);
   });
 
+  it("keeps Discover tiles, filters and subscribe buttons inside the layout", async () => {
+    await page.viewport(width, width === 320 ? 568 : 900);
+    const directoryPodcast = (index: number, title: string) => ({
+      title, author: "A host with a fairly long name", feedUrl: `https://show${index}.example/feed`,
+      artworkUrl: "data:image/gif;base64,R0lGODlhAQABAAAAACw=", description: "A description long enough to need clamping. ".repeat(12),
+      categories: [], episodeCount: 12, subscribed: index === 2,
+    });
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path === "/api/session") return Response.json({ authenticationEnabled: false, authenticated: true });
+      if (path === "/api/home") return Response.json({ inbox: [], upNext: [] });
+      if (path === "/api/discover") return Response.json({ enabled: true, provider: "Apple", capabilities: { search: true, trending: true, categories: false, countryFilter: true, languageFilter: false } });
+      if (path === "/api/discover/trending") return Response.json({ items: [
+        directoryPodcast(1, "AnExtremelyLongPodcastTitleWithoutAnySpacesThatWouldOtherwiseOverflowItsTile and more"),
+        directoryPodcast(2, "Already subscribed"),
+      ] });
+      return Response.json({});
+    }));
+    history.replaceState({}, "", "/library/discover");
+    const host = document.createElement("div");
+    document.body.append(host);
+    queryClient = new QueryClient();
+    root = createRoot(host);
+    await act(async () => root?.render(<QueryClientProvider client={queryClient!}><BrowserRouter><AuthProvider loadingFallback={<p>Loading</p>} signedOutFallback={<p>Signed out</p>}><App /></AuthProvider></BrowserRouter></QueryClientProvider>));
+
+    const tiles = await vi.waitUntil(() => {
+      const found = [...document.querySelectorAll<HTMLElement>(".discover-tile")];
+      return found.length === 2 ? found : undefined;
+    });
+    for (const tile of tiles) {
+      const bounds = tile.getBoundingClientRect();
+      expect(bounds.left).toBeGreaterThanOrEqual(0);
+      expect(bounds.right).toBeLessThanOrEqual(window.innerWidth);
+      for (const text of tile.querySelectorAll<HTMLElement>(".discover-tile-text > *")) {
+        expect(text.getBoundingClientRect().right).toBeLessThanOrEqual(bounds.right + 1);
+      }
+    }
+    const description = tiles[0].querySelector<HTMLElement>(".discover-tile-description")!;
+    expect(description.scrollHeight).toBeGreaterThan(description.clientHeight);
+    expectAccessibleTarget(tiles[0].querySelector<HTMLElement>("button")!);
+    expect(tiles[1].querySelector("button")).toBeNull();
+    for (const selector of ["#discover-search", "#discover-country"]) {
+      const control = document.querySelector<HTMLElement>(selector)!;
+      expectAccessibleTarget(control);
+      expect(control.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
+    }
+    // The Library tabs scroll sideways on narrow screens rather than widening the page.
+    const libraryNav = document.querySelector<HTMLElement>(".library-nav")!;
+    expect(libraryNav.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+    if (libraryNav.scrollWidth > libraryNav.clientWidth) expect(getComputedStyle(libraryNav).overflowX).toBe("auto");
+  });
+
   it("keeps responsive navigation, episode actions, subscription form, and player controls operable", async () => {
     expect(document.querySelector("[data-testid=castdock-audio]")).toBeNull();
     await page.viewport(width, width === 320 ? 568 : 900);
