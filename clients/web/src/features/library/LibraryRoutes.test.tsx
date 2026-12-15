@@ -718,6 +718,73 @@ describe("LibraryRoutes", () => {
     expect(screen.getByRole("link", { name: /Another Podcast/ })).toBeInTheDocument();
   });
 
+  it("keeps search input typed while its own debounced URL update is still committing", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path === "/api/feeds") return json({ items: [feed], page: 1, hasPrevious: false, hasNext: false });
+      if (path === "/api/library/import") return json({});
+      if (path.startsWith("/api/episodes/search?")) return json({ items: [], page: 1, hasPrevious: false, hasNext: false });
+      throw new Error(`Unexpected request ${path}`);
+    }));
+    renderLibrary();
+    const search = await screen.findByRole<HTMLInputElement>("searchbox", { name: "Search subscriptions and episodes" });
+    const location = screen.getByLabelText("Current location");
+    // Types the way a browser does, outside act(), so React schedules work as it would for a real keystroke.
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    const keystroke = (value: string) => { setValue.call(search, value); search.dispatchEvent(new Event("input", { bubbles: true })); };
+    const settle = () => new Promise((done) => { setTimeout(done, 0); });
+    const actEnvironment = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      keystroke("Ex");
+      await vi.advanceTimersByTimeAsync(0);
+      // The debounce writes ?q=Ex; React Router commits that navigation as a transition, so it is still pending
+      // when the next keystroke arrives in the same task.
+      vi.advanceTimersByTime(250);
+      keystroke("Exa");
+      vi.useRealTimers();
+      await waitFor(() => expect(location).toHaveTextContent("/library?q=Exa"));
+      await settle();
+      expect(search).toHaveValue("Exa");
+      expect(location.textContent).toBe("/library?q=Exa");
+    } finally {
+      vi.useRealTimers();
+      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = actEnvironment;
+    }
+  });
+
+  it("replaces the search input when the URL query changes from outside the input", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path === "/api/feeds") return json({ items: [feed], page: 1, hasPrevious: false, hasNext: false });
+      if (path === "/api/library/import") return json({});
+      if (path.startsWith("/api/episodes/search?")) return json({ items: [], page: 1, hasPrevious: false, hasNext: false });
+      throw new Error(`Unexpected request ${path}`);
+    }));
+    function QueryLink() {
+      const navigate = useNavigate();
+      return <button onClick={() => void navigate("/library?q=Outside")} type="button">Search elsewhere</button>;
+    }
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/library?q=Example"]}>
+          <LocationProbe /><QueryLink />
+          <Routes><Route path="/library/*" element={<LibraryRoutes />} /></Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const user = userEvent.setup();
+    const search = await screen.findByRole("searchbox", { name: "Search subscriptions and episodes" });
+    expect(search).toHaveValue("Example");
+    await user.type(search, "s");
+    await waitFor(() => expect(screen.getByLabelText("Current location")).toHaveTextContent("/library?q=Examples"));
+    await user.click(screen.getByRole("button", { name: "Search elsewhere" }));
+    await waitFor(() => expect(search).toHaveValue("Outside"));
+    expect(screen.getByLabelText("Current location").textContent).toBe("/library?q=Outside");
+  });
+
   it("sorts subscriptions by name, newest episode or date added and remembers the choice", async () => {
     window.localStorage.removeItem("castdock.librarySort");
     const feeds = [

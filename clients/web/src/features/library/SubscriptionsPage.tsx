@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
+import { useEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
 
 import { apiRequest } from "../../api/client";
@@ -61,15 +61,24 @@ export function SubscriptionsPage() {
   const query = searchParams.get("q") ?? "";
   const term = query.trim();
   const [draft, setDraft] = useState(query);
-  useEffect(() => setDraft(query), [query]);
+  // The query this input last wrote to the URL. React Router commits that write as a transition, so it can land
+  // after the user has typed more; only a query from elsewhere (Back, a link) may replace what is in the input.
+  const writtenQuery = useRef(query);
   useEffect(() => {
-    if (draft === query) return;
+    if (query === writtenQuery.current) return;
+    writtenQuery.current = query;
+    setDraft(query);
+  }, [query]);
+  const draftQuery = draft.trim() ? draft : "";
+  useEffect(() => {
+    if (draftQuery === query) return;
     const timer = window.setTimeout(() => {
+      writtenQuery.current = draftQuery;
       // A new search starts again at the first page of episode matches.
-      setSearchParams(draft.trim() ? { q: draft } : {}, { replace: true });
+      setSearchParams(draftQuery ? { q: draftQuery } : {}, { replace: true });
     }, searchDebounceMilliseconds);
     return () => window.clearTimeout(timer);
-  }, [draft, query, setSearchParams]);
+  }, [draftQuery, query, setSearchParams]);
 
   async function subscribe(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
