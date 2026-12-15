@@ -118,6 +118,97 @@ func TestStoreFeedEpisodeAndPlayback(t *testing.T) {
 	}
 }
 
+func TestLaterRefreshArchivesBackCatalogueAdditions(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "castdock.db"), discardLogger())
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+	feed, _, err := store.AddFeed(ctx, "https://example.com/feed.xml")
+	if err != nil {
+		t.Fatalf("AddFeed() error = %v", err)
+	}
+	at := func(year int, month time.Month, day int) *time.Time {
+		value := time.Date(year, month, day, 8, 0, 0, 0, time.UTC)
+		return &value
+	}
+	newest := podcast.ParsedEpisode{GUID: "newest", Title: "Newest", PublishedAt: at(2026, 12, 9)}
+	if err := store.SaveParsedFeed(ctx, feed.ID, podcast.ParsedFeed{Title: "Example", Episodes: []podcast.ParsedEpisode{newest}}, true); err != nil {
+		t.Fatalf("initial SaveParsedFeed() error = %v", err)
+	}
+	updated := podcast.ParsedFeed{Title: "Example", Episodes: []podcast.ParsedEpisode{
+		newest,
+		{GUID: "released", Title: "Released after the newest", PublishedAt: at(2026, 12, 15)},
+		{GUID: "backdated", Title: "Within the grace period", PublishedAt: at(2026, 12, 3)},
+		{GUID: "undated", Title: "Without a publish date"},
+		{GUID: "back-catalogue", Title: "Years old", PublishedAt: at(2016, 5, 11)},
+		{GUID: "just-too-old", Title: "Just before the grace period", PublishedAt: at(2026, 12, 1)},
+	}}
+	if err := store.SaveParsedFeed(ctx, feed.ID, updated, false); err != nil {
+		t.Fatalf("later SaveParsedFeed() error = %v", err)
+	}
+	episodes, err := store.EpisodesForFeed(ctx, feed.ID, 10, 0)
+	if err != nil {
+		t.Fatalf("EpisodesForFeed() error = %v", err)
+	}
+	got := map[string]podcast.EpisodeState{}
+	for _, episode := range episodes {
+		got[episode.GUID] = episode.State
+	}
+	want := map[string]podcast.EpisodeState{
+		"newest":         podcast.EpisodeStateArchived,
+		"released":       podcast.EpisodeStateInbox,
+		"backdated":      podcast.EpisodeStateInbox,
+		"undated":        podcast.EpisodeStateInbox,
+		"back-catalogue": podcast.EpisodeStateArchived,
+		"just-too-old":   podcast.EpisodeStateArchived,
+	}
+	for guid, state := range want {
+		if got[guid] != state {
+			t.Errorf("state of %q = %q, want %q", guid, got[guid], state)
+		}
+	}
+
+	// An episode already in the inbox keeps its state when a later refresh
+	// moves the cutoff past it; only newly seen episodes are classified.
+	later := podcast.ParsedFeed{Title: "Example", Episodes: append(updated.Episodes,
+		podcast.ParsedEpisode{GUID: "much-later", Title: "Much later", PublishedAt: at(2027, 3, 1)})}
+	if err := store.SaveParsedFeed(ctx, feed.ID, later, false); err != nil {
+		t.Fatalf("third SaveParsedFeed() error = %v", err)
+	}
+	inbox, err := store.InboxEpisodes(ctx)
+	if err != nil || len(inbox) != 4 {
+		t.Fatalf("InboxEpisodes() = %+v, %v, want released, backdated, undated and much-later", inbox, err)
+	}
+}
+
+func TestLaterRefreshWithoutDatedEpisodesKeepsInbox(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "castdock.db"), discardLogger())
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+	feed, _, err := store.AddFeed(ctx, "https://example.com/feed.xml")
+	if err != nil {
+		t.Fatalf("AddFeed() error = %v", err)
+	}
+	// An empty or undated first refresh gives no reference point, so nothing
+	// counts as back catalogue yet.
+	if err := store.SaveParsedFeed(ctx, feed.ID, podcast.ParsedFeed{Title: "Example"}, true); err != nil {
+		t.Fatalf("initial SaveParsedFeed() error = %v", err)
+	}
+	old := time.Date(2019, 1, 1, 8, 0, 0, 0, time.UTC)
+	if err := store.SaveParsedFeed(ctx, feed.ID, podcast.ParsedFeed{Title: "Example", Episodes: []podcast.ParsedEpisode{{GUID: "first", Title: "First", PublishedAt: &old}}}, false); err != nil {
+		t.Fatalf("later SaveParsedFeed() error = %v", err)
+	}
+	inbox, err := store.InboxEpisodes(ctx)
+	if err != nil || len(inbox) != 1 || inbox[0].GUID != "first" {
+		t.Fatalf("InboxEpisodes() = %+v, %v", inbox, err)
+	}
+}
+
 func TestEpisodeLifecycleAndQueueOrdering(t *testing.T) {
 	ctx := context.Background()
 	store, err := Open(ctx, filepath.Join(t.TempDir(), "castdock.db"), discardLogger())
