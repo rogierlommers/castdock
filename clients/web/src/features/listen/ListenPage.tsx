@@ -145,7 +145,7 @@ export function ListenPage() {
       <header><p className="eyebrow">CastDock</p><h1 id="listen-heading" tabIndex={-1}>Listen</h1></header>
       {mutationStatus && <p className={mutationStatus.includes("couldn’t") ? "form-error" : "secondary-text"} role={mutationStatus.includes("couldn’t") ? "alert" : "status"}>{mutationStatus}</p>}
       <p aria-label="Queue update" className="visually-hidden" role="status">{queueAnnouncement}</p>
-      <EpisodeSection empty="Inbox zero" episodes={home.data?.inbox ?? []} label={`Inbox · ${home.data?.inbox.length ?? 0}`} render={(episode) => <EpisodeRow actions={inboxActions(episode)} episode={episode} key={episode.id} />} />
+      <EpisodeSection empty="Inbox zero" episodes={home.data?.inbox ?? []} label={`Inbox · ${home.data?.inbox.length ?? 0}`} render={(episode) => <EpisodeRow actions={inboxActions(episode)} episode={episode} key={episode.id} showReleaseDate />} />
       <EpisodeSection empty="Nothing queued" episodes={displayedQueue} label={`Up Next · ${visibleQueue.length}`} wrap={(rows) => (
         <DndContext
           accessibility={{
@@ -172,6 +172,7 @@ export function ListenPage() {
                 actions={queueActions(episode)}
                 episode={episode}
                 handle={handle}
+                showReleaseDate
                 movement={displayedQueue.length < 2 ? undefined : [
                   { label: `Move ${episode.title} up`, shortLabel: "Up", icon: "moveUp", disabled: pending || index === 0, onAction: () => void reorder(episode, index) },
                   { label: `Move ${episode.title} down`, shortLabel: "Down", icon: "moveDown", disabled: pending || index === displayedQueue.length - 1, onAction: () => void reorder(episode, index + 2) },
