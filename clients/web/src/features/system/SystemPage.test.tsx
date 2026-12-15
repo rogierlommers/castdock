@@ -75,6 +75,26 @@ describe("SystemPage", () => {
     expect(screen.queryByText("must-not-render")).not.toBeInTheDocument();
   });
 
+  it("shows library statistics as labelled tiles in the iOS order", async () => {
+    const response = system();
+    response.statistics.episodeCount = 12345;
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(response)));
+    renderSystem();
+    const section = await screen.findByRole("region", { name: "Library statistics" });
+    const tiles = Array.from(section.querySelectorAll<HTMLElement>(".statistic-tile"));
+    expect(tiles.map((tile) => [tile.querySelector("dt")!.textContent, tile.querySelector("dd")!.textContent])).toEqual([
+      ["Subscriptions", "3"],
+      ["Episodes", new Intl.NumberFormat().format(12345)],
+      ["Inbox", "4"],
+      ["Up Next", "5"],
+      ["In progress", "2"],
+      ["Archived", "31"],
+      ["Completed", "20"],
+    ]);
+    expect(within(section).getByText("Subscriptions").closest(".statistic-tile")).toHaveClass("statistic-orange");
+    for (const icon of Array.from(section.querySelectorAll("svg"))) expect(icon).toHaveAttribute("aria-hidden", "true");
+  });
+
   it("renders initial and later snapshots newest-first and treats every event field as text", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(system([
       event("2026-11-20T10:00:00Z", "older"),

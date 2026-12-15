@@ -34,15 +34,6 @@ function SystemDetails({ system }: { system: System }) {
     ["Database size", formatBytes(system.statistics.databaseBytes)],
     ["Latest feed scan", system.statistics.latestFeedScan ? formatRelativeTime(system.statistics.latestFeedScan) : "Never"],
   ];
-  const statisticRows: DefinitionRow[] = [
-    ["Subscriptions", system.statistics.feedCount],
-    ["Total episodes", system.statistics.episodeCount],
-    ["Inbox", system.statistics.inboxCount],
-    ["Up Next", system.statistics.queuedCount],
-    ["Archived", system.statistics.archivedCount],
-    ["Completed", system.statistics.completedCount],
-    ["In progress", system.statistics.inProgressCount],
-  ];
   const configurationRows: DefinitionRow[] = [
     ["Listen address", system.configuration.listenAddress],
     ["Database path", system.configuration.databasePath],
@@ -58,7 +49,60 @@ function SystemDetails({ system }: { system: System }) {
     ["Authentication enabled", yesNo(system.configuration.authenticationEnabled)],
     ["Session lifetime", system.configuration.sessionTTL],
   ];
-  return <><DefinitionSection heading="Runtime" rows={runtimeRows} /><DefinitionSection heading="Library statistics" rows={statisticRows} /><DefinitionSection heading="Effective configuration" readOnly rows={configurationRows} /></>;
+  return <><DefinitionSection heading="Runtime" rows={runtimeRows} /><StatisticsSection statistics={system.statistics} /><DefinitionSection heading="Effective configuration" readOnly rows={configurationRows} /></>;
+}
+
+type Statistics = System["statistics"];
+type StatisticTone = "orange" | "purple" | "blue" | "indigo" | "teal" | "brown" | "green";
+type StatisticIconName = "subscriptions" | "episodes" | "inbox" | "upNext" | "inProgress" | "archived" | "completed";
+interface StatisticTile { label: string; value: number; icon: StatisticIconName; tone: StatisticTone }
+
+const numberFormat = new Intl.NumberFormat();
+
+/** Library counts as tinted tiles, like the iOS System screen: rows of two, three and two, so no tile is left alone on a row. */
+function StatisticsSection({ statistics }: { statistics: Statistics }) {
+  const tiles: StatisticTile[] = [
+    { label: "Subscriptions", value: statistics.feedCount, icon: "subscriptions", tone: "orange" },
+    { label: "Episodes", value: statistics.episodeCount, icon: "episodes", tone: "purple" },
+    { label: "Inbox", value: statistics.inboxCount, icon: "inbox", tone: "blue" },
+    { label: "Up Next", value: statistics.queuedCount, icon: "upNext", tone: "indigo" },
+    { label: "In progress", value: statistics.inProgressCount, icon: "inProgress", tone: "teal" },
+    { label: "Archived", value: statistics.archivedCount, icon: "archived", tone: "brown" },
+    { label: "Completed", value: statistics.completedCount, icon: "completed", tone: "green" },
+  ];
+  return (
+    <section aria-labelledby="library-statistics-heading" className="system-section">
+      <div className="section-heading"><h2 id="library-statistics-heading">Library statistics</h2></div>
+      <dl className="statistic-tiles">
+        {tiles.map((tile) => (
+          <div className={`statistic-tile statistic-${tile.tone}`} key={tile.label}>
+            <StatisticIcon name={tile.icon} />
+            <dt>{tile.label}</dt>
+            <dd>{numberFormat.format(tile.value)}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
+/** Line icons on a 24×24 grid, after the SF Symbols the iOS statistics tiles use. */
+const statisticIconPaths: Record<StatisticIconName, string> = {
+  subscriptions: "M4 9.5h16v10.5H4zM6 6.5h12M8 3.5h8",
+  episodes: "M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2",
+  inbox: "M3.5 13.5h5l1.5 2.5h4l1.5-2.5h5M5.5 5h13l2 8.5V19h-17v-5.5z",
+  upNext: "M4 6h16M10 12h10M10 18h10M4 10.5l3.5 3-3.5 3",
+  inProgress: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM10 8.5v7l5.5-3.5z",
+  archived: "M3.5 5h17v4h-17zM5 9v10h14V9M10 13h4",
+  completed: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM8 12.2l2.7 2.7L16.2 9.4",
+};
+
+function StatisticIcon({ name }: { name: StatisticIconName }) {
+  return (
+    <svg aria-hidden="true" className="statistic-icon" fill="none" focusable="false" height="20" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" viewBox="0 0 24 24" width="20">
+      <path d={statisticIconPaths[name]} />
+    </svg>
+  );
 }
 
 type DefinitionRow = readonly [label: string, value: ReactNode];

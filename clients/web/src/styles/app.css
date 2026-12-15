@@ -326,6 +326,21 @@ p {
 .chapter-title { overflow-wrap: anywhere; }
 .chapter-link { align-items: center; border-radius: var(--radius-small); display: inline-flex; justify-content: center; min-height: var(--control-min-size); min-width: var(--control-min-size); text-decoration: none; }
 .system-section { background: var(--color-surface); border-radius: var(--radius-medium); padding: var(--space-4); }
+/* Rows of two, three and two tiles on a six-column grid, like the iOS System screen. */
+.statistic-tiles { display: grid; gap: 10px; grid-template-columns: repeat(6, minmax(0, 1fr)); margin: 0; }
+.statistic-tile { --tone: var(--color-text-secondary); background: color-mix(in srgb, var(--tone) 10%, transparent); border-radius: 12px; display: grid; gap: var(--space-1); grid-column: span 2; grid-template-areas: "icon" "value" "label"; justify-items: start; min-width: 0; padding: 10px; }
+.statistic-tile:nth-child(-n + 2), .statistic-tile:nth-child(n + 6) { grid-column: span 3; }
+.statistic-tile .statistic-icon { block-size: 1.15rem; color: var(--tone); grid-area: icon; inline-size: 1.15rem; }
+.statistic-tile dd { font-size: 1.25rem; font-variant-numeric: tabular-nums; font-weight: 600; grid-area: value; line-height: 1.2; margin: 0; }
+.statistic-tile dt { color: var(--color-text-secondary); font-size: .8rem; grid-area: label; }
+.statistic-tile dd, .statistic-tile dt { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.statistic-orange { --tone: var(--color-stat-orange); }
+.statistic-purple { --tone: var(--color-stat-purple); }
+.statistic-blue { --tone: var(--color-stat-blue); }
+.statistic-indigo { --tone: var(--color-stat-indigo); }
+.statistic-teal { --tone: var(--color-stat-teal); }
+.statistic-brown { --tone: var(--color-stat-brown); }
+.statistic-green { --tone: var(--color-stat-green); }
 .configuration-list { display: grid; gap: 0; margin: 0; }
 .configuration-list > div { align-items: baseline; border-block-start: 1px solid var(--color-border); display: grid; gap: var(--space-3); grid-template-columns: minmax(10rem, 1fr) minmax(0, 2fr); padding-block: var(--space-3); }
 .configuration-list dt { color: var(--color-text-secondary); font-weight: 600; }
