@@ -155,8 +155,17 @@ describe.each([320, 375, 1280])("authenticated shell at %ipx", (width) => {
     }
     const description = tiles[0].querySelector<HTMLElement>(".discover-tile-description")!;
     expect(description.scrollHeight).toBeGreaterThan(description.clientHeight);
-    expectAccessibleTarget(tiles[0].querySelector<HTMLElement>("button")!);
-    expect(tiles[1].querySelector("button")).toBeNull();
+    // Subscribe and Details look compact but keep a 44px touch target through a pseudo-element.
+    for (const button of [tiles[0].querySelector<HTMLElement>(".discover-subscribe")!, tiles[0].querySelector<HTMLElement>(".discover-details-toggle")!]) {
+      button.scrollIntoView({ block: "center" });
+      const bounds = button.getBoundingClientRect();
+      expect(bounds.height).toBeLessThan(44);
+      expect(bounds.right).toBeLessThanOrEqual(tiles[0].getBoundingClientRect().right);
+      const centerX = bounds.left + bounds.width / 2;
+      const centerY = bounds.top + bounds.height / 2;
+      for (const y of [centerY - 21, centerY + 21]) expect(button.contains(document.elementFromPoint(centerX, y))).toBe(true);
+    }
+    expect(tiles[1].querySelector(".discover-subscribe")).toBeNull();
     for (const selector of ["#discover-search", "#discover-country"]) {
       const control = document.querySelector<HTMLElement>(selector)!;
       expectAccessibleTarget(control);

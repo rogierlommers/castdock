@@ -28,6 +28,7 @@ const podcast = (title: string, overrides: Partial<DirectoryPodcast> = {}): Dire
   description: `About ${title}`,
   categories: ["Technology"],
   episodeCount: 42,
+  lastUpdated: new Date(Date.now() - 3 * 86_400_000).toISOString(),
   subscribed: false,
   ...overrides,
 });
@@ -80,10 +81,13 @@ describe("DiscoverPage", () => {
     const tiles = within(results).getAllByRole("listitem");
     expect(tiles).toHaveLength(2);
     expect(within(tiles[0]).getByRole("heading", { name: "Chart Topper" })).toBeInTheDocument();
-    expect(within(tiles[0]).getByText("Chart Topper Host · 42 episodes")).toBeInTheDocument();
+    expect(within(tiles[0]).getByText("Chart Topper Host")).toBeInTheDocument();
+    expect(within(tiles[0]).getByText("42 episodes · latest 3 days ago")).toBeInTheDocument();
+    expect(within(tiles[0]).getByText("About Chart Topper")).toBeInTheDocument();
+    expect(within(tiles[0]).getByText("Technology")).toBeInTheDocument();
     expect(within(tiles[0]).getByRole("button", { name: "Subscribe to Chart Topper" })).toBeEnabled();
     expect(within(tiles[1]).getByText("Subscribed")).toBeInTheDocument();
-    expect(within(tiles[1]).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(tiles[1]).queryByRole("button", { name: /^Subscribe/ })).not.toBeInTheDocument();
     expect(tiles[1].querySelector("img")).toBeNull();
     expect(tiles[0].querySelector("img")).toHaveAttribute("referrerpolicy", "no-referrer");
     expect(screen.getByRole("heading", { level: 2, name: /Trending/ })).toHaveTextContent("2");
@@ -155,12 +159,76 @@ describe("DiscoverPage", () => {
     expect(await screen.findByText("Subscribed to Good Show.")).toBeInTheDocument();
     const goodTile = screen.getByRole("heading", { name: "Good Show" }).closest("li")!;
     expect(within(goodTile).getByText("Subscribed")).toBeInTheDocument();
-    expect(within(goodTile).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(goodTile).queryByRole("button", { name: /^Subscribe/ })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Subscribe to Broken Show" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("The subscription could not be added.");
     expect(screen.getByRole("button", { name: "Subscribe to Broken Show" })).toBeEnabled();
     expect(feedPosts).toBe(2);
+  });
+
+  it("loads a show's details from its feed only when opened", async () => {
+    let previewCalls = 0;
+    let failPreview = true;
+    const requests = stubFetch((path) => {
+      if (path === "/api/discover") return json(apple);
+      if (path === "/api/discover/trending") return json({ items: [podcast("Deep Dive")] });
+      if (path.startsWith("/api/discover/preview")) {
+        previewCalls += 1;
+        if (failPreview) return json({ error: { code: "feed_unavailable", message: "The podcast’s feed couldn’t be loaded right now." } }, 502);
+        return json({
+          title: "Deep Dive", description: "A weekly show about oceans.\nNew every Monday.", siteUrl: "https://deep-dive.example", episodeCount: 120,
+          lastPublished: "2026-12-14T06:00:00Z", subscribed: false,
+          latestEpisodes: [{ title: "Coral reefs", publishedAt: "2026-12-14T06:00:00Z", durationSeconds: 2700 }, { title: "Undated bonus" }],
+        });
+      }
+      return undefined;
+    });
+    renderDiscover();
+    const user = userEvent.setup();
+    const toggle = await screen.findByRole("button", { name: "Show details for Deep Dive" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(previewCalls).toBe(0);
+
+    await user.click(toggle);
+    expect(await screen.findByRole("alert")).toHaveTextContent("The podcast’s feed couldn’t be loaded right now.");
+    failPreview = false;
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText(/A weekly show about oceans/)).toBeInTheDocument();
+
+    const tile = screen.getByRole("heading", { name: "Deep Dive" }).closest("li")!;
+    expect(tile).toHaveClass("expanded");
+    expect(within(tile).queryByRole("button", { name: "Read more" })).not.toBeInTheDocument();
+    expect(within(tile).queryByText("About Deep Dive")).not.toBeInTheDocument();
+    expect(within(tile).getByRole("button", { name: "Hide details for Deep Dive" })).toHaveAttribute("aria-expanded", "true");
+    expect(within(tile).getByText(/120 episodes in the feed/)).toBeInTheDocument();
+    expect(within(tile).getByRole("link", { name: "Website" })).toHaveAttribute("rel", "noopener noreferrer");
+    const episodes = within(tile).getAllByRole("listitem");
+    expect(episodes.map((item) => item.textContent)).toEqual([expect.stringMatching(/^Coral reefs.*45:00$/), "Undated bonus"]);
+    expect(requests).toContain("/api/discover/preview?url=https%3A%2F%2Fdeep-dive.example%2Ffeed");
+
+    await user.click(within(tile).getByRole("button", { name: "Hide details for Deep Dive" }));
+    await user.click(within(tile).getByRole("button", { name: "Show details for Deep Dive" }));
+    expect(within(tile).getByText(/A weekly show about oceans/)).toBeInTheDocument();
+    expect(previewCalls).toBe(2);
+  });
+
+  it("clamps a long show description behind Read more", async () => {
+    stubFetch((path) => {
+      if (path === "/api/discover") return json(apple);
+      if (path === "/api/discover/trending") return json({ items: [podcast("Talker")] });
+      if (path.startsWith("/api/discover/preview")) return json({ title: "Talker", description: "Long. ".repeat(80), episodeCount: 3, latestEpisodes: [], subscribed: false });
+      return undefined;
+    });
+    renderDiscover();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Show details for Talker" }));
+    const more = await screen.findByRole("button", { name: "Read more" });
+    const description = screen.getByText(/^Long\./);
+    expect(description).toHaveClass("clamped");
+    await user.click(more);
+    expect(description).not.toHaveClass("clamped");
+    expect(screen.getByRole("button", { name: "Show less" })).toHaveAttribute("aria-expanded", "true");
   });
 
   it("explains a busy directory and lets you retry", async () => {

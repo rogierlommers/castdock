@@ -50,6 +50,7 @@ type podcastIndexFeed struct {
 	EpisodeCount   int               `json:"episodeCount"`
 	LastUpdateTime int64             `json:"lastUpdateTime"`
 	NewestItemTime int64             `json:"newestItemPublishTime"`
+	NewestPubdate  int64             `json:"newestItemPubdate"`
 	Dead           int               `json:"dead"`
 }
 
@@ -133,7 +134,11 @@ func (p *PodcastIndex) podcasts(feeds []podcastIndexFeed, language string) []Pod
 		for _, id := range categoryIDs {
 			categories = append(categories, feed.Categories[id])
 		}
-		updated := max(feed.LastUpdateTime, feed.NewestItemTime)
+		// Prefer the newest episode's date; fall back to the feed's update time.
+		updated := max(feed.NewestItemTime, feed.NewestPubdate)
+		if updated == 0 {
+			updated = feed.LastUpdateTime
+		}
 		var lastUpdated time.Time
 		if updated > 0 {
 			lastUpdated = time.Unix(updated, 0).UTC()

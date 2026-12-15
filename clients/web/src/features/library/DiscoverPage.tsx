@@ -1,9 +1,10 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 
 import { APIClientError, apiRequest } from "../../api/client";
 import type { components } from "../../api/generated";
 import { Button } from "../../components/Control";
+import { formatDate, formatDuration, formatRelativeTime } from "../../lib/formatters";
 import { plural } from "./ImportExportPage";
 import { errorMessage, MutationStatus, safeHTTPURL, subscribeToFeed } from "./library";
 
@@ -11,9 +12,11 @@ type DiscoveryInfo = components["schemas"]["DiscoveryInfo"];
 type DirectoryPodcast = components["schemas"]["DirectoryPodcast"];
 type DirectoryPodcastList = components["schemas"]["DirectoryPodcastList"];
 type DirectoryCategoryList = components["schemas"]["DirectoryCategoryList"];
+type DirectoryPreview = components["schemas"]["DirectoryPreview"];
 
 const searchDebounceMilliseconds = 400;
 const minimumSearchLength = 2;
+const longDescriptionCharacters = 320;
 const countryStorageKey = "castdock.discoverCountry";
 const languageStorageKey = "castdock.discoverLanguage";
 
@@ -168,6 +171,8 @@ function DirectoryTile({ podcast, setStatus }: { podcast: DirectoryPodcast; setS
   const queryClient = useQueryClient();
   const [subscribed, setSubscribed] = useState(podcast.subscribed);
   const [subscribing, setSubscribing] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const detailsId = useId();
   const artwork = safeHTTPURL(podcast.artworkUrl);
   const title = podcast.title || hostOf(podcast.feedUrl);
 
@@ -183,6 +188,7 @@ function DirectoryTile({ podcast, setStatus }: { podcast: DirectoryPodcast; setS
       // Directory answers carry each show's subscribed flag; mark cached ones stale.
       void queryClient.invalidateQueries({ queryKey: ["discover-search"] });
       void queryClient.invalidateQueries({ queryKey: ["discover-trending"] });
+      void queryClient.invalidateQueries({ queryKey: ["discover-preview", podcast.feedUrl] });
     } catch (error) {
       setStatus(errorMessage(error, `${title} couldn’t be added.`));
     } finally {
@@ -190,19 +196,79 @@ function DirectoryTile({ podcast, setStatus }: { podcast: DirectoryPodcast; setS
     }
   }
 
-  const meta = [podcast.author, podcast.episodeCount ? plural(podcast.episodeCount, "episode") : ""].filter(Boolean).join(" · ");
+  const facts = [
+    podcast.episodeCount ? plural(podcast.episodeCount, "episode") : "",
+    podcast.lastUpdated ? `latest ${formatRelativeTime(podcast.lastUpdated)}` : "",
+  ].filter(Boolean).join(" · ");
+  const category = podcast.categories[0];
   return (
-    <li className="discover-tile">
-      {artwork ? <img alt="" loading="lazy" referrerPolicy="no-referrer" src={artwork} /> : <span aria-hidden="true" className="artwork-placeholder">⌁</span>}
-      <div className="discover-tile-text">
-        <h3 className="discover-tile-title">{title}</h3>
-        {meta && <p className="secondary-text discover-tile-meta">{meta}</p>}
-        {podcast.description && <p className="discover-tile-description">{podcast.description}</p>}
+    <li className={`discover-tile${expanded ? " expanded" : ""}`}>
+      <div className="discover-tile-main">
+        {artwork ? <img alt="" loading="lazy" referrerPolicy="no-referrer" src={artwork} /> : <span aria-hidden="true" className="artwork-placeholder">⌁</span>}
+        <div className="discover-tile-text">
+          <h3 className="discover-tile-title">{title}</h3>
+          {podcast.author && <p className="discover-tile-author">{podcast.author}</p>}
+          {facts && <p className="discover-tile-facts" title={podcast.lastUpdated ? `Latest episode ${formatDate(podcast.lastUpdated)}` : undefined}>{facts.charAt(0).toUpperCase() + facts.slice(1)}</p>}
+        </div>
       </div>
-      {subscribed
-        ? <span className="discover-subscribed"><span aria-hidden="true">✓</span> Subscribed</span>
-        : <Button aria-label={`Subscribe to ${title}`} className="discover-subscribe" disabled={subscribing} onClick={() => void subscribe()}>Subscribe</Button>}
+      {podcast.description && !expanded && <p className="discover-tile-description">{podcast.description}</p>}
+      {expanded && <DirectoryDetails feedUrl={podcast.feedUrl} id={detailsId} />}
+      <div className="discover-tile-footer">
+        <button aria-controls={expanded ? detailsId : undefined} aria-expanded={expanded} aria-label={`${expanded ? "Hide" : "Show"} details for ${title}`} className="discover-details-toggle" onClick={() => setExpanded((value) => !value)} type="button">
+          {expanded ? "Hide details" : "Details"}
+          <svg aria-hidden="true" fill="none" focusable="false" height="14" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" viewBox="0 0 24 24" width="14"><path d="m6 9 6 6 6-6" /></svg>
+        </button>
+        {category && <span className="discover-category">{category}</span>}
+        {subscribed
+          ? <span className="discover-subscribed"><span aria-hidden="true">✓</span> Subscribed</span>
+          : <button aria-label={`Subscribe to ${title}`} className="discover-subscribe" disabled={subscribing} onClick={() => void subscribe()} type="button">
+            <svg aria-hidden="true" fill="none" focusable="false" height="14" stroke="currentColor" strokeLinecap="round" strokeWidth="2.2" viewBox="0 0 24 24" width="14"><path d="M12 5v14M5 12h14" /></svg>
+            Subscribe
+          </button>}
+      </div>
     </li>
+  );
+}
+
+/** The show's own feed, loaded only when its details are opened. */
+function DirectoryDetails({ feedUrl, id }: { feedUrl: string; id: string }) {
+  const preview = useQuery({
+    queryKey: ["discover-preview", feedUrl],
+    queryFn: ({ signal }) => apiRequest<DirectoryPreview>(`/api/discover/preview?${new URLSearchParams({ url: feedUrl }).toString()}` as "/api/discover/preview", { signal }),
+    staleTime: 60 * 60_000,
+  });
+  const site = safeHTTPURL(preview.data?.siteUrl);
+  const [fullDescription, setFullDescription] = useState(false);
+  const longDescription = (preview.data?.description.length ?? 0) > longDescriptionCharacters;
+  return (
+    <div aria-busy={preview.isFetching} className="discover-details" id={id}>
+      {preview.isPending && <p className="secondary-text" role="status">Loading show details…</p>}
+      {preview.isError && <p className="discover-details-error" role="alert">{errorMessage(preview.error, "The show’s details couldn’t be loaded.")} <button className="link-like" onClick={() => void preview.refetch()} type="button">Try again</button></p>}
+      {preview.data && <>
+        {preview.data.description
+          ? <>
+            <p className={`discover-details-description${longDescription && !fullDescription ? " clamped" : ""}`}>{preview.data.description}</p>
+            {longDescription && <button aria-expanded={fullDescription} className="link-like" onClick={() => setFullDescription((value) => !value)} type="button">{fullDescription ? "Show less" : "Read more"}</button>}
+          </>
+          : <p className="secondary-text">This show has no description.</p>}
+        <p className="discover-details-facts secondary-text">
+          {plural(preview.data.episodeCount, "episode")} in the feed
+          {preview.data.lastPublished && <> · latest {formatDate(preview.data.lastPublished)}</>}
+          {site && <> · <a href={site} rel="noopener noreferrer" target="_blank">Website</a></>}
+        </p>
+        {preview.data.latestEpisodes.length > 0 && <>
+          <h4 className="discover-details-heading">Recent episodes</h4>
+          <ul className="discover-episodes">
+            {preview.data.latestEpisodes.map((episode, index) => (
+              <li key={`${index}-${episode.title}`}>
+                <span className="discover-episode-title">{episode.title}</span>
+                <span className="secondary-text">{[episode.publishedAt ? formatDate(episode.publishedAt) : "", episode.durationSeconds ? formatDuration(episode.durationSeconds) : ""].filter(Boolean).join(" · ")}</span>
+              </li>
+            ))}
+          </ul>
+        </>}
+      </>}
+    </div>
   );
 }
 

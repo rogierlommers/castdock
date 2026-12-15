@@ -51,6 +51,8 @@ type Info struct {
 type Options struct {
 	Logger *slog.Logger
 	Now    func() time.Time
+	// Previewer loads a show's own feed for Preview; nil disables previews.
+	Previewer FeedPreviewer
 }
 
 // Service validates queries, caches directory answers, guards the directory's
@@ -62,6 +64,9 @@ type Service struct {
 	now      func() time.Time
 	limiter  *rateLimiter
 	cache    *resultCache
+
+	previewer      FeedPreviewer
+	previewLimiter *rateLimiter
 }
 
 // NewService wraps provider. A nil provider yields a disabled service.
@@ -72,7 +77,7 @@ func NewService(provider Provider, library FeedLister, options Options) *Service
 	if options.Now == nil {
 		options.Now = time.Now
 	}
-	service := &Service{provider: provider, library: library, logger: options.Logger, now: options.Now}
+	service := &Service{provider: provider, library: library, logger: options.Logger, now: options.Now, previewer: options.Previewer}
 	if provider != nil {
 		budget := defaultBudget
 		if budgeted, ok := provider.(interface{ requestsPerMinute() int }); ok {
@@ -80,6 +85,7 @@ func NewService(provider Provider, library FeedLister, options Options) *Service
 		}
 		service.limiter = newRateLimiter(budget, options.Now)
 		service.cache = newResultCache(cacheEntries, options.Now)
+		service.previewLimiter = newRateLimiter(previewBudget, options.Now)
 	}
 	return service
 }

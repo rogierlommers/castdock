@@ -107,6 +107,48 @@ func (s *Server) apiDiscoverCategories(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, apiDirectoryCategoryList{Items: items})
 }
 
+type apiDirectoryPreview struct {
+	Title          string                       `json:"title"`
+	Description    string                       `json:"description"`
+	SiteURL        string                       `json:"siteUrl,omitempty"`
+	EpisodeCount   int                          `json:"episodeCount"`
+	LastPublished  *time.Time                   `json:"lastPublished,omitempty"`
+	LatestEpisodes []apiDirectoryPreviewEpisode `json:"latestEpisodes"`
+	Subscribed     bool                         `json:"subscribed"`
+}
+
+type apiDirectoryPreviewEpisode struct {
+	Title           string     `json:"title"`
+	PublishedAt     *time.Time `json:"publishedAt,omitempty"`
+	DurationSeconds int        `json:"durationSeconds,omitempty"`
+}
+
+func (s *Server) apiDiscoverPreview(w http.ResponseWriter, r *http.Request) {
+	preview, err := s.discovery.Preview(r.Context(), r.URL.Query().Get("url"))
+	if err != nil {
+		s.writeDiscoverError(w, r, err)
+		return
+	}
+	response := apiDirectoryPreview{
+		Title: preview.Title, Description: preview.Description, SiteURL: preview.SiteURL,
+		EpisodeCount: preview.EpisodeCount, LastPublished: optionalTime(preview.LastPublished),
+		LatestEpisodes: make([]apiDirectoryPreviewEpisode, len(preview.LatestEpisodes)), Subscribed: preview.Subscribed,
+	}
+	for index, episode := range preview.LatestEpisodes {
+		response.LatestEpisodes[index] = apiDirectoryPreviewEpisode{
+			Title: episode.Title, PublishedAt: optionalTime(episode.PublishedAt), DurationSeconds: episode.DurationSeconds,
+		}
+	}
+	s.writeJSON(w, response)
+}
+
+func optionalTime(value time.Time) *time.Time {
+	if value.IsZero() {
+		return nil
+	}
+	return &value
+}
+
 func (s *Server) discoverLimit(w http.ResponseWriter, raw string) (int, bool) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -130,6 +172,8 @@ func (s *Server) writeDiscoverError(w http.ResponseWriter, r *http.Request, err 
 		s.writeAPIError(w, http.StatusNotFound, "not_supported", "The podcast directory does not support this.")
 	case errors.Is(err, discovery.ErrUnavailable):
 		s.writeAPIError(w, http.StatusServiceUnavailable, "directory_unavailable", "The podcast directory is busy. Try again in a minute.")
+	case errors.Is(err, discovery.ErrPreviewFailed):
+		s.writeAPIError(w, http.StatusBadGateway, "feed_unavailable", "The podcast’s feed couldn’t be loaded right now.")
 	case errors.Is(err, discovery.ErrUpstream):
 		s.writeAPIError(w, http.StatusBadGateway, "directory_error", "The podcast directory returned an unexpected response.")
 	default:

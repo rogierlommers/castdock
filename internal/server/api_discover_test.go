@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -172,5 +173,42 @@ func TestAPIDiscoverNetworkEventsOmitSearchTerms(t *testing.T) {
 		if strings.Contains(event.Path, "private-term") {
 			t.Fatalf("event path leaks query: %+v", event)
 		}
+	}
+}
+
+type stubPreviewer struct {
+	feed podcast.ParsedFeed
+	err  error
+}
+
+func (p stubPreviewer) Preview(context.Context, string) (podcast.ParsedFeed, error) {
+	return p.feed, p.err
+}
+
+func TestAPIDiscoverPreview(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	published := time.Date(2026, 12, 12, 7, 0, 0, 0, time.UTC)
+	previewer := &stubPreviewer{feed: podcast.ParsedFeed{
+		Title: "The Show", Description: "What it is about.", SiteURL: "https://show.example",
+		Episodes: []podcast.ParsedEpisode{{Title: "Episode 1", PublishedAt: &published, DurationSeconds: 1800}, {Title: "Episode 0"}},
+	}}
+	service := discovery.NewService(&stubDirectory{capabilities: discovery.Capabilities{Search: true}}, &fakeRepository{}, discovery.Options{Logger: logger, Previewer: previewer})
+	server, err := New(&fakeRepository{}, nil, logger, Options{MaxOPMLBytes: 1024, MaxOPMLFeeds: 10, Discovery: service})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+
+	response := getDiscover(t, server, "/api/discover/preview?url=https%3A%2F%2Fshow.example%2Ffeed")
+	want := `{"title":"The Show","description":"What it is about.","siteUrl":"https://show.example","episodeCount":2,"lastPublished":"2026-12-12T07:00:00Z","latestEpisodes":[{"title":"Episode 1","publishedAt":"2026-12-12T07:00:00Z","durationSeconds":1800},{"title":"Episode 0"}],"subscribed":false}`
+	if response.Code != http.StatusOK || strings.TrimSpace(response.Body.String()) != want {
+		t.Fatalf("status = %d body = %s", response.Code, response.Body.String())
+	}
+	assertAPIError(t, getDiscover(t, server, "/api/discover/preview"), http.StatusBadRequest, "invalid_query")
+	previewer.err = errors.New("fetch feed: unexpected HTTP status 500")
+	assertAPIError(t, getDiscover(t, server, "/api/discover/preview?url=https%3A%2F%2Fother.example%2Ffeed"), http.StatusBadGateway, "feed_unavailable")
+
+	events := server.networkEvents.recent()
+	if events[0].Description != "Podcast previewed" || strings.Contains(events[0].Path, "example") {
+		t.Fatalf("event = %+v", events[0])
 	}
 }
