@@ -39,6 +39,7 @@ struct LibraryView: View {
     @State private var newFeedURL = ""
     @State private var isWorking = false
     @State private var banner: Banner?
+    @State private var unsubscribeTarget: UnsubscribeTarget?
 
     private static let minimumEpisodeSearchLength = 2
 
@@ -193,6 +194,23 @@ struct LibraryView: View {
                 }
             }
         }
+        .contextMenu {
+            SubscriptionMenuItems(feed: feed) { unsubscribeTarget = UnsubscribeTarget(feed: feed) }
+        }
+        // Not a destructive-role button: that would remove the row before the person confirms.
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button { unsubscribeTarget = UnsubscribeTarget(feed: feed) } label: {
+                Label("Unsubscribe", systemImage: "trash")
+            }
+            .tint(.red)
+        }
+        // Attached per row so the confirmation popover points at the podcast being removed.
+        .unsubscribeConfirmation(for: Binding(
+            get: { unsubscribeTarget?.feedID == feed.id ? unsubscribeTarget : nil },
+            set: { unsubscribeTarget = $0 }
+        )) { target in
+            Task { await unsubscribe(target) }
+        }
     }
 
     private func feedDetailText(_ feed: Feed) -> String {
@@ -315,6 +333,21 @@ struct LibraryView: View {
         } catch {
             banner = Banner(text: error.localizedDescription, style: .warning)
         }
+    }
+
+    private func unsubscribe(_ target: UnsubscribeTarget) async {
+        isWorking = true
+        defer { isWorking = false }
+        banner = Banner(text: "Unsubscribing from \(target.title)…", style: .progress)
+        guard await model.unsubscribe(feedID: target.feedID) else {
+            banner = Banner(text: model.errorMessage ?? "The subscription could not be removed.", style: .warning)
+            model.errorMessage = nil
+            return
+        }
+        withAnimation { feeds.removeAll { $0.id == target.feedID } }
+        banner = Banner(text: "Unsubscribed from \(target.title).", style: .success)
+        await loadFeeds()
+        if episodeSearch.hasLoaded { await episodeSearch.reload() }
     }
 
     private func refreshAllFeeds() async {
