@@ -96,4 +96,55 @@ type LibraryStatistics struct {
 	InProgressCount int
 	DatabaseBytes   int64
 	LatestFeedScan  *time.Time
+	Listening       ListeningStatistics
+	Trivia          LibraryTrivia
+	// ChapterSources counts episodes with fetched chapters per source.
+	ChapterSources map[ChapterSource]int
+	// ChapterStatuses counts episodes per chapter lookup status.
+	ChapterStatuses map[string]int
+	// Formats counts episodes per enclosure MIME type, most common first.
+	Formats []FormatCount
+}
+
+// ListeningStatistics are durations in seconds.
+type ListeningStatistics struct {
+	ListenedSeconds       float64
+	LibrarySeconds        float64
+	InboxRemainingSeconds float64
+	QueueRemainingSeconds float64
+	AverageEpisodeSeconds float64
+	LongestEpisode        *EpisodeHighlight
+}
+
+// LibraryTrivia are odd facts about the library.
+type LibraryTrivia struct {
+	OldestEpisode          *EpisodeHighlight
+	NewestEpisode          *EpisodeHighlight
+	BusiestFeed            *FeedHighlight
+	EpisodesLast30Days     int
+	StaleFeedCount         int
+	FailingFeedCount       int
+	AverageEpisodesPerFeed float64
+}
+
+// EpisodeHighlight names one episode for a statistic.
+type EpisodeHighlight struct {
+	EpisodeID       int64
+	Title           string
+	FeedTitle       string
+	PublishedAt     *time.Time
+	DurationSeconds int
+}
+
+// FeedHighlight names one feed for a statistic.
+type FeedHighlight struct {
+	FeedID       int64
+	Title        string
+	EpisodeCount int
+}
+
+// FormatCount is the number of episodes with one enclosure type.
+type FormatCount struct {
+	Type  string
+	Count int
 }

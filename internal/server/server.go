@@ -22,6 +22,7 @@ import (
 	"github.com/rlommers/castdock/internal/podcast"
 	"github.com/rlommers/castdock/internal/storage"
 	"github.com/rlommers/castdock/internal/syndication"
+	"github.com/rlommers/castdock/internal/traffic"
 	webassets "github.com/rlommers/castdock/web"
 )
 
@@ -83,6 +84,9 @@ type Options struct {
 	Chapters       ChapterRequester
 	// Discovery searches a podcast directory; nil disables discovery.
 	Discovery *discovery.Service
+	// Traffic measures client and upstream volume; nil keeps an in-memory
+	// meter that is lost on restart.
+	Traffic *traffic.Meter
 }
 
 type Server struct {
@@ -97,6 +101,8 @@ type Server struct {
 	authentication *authn.Manager
 	chapters       ChapterRequester
 	discovery      *discovery.Service
+	traffic        *traffic.Meter
+	requests       requestCounters
 	handler        http.Handler
 }
 
@@ -118,7 +124,10 @@ func New(repository Repository, service *syndication.Service, logger *slog.Logge
 		networkEvents: &networkEventStore{},
 		maxOPMLBytes:  options.MaxOPMLBytes, maxOPMLFeeds: options.MaxOPMLFeeds, accessLog: options.AccessLog,
 		systemConfig: systemConfig, authentication: authentication, chapters: options.Chapters,
-		discovery: options.Discovery,
+		discovery: options.Discovery, traffic: options.Traffic,
+	}
+	if server.traffic == nil {
+		server.traffic = traffic.NewMeter(nil, logger)
 	}
 	openAPI, err := apidocs.Files.ReadFile("openapi.yaml")
 	if err != nil {
@@ -136,6 +145,11 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
 		response := &responseMetrics{ResponseWriter: w, status: http.StatusOK}
+		requestBody := &traffic.CountingReader{ReadCloser: http.NoBody}
+		if r.Body != nil && r.Body != http.NoBody {
+			requestBody.ReadCloser = r.Body
+			r.Body = requestBody
+		}
 		contentSecurityPolicy := "default-src 'self'; img-src 'self' data: http: https:; media-src http: https:; style-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
 		if strings.HasPrefix(r.URL.Path, "/swagger/") {
 			contentSecurityPolicy = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
@@ -161,11 +175,18 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 					"duration", time.Since(started),
 				)
 			}
+			s.requests.record(response.status)
 			if isClientNetworkRequest(r) {
+				client, description := networkEventClient(r), networkEventDescription(r.Method, r.URL.Path)
 				s.networkEvents.record(networkEvent{
 					OccurredAt: time.Now(),
-					Client:     networkEventClient(r), Description: networkEventDescription(r.Method, r.URL.Path),
+					Client:     client, Description: description,
 					Method: r.Method, Path: r.URL.Path, Status: response.status,
+				})
+				s.traffic.Record(traffic.Sample{
+					Direction: traffic.Client, Category: description, Client: boundedNetworkEventField(client, 64),
+					Failed: response.status >= 400, BytesIn: requestBody.Count(), BytesOut: int64(response.bytes),
+					Duration: time.Since(started), At: started,
 				})
 			}
 		}()
@@ -615,7 +636,7 @@ func (s *Server) networkEventStreamSessionValid(r *http.Request) bool {
 }
 
 func isStructuredAPIPath(path string) bool {
-	return isLibraryAPIPath(path) || path == "/api/discover" || strings.HasPrefix(path, "/api/discover/") || path == "/api/history" || path == "/api/system" || path == "/api/system/network-events/stream"
+	return isLibraryAPIPath(path) || path == "/api/discover" || strings.HasPrefix(path, "/api/discover/") || path == "/api/history" || path == "/api/system" || path == "/api/system/network-events/stream" || path == "/api/system/traffic"
 }
 
 func applicationVersion() string {

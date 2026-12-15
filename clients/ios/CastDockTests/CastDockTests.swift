@@ -1468,6 +1468,27 @@ final class CastDockTests: XCTestCase {
         XCTAssertEqual(history.items.count, 1)
     }
 
+    func testSystemDecodesStatisticsAndTraffic() throws {
+        let system = #"{"runtime":{"applicationVersion":"1.2.3","goVersion":"go1.27","startedAt":"2026-12-11T08:00:00Z","uptime":"1h0m0s"},"statistics":{"feedCount":3,"episodeCount":10,"inboxCount":1,"queuedCount":2,"archivedCount":7,"completedCount":4,"inProgressCount":1,"databaseBytes":4096,"listening":{"listenedSeconds":7800,"librarySeconds":13200,"inboxRemainingSeconds":3000,"queueRemainingSeconds":1800,"averageEpisodeSeconds":3300,"longestEpisode":{"episodeId":3,"title":"Long","feedTitle":"Show","publishedAt":"2025-01-01T00:00:00Z","durationSeconds":7200}},"trivia":{"busiestFeed":{"feedId":1,"title":"Show","episodeCount":3},"episodesLast30Days":2,"staleFeedCount":1,"failingFeedCount":0,"averageEpisodesPerFeed":2},"chapters":{"podlove":1,"json":0,"id3":1,"pending":1,"none":1,"failed":0},"formats":[{"type":"audio/mpeg","count":2}]},"server":{"goroutines":9,"heapInUseBytes":100,"totalAllocBytes":200,"gcCycles":1,"cpus":4,"requestsServed":5,"clientErrors":1,"serverErrors":0,"sqliteVersion":"3.50.0","journalMode":"wal","databasePageSize":4096,"databasePages":10,"databaseFreePages":0},"networkEvents":[],"configuration":{"listenAddress":"0.0.0.0:8080","databasePath":"/data/castdock.db","refreshInterval":"1h0m0s","refreshConcurrency":4,"httpTimeout":"20s","maxFeedBytes":1,"maxOPMLBytes":2,"maxOPMLFeeds":500,"allowPrivateFeeds":false,"logLevel":"info","accessLogEnabled":false,"authenticationEnabled":true,"sessionTTL":"720h0m0s"}}"#
+        let decoded = try JSONDecoder().decode(SystemInfo.self, from: Data(system.utf8))
+        XCTAssertEqual(decoded.statistics.listening?.longestEpisode?.title, "Long")
+        XCTAssertNil(decoded.statistics.trivia?.oldestEpisode)
+        XCTAssertEqual(decoded.statistics.trivia?.busiestFeed?.episodeCount, 3)
+        XCTAssertEqual(decoded.statistics.chapters?.id3, 1)
+        XCTAssertEqual(decoded.statistics.formats?.first, SystemInfo.FormatCount(type: "audio/mpeg", count: 2))
+        XCTAssertEqual(decoded.server?.journalMode, "wal")
+
+        let traffic = #"{"range":"7d","bucketSeconds":21600,"since":"2026-12-08T12:00:00Z","client":{"requests":2,"errors":0,"bytesIn":10,"bytesOut":2000,"averageMillis":3},"upstream":{"requests":1,"errors":1,"bytesIn":5000,"bytesOut":0,"averageMillis":300},"series":[{"start":"2026-12-08T12:00:00Z","clientBytes":2010,"upstreamBytes":5000}],"categories":[{"direction":"upstream","category":"Feed refresh","requests":1,"errors":1,"bytesIn":5000,"bytesOut":0,"averageMillis":300}],"clients":[{"client":"ios","requests":2,"errors":0,"bytesIn":10,"bytesOut":2000,"averageMillis":3}]}"#
+        let report = try JSONDecoder().decode(SystemTraffic.self, from: Data(traffic.utf8))
+        XCTAssertEqual(report.client.bytes, 2010)
+        XCTAssertTrue(report.categories.first?.isUpstream == true)
+        XCTAssertEqual(report.clients.first?.bytes, 2010)
+        XCTAssertEqual(StatisticFormat.span(7800), "2 h 10 min")
+        XCTAssertEqual(StatisticFormat.span(360_000), "4 d 4 h")
+        XCTAssertEqual(StatisticFormat.client("ios"), "iOS")
+        XCTAssertEqual(StatisticFormat.duration(milliseconds: 340), "340 ms")
+    }
+
     func testFeedIgnoresNonWebPublisherLinks() throws {
         let json = #"{"id":2,"url":"https://example.com/feed.xml","title":"Show","description":"","siteUrl":"javascript:alert(1)","episodeCount":0,"playbackSpeed":1,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}"#
         let feed = try JSONDecoder().decode(Feed.self, from: Data(json.utf8))

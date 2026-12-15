@@ -403,6 +403,63 @@ p {
 .statistic-teal { --tone: var(--color-stat-teal); }
 .statistic-brown { --tone: var(--color-stat-brown); }
 .statistic-green { --tone: var(--color-stat-green); }
+/* Statistics: tiles, then groups of facts, then the traffic chart. */
+.statistics-section { display: grid; gap: var(--space-4); }
+.statistic-groups { display: grid; gap: var(--space-4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); }
+.statistic-group { min-width: 0; }
+.statistic-group h3 { font-size: 1rem; margin: 0 0 var(--space-2); }
+.statistic-subheading { color: var(--color-text-secondary); font-size: .8rem; font-weight: 700; letter-spacing: .02em; margin: var(--space-3) 0 var(--space-1); text-transform: uppercase; }
+.fact-list { display: grid; margin: 0; }
+.fact-list > div { align-items: baseline; border-block-start: 1px solid var(--color-border); display: flex; gap: var(--space-3); justify-content: space-between; padding-block: var(--space-2); }
+.fact-list dt { color: var(--color-text-secondary); flex: 0 0 auto; }
+.fact-list dd { font-variant-numeric: tabular-nums; margin: 0; min-width: 0; text-align: end; }
+.fact-highlight { display: grid; }
+.fact-highlight > span { overflow-wrap: anywhere; }
+.fact-highlight small { color: var(--color-text-secondary); }
+.proportion-list { display: grid; gap: var(--space-2); margin: 0; }
+.proportion-list > div { align-items: baseline; display: grid; gap: 2px var(--space-3); grid-template-columns: minmax(0, 1fr) auto; }
+.proportion-list dt { overflow-wrap: anywhere; }
+.proportion-list dd { font-variant-numeric: tabular-nums; margin: 0; }
+.proportion-track { background: var(--color-surface-muted); block-size: 4px; border-radius: 2px; grid-column: 1 / -1; overflow: hidden; }
+.proportion-fill { background: var(--color-text-secondary); block-size: 100%; border-radius: 2px; display: block; }
+.traffic-group { border-block-start: 1px solid var(--color-border); display: grid; gap: var(--space-3); padding-block-start: var(--space-4); }
+.traffic-heading { align-items: start; display: flex; flex-wrap: wrap; gap: var(--space-3); justify-content: space-between; }
+.traffic-heading h3 { margin: 0; }
+.traffic-heading p { color: var(--color-text-secondary); font-size: .85rem; margin: var(--space-1) 0 0; }
+.range-picker { background: var(--color-surface-muted); border-radius: 999px; display: inline-flex; gap: 2px; padding: 2px; }
+.range-option { background: transparent; border: 0; border-radius: 999px; color: var(--color-text); cursor: pointer; font: inherit; font-size: .85rem; min-height: 36px; padding-inline: var(--space-3); }
+.range-option[aria-pressed="true"] { background: var(--color-surface); box-shadow: 0 1px 3px rgb(0 0 0 / 16%); font-weight: 600; }
+.range-option:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+.traffic-totals { display: flex; flex-wrap: wrap; gap: var(--space-5); margin: 0; }
+.traffic-total { display: grid; gap: 2px; }
+.traffic-total dt { align-items: center; color: var(--color-text-secondary); display: inline-flex; font-size: .85rem; gap: var(--space-1); }
+.traffic-total dd { font-size: 1.35rem; font-variant-numeric: tabular-nums; font-weight: 600; margin: 0; }
+.traffic-total small { color: var(--color-text-secondary); }
+.traffic-client { --series: var(--color-chart-client); }
+.traffic-upstream { --series: var(--color-chart-upstream); }
+.traffic-swatch { background: var(--series); block-size: .7rem; border-radius: 3px; display: inline-block; flex: 0 0 auto; inline-size: .7rem; }
+.traffic-source { align-items: center; display: inline-flex; gap: var(--space-1); }
+.traffic-chart { margin: 0; position: relative; }
+.traffic-chart svg { display: block; max-inline-size: 100%; overflow: visible; }
+.traffic-gridline { stroke: var(--color-border); stroke-dasharray: 2 4; }
+.traffic-axis { stroke: var(--color-border); }
+.traffic-axis-label { fill: var(--color-text-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
+.traffic-mark-client { fill: var(--color-chart-client); }
+.traffic-mark-upstream { fill: var(--color-chart-upstream); }
+.traffic-hit { fill: transparent; }
+.traffic-bar-active .traffic-hit { fill: var(--color-surface-muted); fill-opacity: .6; }
+.traffic-bar-active rect:not(.traffic-hit) { filter: brightness(1.08); }
+.traffic-tooltip { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-small); box-shadow: 0 4px 16px rgb(0 0 0 / 14%); display: grid; font-size: .8rem; gap: 2px; inset-block-start: 0; padding: var(--space-2) var(--space-3); pointer-events: none; position: absolute; transform: translate(-50%, -100%); white-space: nowrap; z-index: 1; }
+.traffic-tooltip span { align-items: center; display: inline-flex; gap: var(--space-1); font-variant-numeric: tabular-nums; }
+.traffic-data { font-size: .85rem; margin-block-start: var(--space-2); }
+.traffic-data summary { color: var(--color-text-secondary); cursor: pointer; }
+.traffic-table-wrapper { overflow-x: auto; }
+.traffic-table { border-collapse: collapse; font-size: .85rem; inline-size: 100%; }
+.traffic-table th, .traffic-table td { border-block-start: 1px solid var(--color-border); padding: var(--space-2); text-align: end; white-space: nowrap; }
+.traffic-table th:first-child { text-align: start; white-space: normal; }
+.traffic-table thead th { color: var(--color-text-secondary); font-weight: 600; }
+.traffic-table td { font-variant-numeric: tabular-nums; }
+.traffic-clients { color: var(--color-text-secondary); font-size: .85rem; margin: 0; }
 .configuration-list { display: grid; gap: 0; margin: 0; }
 .configuration-list > div { align-items: baseline; border-block-start: 1px solid var(--color-border); display: grid; gap: var(--space-3); grid-template-columns: minmax(10rem, 1fr) minmax(0, 2fr); padding-block: var(--space-3); }
 .configuration-list dt { color: var(--color-text-secondary); font-weight: 600; }
@@ -544,6 +601,8 @@ p {
   .library-form, .playback-options { align-items: stretch; grid-template-columns: 1fr; }
   .podcast-header { grid-template-columns: 5rem minmax(0, 1fr); }
   .configuration-list > div { grid-template-columns: 1fr; }
+  .traffic-optional { display: none; }
+  .traffic-table th, .traffic-table td { padding-inline: var(--space-1); }
 
   .mobile-tabs .nav-link {
     border-radius: 0;

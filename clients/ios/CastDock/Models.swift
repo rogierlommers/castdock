@@ -292,6 +292,74 @@ struct SystemInfo: Decodable {
         let inProgressCount: Int
         let databaseBytes: Int64
         let latestFeedScan: String?
+        // Absent from servers older than the Statistics release.
+        let listening: Listening?
+        let trivia: Trivia?
+        let chapters: Chapters?
+        let formats: [FormatCount]?
+    }
+
+    struct Listening: Decodable {
+        let listenedSeconds: Double
+        let librarySeconds: Double
+        let inboxRemainingSeconds: Double
+        let queueRemainingSeconds: Double
+        let averageEpisodeSeconds: Double
+        let longestEpisode: EpisodeHighlight?
+    }
+
+    struct Trivia: Decodable {
+        let oldestEpisode: EpisodeHighlight?
+        let newestEpisode: EpisodeHighlight?
+        let busiestFeed: FeedHighlight?
+        let episodesLast30Days: Int
+        let staleFeedCount: Int
+        let failingFeedCount: Int
+        let averageEpisodesPerFeed: Double
+    }
+
+    struct EpisodeHighlight: Decodable {
+        let episodeId: Int64
+        let title: String
+        let feedTitle: String
+        let publishedAt: String?
+        let durationSeconds: Int
+    }
+
+    struct FeedHighlight: Decodable {
+        let feedId: Int64
+        let title: String
+        let episodeCount: Int
+    }
+
+    struct Chapters: Decodable {
+        let podlove: Int
+        let json: Int
+        let id3: Int
+        let pending: Int
+        let none: Int
+        let failed: Int
+    }
+
+    struct FormatCount: Decodable, Hashable {
+        let type: String
+        let count: Int
+    }
+
+    struct ServerInternals: Decodable {
+        let goroutines: Int
+        let heapInUseBytes: Int64
+        let totalAllocBytes: Int64
+        let gcCycles: Int
+        let cpus: Int
+        let requestsServed: Int64
+        let clientErrors: Int64
+        let serverErrors: Int64
+        let sqliteVersion: String?
+        let journalMode: String?
+        let databasePageSize: Int64
+        let databasePages: Int64
+        let databaseFreePages: Int64
     }
 
     struct NetworkEvent: Decodable, Hashable {
@@ -321,8 +389,77 @@ struct SystemInfo: Decodable {
 
     let runtime: Runtime
     let statistics: Statistics
+    let server: ServerInternals?
     let networkEvents: [NetworkEvent]
     let configuration: Configuration
+}
+
+/// `GET /api/system/traffic`: network volume of client requests and of the server's own internet
+/// requests, in buckets aligned to UTC.
+struct SystemTraffic: Decodable {
+    enum Range: String, CaseIterable, Identifiable {
+        case day = "24h"
+        case week = "7d"
+        case month = "30d"
+
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .day: "24 hours"
+            case .week: "7 days"
+            case .month: "30 days"
+            }
+        }
+    }
+
+    struct Totals: Decodable {
+        let requests: Int64
+        let errors: Int64
+        let bytesIn: Int64
+        let bytesOut: Int64
+        let averageMillis: Int64
+
+        var bytes: Int64 { bytesIn + bytesOut }
+    }
+
+    struct Point: Decodable {
+        let start: String
+        let clientBytes: Int64
+        let upstreamBytes: Int64
+    }
+
+    struct Category: Decodable, Identifiable {
+        let direction: String
+        let category: String
+        let requests: Int64
+        let errors: Int64
+        let bytesIn: Int64
+        let bytesOut: Int64
+        let averageMillis: Int64
+
+        var id: String { "\(direction)|\(category)" }
+        var bytes: Int64 { bytesIn + bytesOut }
+        var isUpstream: Bool { direction == "upstream" }
+    }
+
+    struct Client: Decodable, Identifiable {
+        let client: String
+        let requests: Int64
+        let bytesIn: Int64
+        let bytesOut: Int64
+
+        var id: String { client }
+        var bytes: Int64 { bytesIn + bytesOut }
+    }
+
+    let range: String
+    let bucketSeconds: Int
+    let since: String
+    let client: Totals
+    let upstream: Totals
+    let series: [Point]
+    let categories: [Category]
+    let clients: [Client]
 }
 
 enum APIDate {

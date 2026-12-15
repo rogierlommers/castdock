@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { components } from "../../api/generated";
 import { SystemPage } from "./SystemPage";
+import { detailedStatistics, serverInternals, withTraffic } from "./systemFixtures";
 
 const loseAuthorization = vi.fn();
 let authCleanup: (() => void) | undefined;
@@ -22,7 +23,8 @@ const json = (body: unknown) => new Response(JSON.stringify(body));
 const event = (occurredAt: string, description: string): NetworkEvent => ({ occurredAt, client: "web", description, method: "GET", path: "/api/system", status: 200 });
 const system = (networkEvents: NetworkEvent[] = []): System => ({
   runtime: { applicationVersion: "1.2.3", goVersion: "go1.26", startedAt: "2026-11-20T10:00:00Z", uptime: "2h0m0s" },
-  statistics: { feedCount: 3, episodeCount: 40, inboxCount: 4, queuedCount: 5, archivedCount: 31, completedCount: 20, inProgressCount: 2, databaseBytes: 1536, latestFeedScan: "2026-11-20T11:30:00Z" },
+  statistics: { feedCount: 3, episodeCount: 40, inboxCount: 4, queuedCount: 5, archivedCount: 31, completedCount: 20, inProgressCount: 2, databaseBytes: 1536, latestFeedScan: "2026-11-20T11:30:00Z", ...detailedStatistics() },
+  server: serverInternals(),
   networkEvents,
   configuration: { listenAddress: ":8080", databasePath: "/data/castdock.db", refreshInterval: "1h", refreshConcurrency: 3, httpTimeout: "15s", maxFeedBytes: 1048576, maxOPMLBytes: 2048, maxOPMLFeeds: 500, allowPrivateFeeds: false, logLevel: "info", accessLogEnabled: true, authenticationEnabled: true, sessionTTL: "24h", discoveryProvider: "Apple" },
 });
@@ -61,7 +63,7 @@ describe("SystemPage", () => {
   it("renders explicit runtime, statistics, formatted values, and the complete configuration allow-list only", async () => {
     const response = system();
     (response.configuration as Record<string, unknown>).futureSecret = "must-not-render";
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(response)));
+    vi.stubGlobal("fetch", vi.fn(withTraffic(vi.fn().mockResolvedValue(json(response)))));
     renderSystem();
     expect(await screen.findByText("1.2.3")).toBeInTheDocument();
     expect(screen.getByText("1.5 KB")).toBeInTheDocument();
@@ -75,12 +77,12 @@ describe("SystemPage", () => {
     expect(screen.queryByText("must-not-render")).not.toBeInTheDocument();
   });
 
-  it("shows library statistics as labelled tiles in the iOS order", async () => {
+  it("shows statistics as labelled tiles in the iOS order", async () => {
     const response = system();
     response.statistics.episodeCount = 12345;
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(response)));
+    vi.stubGlobal("fetch", vi.fn(withTraffic(vi.fn().mockResolvedValue(json(response)))));
     renderSystem();
-    const section = await screen.findByRole("region", { name: "Library statistics" });
+    const section = await screen.findByRole("region", { name: "Statistics" });
     const tiles = Array.from(section.querySelectorAll<HTMLElement>(".statistic-tile"));
     expect(tiles.map((tile) => [tile.querySelector("dt")!.textContent, tile.querySelector("dd")!.textContent])).toEqual([
       ["Subscriptions", "3"],
@@ -92,14 +94,14 @@ describe("SystemPage", () => {
       ["Completed", "20"],
     ]);
     expect(within(section).getByText("Subscriptions").closest(".statistic-tile")).toHaveClass("statistic-orange");
-    for (const icon of Array.from(section.querySelectorAll("svg"))) expect(icon).toHaveAttribute("aria-hidden", "true");
+    for (const icon of Array.from(section.querySelectorAll(".statistic-icon"))) expect(icon).toHaveAttribute("aria-hidden", "true");
   });
 
   it("renders initial and later snapshots newest-first and treats every event field as text", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(system([
+    vi.stubGlobal("fetch", vi.fn(withTraffic(vi.fn().mockResolvedValue(json(system([
       event("2026-11-20T10:00:00Z", "older"),
       event("2026-11-20T11:00:00Z", "newer"),
-    ]))));
+    ]))))));
     renderSystem();
     const list = await screen.findByRole("list", { name: "Network events" });
     expect(within(list).getAllByRole("listitem").map((item) => item.textContent)).toEqual([expect.stringContaining("newer"), expect.stringContaining("older")]);
@@ -121,7 +123,7 @@ describe("SystemPage", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       const initial = [event("2026-11-20T10:00:00Z", "older"), event("2026-11-20T11:00:00Z", "newer")];
-      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(system(initial))));
+      vi.stubGlobal("fetch", vi.fn(withTraffic(vi.fn().mockResolvedValue(json(system(initial))))));
       renderSystem();
       const list = await screen.findByRole("list", { name: "Network events" });
       const source = FakeEventSource.instances[0];
@@ -148,11 +150,11 @@ describe("SystemPage", () => {
   });
 
   it("labels and colours each client: Web, iOS, and others neutrally", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(system([
+    vi.stubGlobal("fetch", vi.fn(withTraffic(vi.fn().mockResolvedValue(json(system([
       { ...event("2026-11-20T10:00:00Z", "from web"), client: "web" },
       { ...event("2026-11-20T10:01:00Z", "from ios"), client: "ios" },
       { ...event("2026-11-20T10:02:00Z", "from cli"), client: "cli" },
-    ]))));
+    ]))))));
     renderSystem();
     const list = await screen.findByRole("list", { name: "Network events" });
     const badges = [...list.querySelectorAll(".network-event-client")].map((badge) => [badge.textContent, badge.className]);
@@ -164,7 +166,7 @@ describe("SystemPage", () => {
   });
 
   it("retains the previous safe snapshot and disconnects on malformed stream data", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(system([event("2026-11-20T11:00:00Z", "keep me")]))));
+    vi.stubGlobal("fetch", vi.fn(withTraffic(vi.fn().mockResolvedValue(json(system([event("2026-11-20T11:00:00Z", "keep me")]))))));
     renderSystem();
     expect(await screen.findByText("keep me")).toBeInTheDocument();
     const source = FakeEventSource.instances[0];
@@ -177,9 +179,9 @@ describe("SystemPage", () => {
 
   it("uses central authorization loss and closes the stream when session validation fails", async () => {
     loseAuthorization.mockImplementation(() => authCleanup?.());
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => String(input) === "/api/system"
+    vi.stubGlobal("fetch", vi.fn(withTraffic(vi.fn(async (input: RequestInfo | URL) => String(input) === "/api/system"
       ? json(system())
-      : json({ authenticationEnabled: true, authenticated: false })));
+      : json({ authenticationEnabled: true, authenticated: false })))));
     renderSystem();
     await screen.findByText("Runtime");
     const source = FakeEventSource.instances[0];
@@ -195,9 +197,9 @@ describe("SystemPage", () => {
   ])("fails closed without reconnecting for malformed session status with %s", async (_case, session) => {
     vi.useFakeTimers();
     loseAuthorization.mockImplementation(() => authCleanup?.());
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => String(input) === "/api/system"
+    vi.stubGlobal("fetch", vi.fn(withTraffic(vi.fn(async (input: RequestInfo | URL) => String(input) === "/api/system"
       ? json(system())
-      : json(session)));
+      : json(session)))));
     renderSystem();
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     const source = FakeEventSource.instances[0];
@@ -215,9 +217,9 @@ describe("SystemPage", () => {
 
   it("retries valid sessions with bounded exponential backoff and stops after cleanup", async () => {
     vi.useFakeTimers();
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => String(input) === "/api/system"
+    vi.stubGlobal("fetch", vi.fn(withTraffic(vi.fn(async (input: RequestInfo | URL) => String(input) === "/api/system"
       ? json(system())
-      : json({ authenticationEnabled: true, authenticated: true })));
+      : json({ authenticationEnabled: true, authenticated: true })))));
     renderSystem();
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(FakeEventSource.instances).toHaveLength(1);
@@ -243,7 +245,7 @@ describe("SystemPage", () => {
       .mockResolvedValueOnce(json(system()))
       .mockRejectedValueOnce(new Error("offline"))
       .mockResolvedValueOnce(json({ authenticationEnabled: true, authenticated: true }));
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", vi.fn(withTraffic(fetchMock)));
     renderSystem();
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
 
@@ -262,7 +264,7 @@ describe("SystemPage", () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(json(system()))
       .mockRejectedValue(new Error("offline"));
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", vi.fn(withTraffic(fetchMock)));
     renderSystem();
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
 
@@ -279,9 +281,10 @@ describe("SystemPage", () => {
 
   it("does not retry rejected session validation after cleanup", async () => {
     vi.useFakeTimers();
-    vi.stubGlobal("fetch", vi.fn()
+    const fetchMock = vi.fn()
       .mockResolvedValueOnce(json(system()))
-      .mockRejectedValueOnce(new Error("offline")));
+      .mockRejectedValueOnce(new Error("offline"));
+    vi.stubGlobal("fetch", vi.fn(withTraffic(fetchMock)));
     renderSystem();
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
 
@@ -290,14 +293,14 @@ describe("SystemPage", () => {
     await act(async () => { vi.runAllTimers(); await Promise.resolve(); });
 
     expect(FakeEventSource.instances).toHaveLength(1);
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("stops reconnecting after the consecutive retry budget is exhausted", async () => {
     vi.useFakeTimers();
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => String(input) === "/api/system"
+    vi.stubGlobal("fetch", vi.fn(withTraffic(vi.fn(async (input: RequestInfo | URL) => String(input) === "/api/system"
       ? json(system())
-      : json({ authenticationEnabled: true, authenticated: true })));
+      : json({ authenticationEnabled: true, authenticated: true })))));
     renderSystem();
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     const delays = [1_000, 2_000, 4_000, 8_000, 16_000];
@@ -324,7 +327,7 @@ describe("SystemPage", () => {
 
   it("closes on route exit and never reconnects afterward", async () => {
     vi.useFakeTimers();
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(system())));
+    vi.stubGlobal("fetch", vi.fn(withTraffic(vi.fn().mockResolvedValue(json(system())))));
     const rendered = renderSystem();
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     const source = FakeEventSource.instances[0];
@@ -333,5 +336,53 @@ describe("SystemPage", () => {
     act(() => source.onerror?.());
     await act(async () => { vi.runAllTimers(); });
     expect(FakeEventSource.instances).toHaveLength(1);
+  });
+});
+
+describe("SystemPage statistics", () => {
+  beforeEach(() => {
+    vi.stubGlobal("EventSource", FakeEventSource);
+    vi.setSystemTime(new Date("2026-11-20T12:00:00Z"));
+  });
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+  it("shows listening, trivia, chapters, formats and server internals", async () => {
+    vi.stubGlobal("fetch", vi.fn(withTraffic(async () => json(system()))));
+    renderSystem();
+    const section = await screen.findByRole("region", { name: "Statistics" });
+    const listening = within(section).getByRole("region", { name: "Listening" });
+    expect(within(listening).getByText("Time listened").nextSibling).toHaveTextContent("25 h");
+    expect(within(listening).getByText("Whole library").nextSibling).toHaveTextContent("4 d 4 h");
+    expect(within(listening).getByText("The Long One")).toBeInTheDocument();
+    const trivia = within(section).getByRole("region", { name: "Library trivia" });
+    expect(within(trivia).getByText("Pilot")).toBeInTheDocument();
+    expect(within(trivia).getByText("Busy Show")).toBeInTheDocument();
+    expect(within(trivia).getByText("Published last 30 days").nextSibling).toHaveTextContent("12 (2.8 a week)");
+    const chapters = within(section).getByRole("region", { name: "Chapters and formats" });
+    expect(within(chapters).getByText("Podlove (inline)").nextSibling).toHaveTextContent("3");
+    expect(within(chapters).getByText("audio/mpeg")).toBeInTheDocument();
+    const internals = within(section).getByRole("region", { name: "Server internals" });
+    expect(within(internals).getByText("Errors (4xx / 5xx)").nextSibling).toHaveTextContent("3 / 1 (2%)");
+    expect(within(internals).getByText("3.50.0 · WAL")).toBeInTheDocument();
+  });
+
+  it("charts traffic and refetches when the range changes", async () => {
+    const fetchMock = vi.fn(withTraffic(async () => json(system())));
+    vi.stubGlobal("fetch", fetchMock);
+    renderSystem();
+    const traffic = await screen.findByRole("region", { name: "Network traffic" });
+    expect(await within(traffic).findByRole("img", { name: /Traffic per hour over 24 hours/ })).toBeInTheDocument();
+    const totals = traffic.querySelector<HTMLElement>(".traffic-totals")!;
+    expect(within(totals).getByText("Clients").closest("div")).toHaveTextContent("2 MB");
+    expect(within(totals).getByText("Internet").closest("div")).toHaveTextContent("5 MB");
+    const rows = within(within(traffic).getByRole("table", { name: "Traffic by kind of request" })).getAllByRole("row");
+    expect(rows[1]).toHaveTextContent("Feed refresh");
+    expect(rows[1]).toHaveTextContent("Internet");
+    expect(within(traffic).getByText(/By client: iOS/)).toBeInTheDocument();
+    expect(within(traffic).getByRole("button", { name: "24 hours" })).toHaveAttribute("aria-pressed", "true");
+
+    await act(async () => within(traffic).getByRole("button", { name: "7 days" }).click());
+    expect(await within(traffic).findByRole("img", { name: /Traffic per 6 hours over 7 days/ })).toBeInTheDocument();
+    expect(fetchMock.mock.calls.map(([input]) => String(input))).toContain("/api/system/traffic?range=7d");
   });
 });

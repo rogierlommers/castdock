@@ -38,6 +38,13 @@ func newHTTPClient() *http.Client {
 	}
 }
 
+// wrapClientTransport applies a provider's WrapTransport.
+func wrapClientTransport(client *http.Client, wrap func(http.RoundTripper) http.RoundTripper) {
+	if wrap != nil {
+		client.Transport = wrap(client.Transport)
+	}
+}
+
 // userAgent identifies the application generically, never the user.
 func userAgent() string {
 	version := "development"

@@ -541,8 +541,8 @@ func TestOpenLogsMigrationProgress(t *testing.T) {
 		`msg="applying database migration"`,
 		`msg="database migration applied"`,
 		`msg="database migrations complete"`,
-		`current_version=7`,
-		`applied=7`,
+		`current_version=8`,
+		`applied=8`,
 	} {
 		if !strings.Contains(firstRun.String(), expected) {
 			t.Fatalf("first migration log missing %q: %s", expected, firstRun.String())

@@ -6,6 +6,7 @@ import { page } from "vitest/browser";
 
 import { SystemPage } from "./SystemPage";
 import "../../styles/index.css";
+import { detailedStatistics, serverInternals, withTraffic } from "./systemFixtures";
 
 vi.mock("../../auth/AuthProvider", async (importOriginal) => ({
   ...await importOriginal<typeof import("../../auth/AuthProvider")>(),
@@ -15,7 +16,8 @@ vi.mock("../../auth/AuthProvider", async (importOriginal) => ({
 
 const system = {
   runtime: { applicationVersion: "test", goVersion: "go-test", startedAt: "2026-11-20T10:00:00Z", uptime: "2h" },
-  statistics: { feedCount: 12, episodeCount: 123456, inboxCount: 4, queuedCount: 5, archivedCount: 98765, completedCount: 4321, inProgressCount: 2, databaseBytes: 1024 },
+  statistics: { feedCount: 12, episodeCount: 123456, inboxCount: 4, queuedCount: 5, archivedCount: 98765, completedCount: 4321, inProgressCount: 2, databaseBytes: 1024, ...detailedStatistics() },
+  server: serverInternals(),
   networkEvents: [],
   configuration: { listenAddress: ":8080", databasePath: "/data/test.db", refreshInterval: "1h", refreshConcurrency: 1, httpTimeout: "15s", maxFeedBytes: 1024, maxOPMLBytes: 1024, maxOPMLFeeds: 10, allowPrivateFeeds: false, logLevel: "info", accessLogEnabled: false, authenticationEnabled: false, sessionTTL: "24h", discoveryProvider: "Apple" },
 };
@@ -31,7 +33,7 @@ describe.each([320, 375, 1280])("library statistics tiles at %ipx", (width) => {
 
   it("lays out seven tinted tiles in rows of two, three and two inside the section", async () => {
     await page.viewport(width, 800);
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json(system)));
+    vi.stubGlobal("fetch", vi.fn(withTraffic(async () => Response.json(system))));
     vi.stubGlobal("EventSource", class { close() {} addEventListener() {} });
     const host = document.createElement("main");
     host.className = "content";

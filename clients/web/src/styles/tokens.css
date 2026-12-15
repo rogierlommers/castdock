@@ -34,6 +34,9 @@
   --color-stat-teal: #30b0c7;
   --color-stat-brown: #a2845e;
   --color-stat-green: #34c759;
+  /* Network traffic chart series, validated for colour-vision deficiency against the surface. */
+  --color-chart-client: #007aff;
+  --color-chart-upstream: #ff9500;
   --control-min-size: 44px;
   --artwork-size: 56px;
   --radius-small: 9px;
@@ -85,5 +88,7 @@
     --color-stat-teal: #40c8e0;
     --color-stat-brown: #ac8e68;
     --color-stat-green: #30d158;
+    --color-chart-client: #0a84ff;
+    --color-chart-upstream: #c76a00;
   }
 }
