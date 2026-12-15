@@ -167,7 +167,7 @@ describe("DiscoverPage", () => {
     expect(feedPosts).toBe(2);
   });
 
-  it("loads a show's details from its feed only when opened", async () => {
+  it("opens a show's details in a dialog that loads its feed only when opened", async () => {
     let previewCalls = 0;
     let failPreview = true;
     const requests = stubFetch((path) => {
@@ -186,49 +186,61 @@ describe("DiscoverPage", () => {
     });
     renderDiscover();
     const user = userEvent.setup();
-    const toggle = await screen.findByRole("button", { name: "Show details for Deep Dive" });
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    const opener = await screen.findByRole("button", { name: "Show details for Deep Dive" });
+    expect(opener).toHaveAttribute("aria-haspopup", "dialog");
     expect(previewCalls).toBe(0);
 
-    await user.click(toggle);
-    expect(await screen.findByRole("alert")).toHaveTextContent("The podcast’s feed couldn’t be loaded right now.");
+    await user.click(opener);
+    const dialog = await screen.findByRole("dialog", { name: "Deep Dive" });
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(within(dialog).getByRole("button", { name: "Close details" })).toHaveFocus();
+    // The directory's own summary shows at once, before the feed answers.
+    expect(within(dialog).getByText("About Deep Dive")).toBeInTheDocument();
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("The podcast’s feed couldn’t be loaded right now.");
     failPreview = false;
-    await user.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByText(/A weekly show about oceans/)).toBeInTheDocument();
-
-    const tile = screen.getByRole("heading", { name: "Deep Dive" }).closest("li")!;
-    expect(tile).toHaveClass("expanded");
-    expect(within(tile).queryByRole("button", { name: "Read more" })).not.toBeInTheDocument();
-    expect(within(tile).queryByText("About Deep Dive")).not.toBeInTheDocument();
-    expect(within(tile).getByRole("button", { name: "Hide details for Deep Dive" })).toHaveAttribute("aria-expanded", "true");
-    expect(within(tile).getByText(/120 episodes in the feed/)).toBeInTheDocument();
-    expect(within(tile).getByRole("link", { name: "Website" })).toHaveAttribute("rel", "noopener noreferrer");
-    const episodes = within(tile).getAllByRole("listitem");
+    await user.click(within(dialog).getByRole("button", { name: "Try again" }));
+    expect(await within(dialog).findByText(/A weekly show about oceans/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/^120 episodes · latest /)).toBeInTheDocument();
+    expect(within(dialog).getByRole("link", { name: "Visit website" })).toHaveAttribute("rel", "noopener noreferrer");
+    expect(within(dialog).getByRole("list", { name: "Categories" })).toHaveTextContent("Technology");
+    const episodes = within(within(dialog).getByRole("region", { name: "Recent episodes" })).getAllByRole("listitem");
     expect(episodes.map((item) => item.textContent)).toEqual([expect.stringMatching(/^Coral reefs.*45:00$/), "Undated bonus"]);
     expect(requests).toContain("/api/discover/preview?url=https%3A%2F%2Fdeep-dive.example%2Ffeed");
 
-    await user.click(within(tile).getByRole("button", { name: "Hide details for Deep Dive" }));
-    await user.click(within(tile).getByRole("button", { name: "Show details for Deep Dive" }));
-    expect(within(tile).getByText(/A weekly show about oceans/)).toBeInTheDocument();
+    // Tab stays inside the dialog.
+    await user.tab({ shift: true });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await waitFor(() => expect(opener).toHaveFocus());
+
+    await user.click(opener);
+    expect(await screen.findByRole("dialog", { name: "Deep Dive" })).toHaveTextContent("A weekly show about oceans");
+    await user.click(screen.getByRole("button", { name: "Close details" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(previewCalls).toBe(2);
   });
 
-  it("clamps a long show description behind Read more", async () => {
-    stubFetch((path) => {
+  it("subscribes from the details dialog", async () => {
+    const posts: unknown[] = [];
+    stubFetch((path, init) => {
       if (path === "/api/discover") return json(apple);
-      if (path === "/api/discover/trending") return json({ items: [podcast("Talker")] });
-      if (path.startsWith("/api/discover/preview")) return json({ title: "Talker", description: "Long. ".repeat(80), episodeCount: 3, latestEpisodes: [], subscribed: false });
+      if (path === "/api/discover/trending") return json({ items: [podcast("Deep Dive")] });
+      if (path.startsWith("/api/discover/preview")) return json({ title: "Deep Dive", description: "Oceans.", episodeCount: 3, latestEpisodes: [], subscribed: false });
+      if (path === "/api/feeds" && init?.method === "POST") {
+        posts.push(JSON.parse(String(init.body)));
+        return json({ outcome: "created", feed: { id: 9, url: "https://deep-dive.example/feed", title: "Deep Dive", description: "", episodeCount: 3, playbackSpeed: 1, createdAt: "2026-12-15T00:00:00Z", updatedAt: "2026-12-15T00:00:00Z" } }, 201);
+      }
       return undefined;
     });
     renderDiscover();
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Show details for Talker" }));
-    const more = await screen.findByRole("button", { name: "Read more" });
-    const description = screen.getByText(/^Long\./);
-    expect(description).toHaveClass("clamped");
-    await user.click(more);
-    expect(description).not.toHaveClass("clamped");
-    expect(screen.getByRole("button", { name: "Show less" })).toHaveAttribute("aria-expanded", "true");
+    await user.click(await screen.findByRole("button", { name: "Show details for Deep Dive" }));
+    const dialog = await screen.findByRole("dialog", { name: "Deep Dive" });
+    await user.click(within(dialog).getByRole("button", { name: "Subscribe to Deep Dive" }));
+    expect(await within(dialog).findByText("Subscribed")).toBeInTheDocument();
+    expect(posts).toEqual([{ url: "https://deep-dive.example/feed" }]);
   });
 
   it("explains a busy directory and lets you retry", async () => {

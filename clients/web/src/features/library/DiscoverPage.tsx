@@ -1,5 +1,6 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 import { APIClientError, apiRequest } from "../../api/client";
 import type { components } from "../../api/generated";
@@ -16,7 +17,6 @@ type DirectoryPreview = components["schemas"]["DirectoryPreview"];
 
 const searchDebounceMilliseconds = 400;
 const minimumSearchLength = 2;
-const longDescriptionCharacters = 320;
 const countryStorageKey = "castdock.discoverCountry";
 const languageStorageKey = "castdock.discoverLanguage";
 
@@ -171,8 +171,8 @@ function DirectoryTile({ podcast, setStatus }: { podcast: DirectoryPodcast; setS
   const queryClient = useQueryClient();
   const [subscribed, setSubscribed] = useState(podcast.subscribed);
   const [subscribing, setSubscribing] = useState(false);
-  const [expanded, setExpanded] = useState(false);
-  const detailsId = useId();
+  const [open, setOpen] = useState(false);
+  const detailsButton = useRef<HTMLButtonElement>(null);
   const artwork = safeHTTPURL(podcast.artworkUrl);
   const title = podcast.title || hostOf(podcast.feedUrl);
 
@@ -196,78 +196,121 @@ function DirectoryTile({ podcast, setStatus }: { podcast: DirectoryPodcast; setS
     }
   }
 
-  const facts = [
-    podcast.episodeCount ? plural(podcast.episodeCount, "episode") : "",
-    podcast.lastUpdated ? `latest ${formatRelativeTime(podcast.lastUpdated)}` : "",
-  ].filter(Boolean).join(" · ");
+  function close() {
+    setOpen(false);
+    queueMicrotask(() => detailsButton.current?.focus());
+  }
+
+  const facts = factsLine(podcast.episodeCount, podcast.lastUpdated);
   const category = podcast.categories[0];
+  const subscribeControl = subscribed
+    ? <span className="discover-subscribed"><span aria-hidden="true">✓</span> Subscribed</span>
+    : <button aria-label={`Subscribe to ${title}`} className="discover-subscribe" disabled={subscribing} onClick={() => void subscribe()} type="button">
+      <svg aria-hidden="true" fill="none" focusable="false" height="14" stroke="currentColor" strokeLinecap="round" strokeWidth="2.2" viewBox="0 0 24 24" width="14"><path d="M12 5v14M5 12h14" /></svg>
+      Subscribe
+    </button>;
   return (
-    <li className={`discover-tile${expanded ? " expanded" : ""}`}>
+    <li className="discover-tile">
       <div className="discover-tile-main">
         {artwork ? <img alt="" loading="lazy" referrerPolicy="no-referrer" src={artwork} /> : <span aria-hidden="true" className="artwork-placeholder">⌁</span>}
         <div className="discover-tile-text">
           <h3 className="discover-tile-title">{title}</h3>
           {podcast.author && <p className="discover-tile-author">{podcast.author}</p>}
-          {facts && <p className="discover-tile-facts" title={podcast.lastUpdated ? `Latest episode ${formatDate(podcast.lastUpdated)}` : undefined}>{facts.charAt(0).toUpperCase() + facts.slice(1)}</p>}
+          {facts && <p className="discover-tile-facts" title={podcast.lastUpdated ? `Latest episode ${formatDate(podcast.lastUpdated)}` : undefined}>{facts}</p>}
         </div>
       </div>
-      {podcast.description && !expanded && <p className="discover-tile-description">{podcast.description}</p>}
-      {expanded && <DirectoryDetails feedUrl={podcast.feedUrl} id={detailsId} />}
+      {podcast.description && <p className="discover-tile-description">{podcast.description}</p>}
       <div className="discover-tile-footer">
-        <button aria-controls={expanded ? detailsId : undefined} aria-expanded={expanded} aria-label={`${expanded ? "Hide" : "Show"} details for ${title}`} className="discover-details-toggle" onClick={() => setExpanded((value) => !value)} type="button">
-          {expanded ? "Hide details" : "Details"}
-          <svg aria-hidden="true" fill="none" focusable="false" height="14" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" viewBox="0 0 24 24" width="14"><path d="m6 9 6 6 6-6" /></svg>
+        <button aria-haspopup="dialog" aria-label={`Show details for ${title}`} className="discover-details-toggle" onClick={() => setOpen(true)} ref={detailsButton} type="button">
+          Details
+          <svg aria-hidden="true" fill="none" focusable="false" height="14" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" viewBox="0 0 24 24" width="14"><path d="m9 6 6 6-6 6" /></svg>
         </button>
         {category && <span className="discover-category">{category}</span>}
-        {subscribed
-          ? <span className="discover-subscribed"><span aria-hidden="true">✓</span> Subscribed</span>
-          : <button aria-label={`Subscribe to ${title}`} className="discover-subscribe" disabled={subscribing} onClick={() => void subscribe()} type="button">
-            <svg aria-hidden="true" fill="none" focusable="false" height="14" stroke="currentColor" strokeLinecap="round" strokeWidth="2.2" viewBox="0 0 24 24" width="14"><path d="M12 5v14M5 12h14" /></svg>
-            Subscribe
-          </button>}
+        {subscribeControl}
       </div>
+      {open && createPortal(<DirectoryDialog onClose={close} podcast={podcast} subscribeControl={subscribeControl} title={title} />, document.body)}
     </li>
   );
 }
 
-/** The show's own feed, loaded only when its details are opened. */
-function DirectoryDetails({ feedUrl, id }: { feedUrl: string; id: string }) {
+function factsLine(episodeCount: number | undefined, lastUpdated: string | undefined) {
+  const facts = [
+    episodeCount ? plural(episodeCount, "episode") : "",
+    lastUpdated ? `latest ${formatRelativeTime(lastUpdated)}` : "",
+  ].filter(Boolean).join(" · ");
+  return facts.charAt(0).toUpperCase() + facts.slice(1);
+}
+
+/** Show details in a modal: the directory's summary at once, then the show's own feed. */
+function DirectoryDialog({ podcast, title, subscribeControl, onClose }: { podcast: DirectoryPodcast; title: string; subscribeControl: ReactNode; onClose: () => void }) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const headingId = useId();
   const preview = useQuery({
-    queryKey: ["discover-preview", feedUrl],
-    queryFn: ({ signal }) => apiRequest<DirectoryPreview>(`/api/discover/preview?${new URLSearchParams({ url: feedUrl }).toString()}` as "/api/discover/preview", { signal }),
+    queryKey: ["discover-preview", podcast.feedUrl],
+    queryFn: ({ signal }) => apiRequest<DirectoryPreview>(`/api/discover/preview?${new URLSearchParams({ url: podcast.feedUrl }).toString()}` as "/api/discover/preview", { signal }),
     staleTime: 60 * 60_000,
   });
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    const focusables = () => Array.from(dialog?.querySelectorAll<HTMLElement>("button:not([disabled]), a[href]") ?? []);
+    const keydown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { event.preventDefault(); onClose(); return; }
+      if (event.key !== "Tab") return;
+      const items = focusables();
+      if (items.length === 0) return;
+      const first = items[0]; const last = items.at(-1)!;
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    };
+    document.addEventListener("keydown", keydown);
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.removeEventListener("keydown", keydown); document.body.style.overflow = overflow; };
+  }, [onClose]);
+
+  const artwork = safeHTTPURL(podcast.artworkUrl);
   const site = safeHTTPURL(preview.data?.siteUrl);
-  const [fullDescription, setFullDescription] = useState(false);
-  const longDescription = (preview.data?.description.length ?? 0) > longDescriptionCharacters;
+  const description = preview.data?.description || podcast.description;
+  const facts = factsLine(preview.data?.episodeCount || podcast.episodeCount, preview.data?.lastPublished ?? podcast.lastUpdated);
   return (
-    <div aria-busy={preview.isFetching} className="discover-details" id={id}>
-      {preview.isPending && <p className="secondary-text" role="status">Loading show details…</p>}
-      {preview.isError && <p className="discover-details-error" role="alert">{errorMessage(preview.error, "The show’s details couldn’t be loaded.")} <button className="link-like" onClick={() => void preview.refetch()} type="button">Try again</button></p>}
-      {preview.data && <>
-        {preview.data.description
-          ? <>
-            <p className={`discover-details-description${longDescription && !fullDescription ? " clamped" : ""}`}>{preview.data.description}</p>
-            {longDescription && <button aria-expanded={fullDescription} className="link-like" onClick={() => setFullDescription((value) => !value)} type="button">{fullDescription ? "Show less" : "Read more"}</button>}
-          </>
-          : <p className="secondary-text">This show has no description.</p>}
-        <p className="discover-details-facts secondary-text">
-          {plural(preview.data.episodeCount, "episode")} in the feed
-          {preview.data.lastPublished && <> · latest {formatDate(preview.data.lastPublished)}</>}
-          {site && <> · <a href={site} rel="noopener noreferrer" target="_blank">Website</a></>}
-        </p>
-        {preview.data.latestEpisodes.length > 0 && <>
-          <h4 className="discover-details-heading">Recent episodes</h4>
-          <ul className="discover-episodes">
-            {preview.data.latestEpisodes.map((episode, index) => (
-              <li key={`${index}-${episode.title}`}>
-                <span className="discover-episode-title">{episode.title}</span>
-                <span className="secondary-text">{[episode.publishedAt ? formatDate(episode.publishedAt) : "", episode.durationSeconds ? formatDuration(episode.durationSeconds) : ""].filter(Boolean).join(" · ")}</span>
-              </li>
-            ))}
-          </ul>
-        </>}
-      </>}
+    <div className="discover-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <div aria-labelledby={headingId} aria-modal="true" className="discover-dialog" ref={dialogRef} role="dialog">
+        <button aria-label="Close details" autoFocus className="discover-dialog-close" onClick={onClose} type="button">
+          <svg aria-hidden="true" fill="none" focusable="false" height="18" stroke="currentColor" strokeLinecap="round" strokeWidth="2" viewBox="0 0 24 24" width="18"><path d="M6 6l12 12M18 6 6 18" /></svg>
+        </button>
+        <header className="discover-dialog-header">
+          {artwork ? <img alt="" referrerPolicy="no-referrer" src={artwork} /> : <span aria-hidden="true" className="artwork-placeholder">⌁</span>}
+          <div className="discover-dialog-heading">
+            <h2 id={headingId}>{title}</h2>
+            {podcast.author && <p className="secondary-text">{podcast.author}</p>}
+            {facts && <p className="secondary-text discover-dialog-facts">{facts}</p>}
+            <div className="discover-dialog-actions">{subscribeControl}</div>
+          </div>
+        </header>
+        {podcast.categories.length > 0 && <ul aria-label="Categories" className="discover-dialog-categories">{podcast.categories.slice(0, 4).map((category) => <li className="discover-category" key={category}>{category}</li>)}</ul>}
+        <div aria-busy={preview.isFetching} className="discover-dialog-body">
+          {description
+            ? <p className="discover-dialog-description">{description}</p>
+            : preview.data && <p className="secondary-text">This show has no description.</p>}
+          {preview.isPending && <p className="secondary-text" role="status">Loading show details…</p>}
+          {preview.isError && <p className="discover-details-error" role="alert">{errorMessage(preview.error, "The show’s details couldn’t be loaded.")} <button className="link-like" onClick={() => void preview.refetch()} type="button">Try again</button></p>}
+          {preview.data && <>
+            {site && <p className="discover-dialog-site"><a href={site} rel="noopener noreferrer" target="_blank">Visit website</a></p>}
+            {preview.data.latestEpisodes.length > 0 && <section aria-labelledby={`${headingId}-episodes`} className="discover-dialog-episodes">
+              <h3 id={`${headingId}-episodes`}>Recent episodes</h3>
+              <ul className="discover-episodes">
+                {preview.data.latestEpisodes.map((episode, index) => (
+                  <li key={`${index}-${episode.title}`}>
+                    <span className="discover-episode-title">{episode.title}</span>
+                    <span className="secondary-text">{[episode.publishedAt ? formatDate(episode.publishedAt) : "", episode.durationSeconds ? formatDuration(episode.durationSeconds) : ""].filter(Boolean).join(" · ")}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>}
+          </>}
+        </div>
+      </div>
     </div>
   );
 }

@@ -176,6 +176,24 @@ describe.each([320, 375, 1280])("authenticated shell at %ipx", (width) => {
     expect(libraryNav.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
     if (libraryNav.scrollWidth > libraryNav.clientWidth) expect(getComputedStyle(libraryNav).overflowX).toBe("auto");
+
+    // Details open as a dialog that fits the viewport (a bottom sheet on phones) and scrolls inside itself.
+    await act(async () => tiles[0].querySelector<HTMLElement>(".discover-details-toggle")!.click());
+    const dialog = await vi.waitUntil(() => document.querySelector<HTMLElement>(".discover-dialog") ?? undefined);
+    await vi.waitUntil(() => dialog.querySelector(".discover-dialog-description"));
+    for (const animation of document.getAnimations()) animation.finish();
+    const dialogBounds = dialog.getBoundingClientRect();
+    expect(dialogBounds.left).toBeGreaterThanOrEqual(0);
+    expect(dialogBounds.right).toBeLessThanOrEqual(window.innerWidth);
+    expect(dialogBounds.top).toBeGreaterThanOrEqual(0);
+    expect(dialogBounds.bottom).toBeLessThanOrEqual(window.innerHeight + 1);
+    if (width < 640) expect(Math.abs(dialogBounds.bottom - window.innerHeight)).toBeLessThanOrEqual(1);
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+    expectAccessibleTarget(dialog.querySelector<HTMLElement>(".discover-dialog-close")!);
+    const heading = dialog.querySelector<HTMLElement>("h2")!;
+    expect(heading.getBoundingClientRect().right).toBeLessThanOrEqual(dialog.querySelector<HTMLElement>(".discover-dialog-close")!.getBoundingClientRect().left + 1);
+    await act(async () => dialog.querySelector<HTMLElement>(".discover-dialog-close")!.click());
+    expect(document.querySelector(".discover-dialog")).toBeNull();
   });
 
   it("keeps responsive navigation, episode actions, subscription form, and player controls operable", async () => {
