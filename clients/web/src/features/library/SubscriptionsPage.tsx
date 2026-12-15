@@ -235,7 +235,7 @@ function FeedCard({ feed, importRunning, setStatus }: { feed: Feed; importRunnin
   if (confirming) {
     return (
       <div aria-labelledby={confirmTextId} className="feed-card feed-card-confirm" onKeyDown={(event) => { if (event.key === "Escape" && !removing) cancel(); }} role="group">
-        <p id={confirmTextId}><strong>Unsubscribe from {title}?</strong> <span className="secondary-text">Its episodes, playback progress, and chapters are deleted. This can’t be undone.</span></p>
+        <p id={confirmTextId}><strong>Unsubscribe from {title}?</strong> <span className="secondary-text">Deletes its episodes, progress, and chapters for good.</span></p>
         <div className="episode-actions">
           <Button className="danger-button" disabled={removing} onClick={() => void unsubscribe()} type="button">Yes, unsubscribe</Button>
           <Button autoFocus className="secondary-button" disabled={removing} onClick={cancel} type="button">Cancel</Button>
