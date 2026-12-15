@@ -389,6 +389,11 @@ func renumberQueueTx(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
+// backCatalogueGrace is how far before a feed's newest stored episode a newly
+// seen episode may be published and still reach the inbox. It tolerates
+// publishers that backdate an episode or release several out of order.
+const backCatalogueGrace = 7 * 24 * time.Hour
+
 func (s *Store) SaveParsedFeed(ctx context.Context, feedID int64, parsed podcast.ParsedFeed, initialRefresh bool) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -396,9 +401,20 @@ func (s *Store) SaveParsedFeed(ctx context.Context, feedID int64, parsed podcast
 	}
 	defer tx.Rollback()
 	now := formatTime(time.Now())
-	newEpisodeState := podcast.EpisodeStateInbox
-	if initialRefresh {
-		newEpisodeState = podcast.EpisodeStateArchived
+	// The first refresh files the whole feed under the archive. Later refreshes
+	// send unseen episodes to the inbox, unless they were published well before
+	// the newest episode already stored: a publisher adding its back catalogue
+	// (or reissuing old episodes under new GUIDs) must not flood the inbox.
+	var backCatalogueBefore *time.Time
+	if !initialRefresh {
+		var newest sql.NullString
+		if err := tx.QueryRowContext(ctx, "SELECT MAX(published_at) FROM episodes WHERE feed_id = ?", feedID).Scan(&newest); err != nil {
+			return fmt.Errorf("read newest episode: %w", err)
+		}
+		if newest.Valid {
+			cutoff := parseTime(newest.String).Add(-backCatalogueGrace)
+			backCatalogueBefore = &cutoff
+		}
 	}
 	result, err := tx.ExecContext(ctx, `
 		UPDATE feeds SET title = ?, description = ?, site_url = ?, image_url = ?, etag = ?,
@@ -415,6 +431,10 @@ func (s *Store) SaveParsedFeed(ctx context.Context, feedID int64, parsed podcast
 		var published any
 		if episode.PublishedAt != nil {
 			published = formatTime(*episode.PublishedAt)
+		}
+		newEpisodeState := podcast.EpisodeStateInbox
+		if initialRefresh || (backCatalogueBefore != nil && episode.PublishedAt != nil && episode.PublishedAt.Before(*backCatalogueBefore)) {
+			newEpisodeState = podcast.EpisodeStateArchived
 		}
 		// A changed chapters document or enclosure, or a feed that used to carry
 		// inline chapters, invalidates earlier lookups. Stored rows stay until a
