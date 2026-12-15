@@ -46,17 +46,23 @@ describe("persistent player browser integration", () => {
     audio.dispatchEvent(new Event("play"));
     await vi.waitUntil(() => document.querySelector<HTMLButtonElement>('[aria-label="Pause"]'));
 
-    (document.querySelector<HTMLAnchorElement>('a[href="/library"]'))!.click();
-    await vi.waitFor(() => expect(location.pathname).toBe("/library"));
+    // pushState updates location at once, but React Router renders the route as a transition. Wait for the shell's
+    // route-change effect (title and heading focus) so a late commit cannot move focus during the modal checks below.
+    const navigate = async (path: string, title: string) => {
+      (document.querySelector<HTMLAnchorElement>(`a[href="${path}"]`))!.click();
+      expect(location.pathname).toBe(path);
+      await vi.waitFor(() => expect(document.title).toBe(`${title} — CastDock`));
+      expect(document.activeElement?.tagName).toBe("H1");
+    };
+    await navigate("/library", "Library");
     expect(document.querySelector("audio[data-testid=castdock-audio]")).toBe(audio);
     expect(audio.currentTime).toBe(21);
     expect(audio.playbackRate).toBe(1.5);
     expect(playSpy).toHaveBeenCalled();
     expect(document.querySelector('[aria-label="Pause"]')).not.toBeNull();
 
-    for (const path of ["/history", "/system", "/library"]) {
-      (document.querySelector<HTMLAnchorElement>(`a[href="${path}"]`))!.click();
-      await vi.waitFor(() => expect(location.pathname).toBe(path));
+    for (const [path, title] of [["/history", "Play History"], ["/system", "System"], ["/library", "Library"]]) {
+      await navigate(path, title);
       expect(document.querySelector("audio[data-testid=castdock-audio]")).toBe(audio);
       expect(audio.currentTime).toBe(21);
       expect(document.querySelector('[aria-label="Pause"]')).not.toBeNull();
