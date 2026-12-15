@@ -60,3 +60,39 @@ func TestFetchReportsConfiguredSizeLimit(t *testing.T) {
 		}
 	}
 }
+
+type recordingTransport struct {
+	name  string
+	calls *[]string
+	next  http.RoundTripper
+}
+
+func (t recordingTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	*t.calls = append(*t.calls, t.name)
+	return t.next.RoundTrip(request)
+}
+
+func TestWrapTransportsSeparatesRefreshesFromPreviews(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`<?xml version="1.0"?><rss version="2.0"><channel><title>Show</title></channel></rss>`))
+	}))
+	defer server.Close()
+	fetcher := NewFetcher(time.Second, 1<<20, true)
+	var calls []string
+	wrap := func(name string) func(http.RoundTripper) http.RoundTripper {
+		return func(next http.RoundTripper) http.RoundTripper {
+			return recordingTransport{name: name, calls: &calls, next: next}
+		}
+	}
+	fetcher.WrapTransports(TransportWrappers{Feed: wrap("feed"), Preview: wrap("preview"), Media: wrap("media")})
+
+	if _, err := fetcher.Fetch(context.Background(), podcast.Feed{URL: server.URL}); err != nil {
+		t.Fatalf("Fetch() error = %v", err)
+	}
+	if _, err := fetcher.Preview(context.Background(), server.URL); err != nil {
+		t.Fatalf("Preview() error = %v", err)
+	}
+	if strings.Join(calls, ",") != "feed,preview" {
+		t.Fatalf("transport calls = %v", calls)
+	}
+}

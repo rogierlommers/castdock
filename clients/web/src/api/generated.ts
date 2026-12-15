@@ -147,9 +147,29 @@ export interface paths {
         };
         /**
          * Get read-only runtime and library diagnostics
-         * @description Returns runtime details, library and database statistics, recent bounded network events, and only the explicit configuration allow-list.
+         * @description Returns runtime details, library, listening and database statistics, process internals, recent bounded network events, and only the explicit configuration allow-list.
          */
         get: operations["getSystem"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/system/traffic": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get network traffic volume over time
+         * @description Totals of client requests to the API (by network event description and client) and of CastDock's own requests to the internet (feed refreshes, podcast previews, chapters and ID3 reads, directory lookups). Samples are kept in hourly buckets for 31 days; the series is zero-filled and aligned to UTC boundaries of its bucket size. Byte counts are message bodies: `bytesIn` entered CastDock and `bytesOut` left it. No URLs, hosts or search terms are recorded.
+         */
+        get: operations["getSystemTraffic"];
         put?: never;
         post?: never;
         delete?: never;
@@ -623,6 +643,7 @@ export interface components {
         System: {
             runtime: components["schemas"]["SystemRuntime"];
             statistics: components["schemas"]["SystemStatistics"];
+            server: components["schemas"]["SystemServerInternals"];
             networkEvents: components["schemas"]["NetworkEventSnapshot"];
             configuration: components["schemas"]["SystemConfiguration"];
         };
@@ -646,6 +667,152 @@ export interface components {
             databaseBytes: number;
             /** Format: date-time */
             latestFeedScan?: string;
+            listening: components["schemas"]["ListeningStatistics"];
+            trivia: components["schemas"]["LibraryTrivia"];
+            chapters: components["schemas"]["ChapterStatistics"];
+            /** @description Episodes per enclosure MIME type, most common first; the five most common, then `other`. A missing type is `unknown`. */
+            formats: {
+                type: string;
+                count: number;
+            }[];
+        };
+        /** @description Durations in seconds, from publisher-reported episode durations and saved playback. */
+        ListeningStatistics: {
+            /** @description Completed episodes plus positions of unfinished ones */
+            listenedSeconds: number;
+            /** @description Total duration of every episode */
+            librarySeconds: number;
+            inboxRemainingSeconds: number;
+            /** @description Unplayed time left in Up Next */
+            queueRemainingSeconds: number;
+            /** @description Mean of episodes with a known duration */
+            averageEpisodeSeconds: number;
+            longestEpisode?: components["schemas"]["EpisodeHighlight"];
+        };
+        LibraryTrivia: {
+            oldestEpisode?: components["schemas"]["EpisodeHighlight"];
+            newestEpisode?: components["schemas"]["EpisodeHighlight"];
+            /** @description The subscription with the most stored episodes */
+            busiestFeed?: {
+                /** Format: int64 */
+                feedId: number;
+                title: string;
+                episodeCount: number;
+            };
+            episodesLast30Days: number;
+            /** @description Subscriptions without an episode published in the last 90 days */
+            staleFeedCount: number;
+            /** @description Subscriptions whose last refresh failed */
+            failingFeedCount: number;
+            averageEpisodesPerFeed: number;
+        };
+        EpisodeHighlight: {
+            /** Format: int64 */
+            episodeId: number;
+            title: string;
+            feedTitle: string;
+            /** Format: date-time */
+            publishedAt?: string;
+            durationSeconds: number;
+        };
+        /** @description Episodes with fetched chapters per source, and episodes per other lookup status. */
+        ChapterStatistics: {
+            podlove: number;
+            json: number;
+            id3: number;
+            pending: number;
+            none: number;
+            failed: number;
+        };
+        /** @description Process and SQLite internals. Request counters cover the current process. */
+        SystemServerInternals: {
+            goroutines: number;
+            /** Format: int64 */
+            heapInUseBytes: number;
+            /** Format: int64 */
+            totalAllocBytes: number;
+            gcCycles: number;
+            cpus: number;
+            /** Format: int64 */
+            requestsServed: number;
+            /**
+             * Format: int64
+             * @description Responses with status 400–499
+             */
+            clientErrors: number;
+            /**
+             * Format: int64
+             * @description Responses with status 500–599
+             */
+            serverErrors: number;
+            sqliteVersion?: string;
+            journalMode?: string;
+            /** Format: int64 */
+            databasePageSize: number;
+            /** Format: int64 */
+            databasePages: number;
+            /** Format: int64 */
+            databaseFreePages: number;
+        };
+        SystemTraffic: {
+            /** @enum {string} */
+            range: "24h" | "7d" | "30d";
+            bucketSeconds: number;
+            /**
+             * Format: date-time
+             * @description Start of the first bucket
+             */
+            since: string;
+            client: components["schemas"]["TrafficTotals"];
+            upstream: components["schemas"]["TrafficTotals"];
+            series: {
+                /** Format: date-time */
+                start: string;
+                /**
+                 * Format: int64
+                 * @description Body bytes of client requests and responses
+                 */
+                clientBytes: number;
+                /**
+                 * Format: int64
+                 * @description Body bytes of CastDock's own internet requests and responses
+                 */
+                upstreamBytes: number;
+            }[];
+            /** @description Totals per direction and category, largest volume first */
+            categories: (components["schemas"]["TrafficTotals"] & {
+                /** @enum {string} */
+                direction: "client" | "upstream";
+                category: string;
+            })[];
+            /** @description Client totals per X-CastDock-Client name, largest volume first */
+            clients: (components["schemas"]["TrafficTotals"] & {
+                client: string;
+            })[];
+        };
+        TrafficTotals: {
+            /** Format: int64 */
+            requests: number;
+            /**
+             * Format: int64
+             * @description Status 400 or above
+             */
+            errors: number;
+            /**
+             * Format: int64
+             * @description Body bytes that entered CastDock
+             */
+            bytesIn: number;
+            /**
+             * Format: int64
+             * @description Body bytes that left CastDock
+             */
+            bytesOut: number;
+            /**
+             * Format: int64
+             * @description Mean request duration
+             */
+            averageMillis: number;
         };
         SystemConfiguration: {
             listenAddress: string;
@@ -1163,6 +1330,32 @@ export interface operations {
                     "application/json": components["schemas"]["System"];
                 };
             };
+            401: components["responses"]["UnauthorizedAPIError"];
+            500: components["responses"]["InternalAPIError"];
+        };
+    };
+    getSystemTraffic: {
+        parameters: {
+            query?: {
+                /** @description 24h (hourly buckets, default), 7d (6-hour buckets) or 30d (daily buckets) */
+                range?: "24h" | "7d" | "30d";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Traffic totals for the range */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SystemTraffic"];
+                };
+            };
+            400: components["responses"]["BadAPIRequest"];
             401: components["responses"]["UnauthorizedAPIError"];
             500: components["responses"]["InternalAPIError"];
         };

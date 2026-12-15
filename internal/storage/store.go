@@ -174,6 +174,9 @@ func (s *Store) LibraryStatistics(ctx context.Context) (podcast.LibraryStatistic
 		return podcast.LibraryStatistics{}, fmt.Errorf("read database page size: %w", err)
 	}
 	statistics.DatabaseBytes = pageCount * pageSize
+	if err := s.loadDetailedStatistics(ctx, &statistics, time.Now()); err != nil {
+		return podcast.LibraryStatistics{}, err
+	}
 	return statistics, nil
 }
 

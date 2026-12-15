@@ -137,12 +137,12 @@ func TestAPISystemReturnsExplicitAllowListedData(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
 		t.Fatalf("decode system: %v", err)
 	}
-	for _, field := range []string{"runtime", "statistics", "networkEvents", "configuration"} {
+	for _, field := range []string{"runtime", "statistics", "server", "networkEvents", "configuration"} {
 		if _, ok := payload[field]; !ok {
 			t.Errorf("missing field %q: %s", field, response.Body.String())
 		}
 	}
-	if len(payload) != 4 {
+	if len(payload) != 5 {
 		t.Fatalf("top-level fields=%v", payload)
 	}
 	body := response.Body.String()
@@ -170,7 +170,7 @@ func TestAPISystemReportsDiscoveryOff(t *testing.T) {
 func TestAPISystemRoutesRequireAuthentication(t *testing.T) {
 	authentication := authn.New("listener", "password", time.Hour)
 	server := newSystemAPITestServer(t, &fakeRepository{}, Options{Authentication: authentication})
-	for _, path := range []string{"/api/history", "/api/system", "/api/system/network-events/stream"} {
+	for _, path := range []string{"/api/history", "/api/system", "/api/system/network-events/stream", "/api/system/traffic"} {
 		t.Run(path, func(t *testing.T) {
 			response := httptest.NewRecorder()
 			server.Handler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "http://castdock.test"+path, nil))
@@ -452,4 +452,63 @@ func authenticatedAPIRequest(t *testing.T, authentication *authn.Manager, target
 	request := httptest.NewRequest(http.MethodGet, target, nil)
 	request.AddCookie(&http.Cookie{Name: sessionCookieName, Value: token})
 	return request, token
+}
+
+func TestAPISystemTrafficReportsClientRequestsByCategory(t *testing.T) {
+	server := newSystemAPITestServer(t, &fakeRepository{}, Options{})
+	for range 2 {
+		request := httptest.NewRequest(http.MethodGet, "http://castdock.test/api/home", nil)
+		request.Header.Set("X-CastDock-Client", "ios")
+		server.Handler().ServeHTTP(httptest.NewRecorder(), request)
+	}
+	server.Handler().ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "http://castdock.test/index.html", nil))
+
+	response := httptest.NewRecorder()
+	server.Handler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "http://castdock.test/api/system/traffic?range=7d", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+	}
+	var payload apiTrafficResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode traffic: %v", err)
+	}
+	if payload.Range != "7d" || payload.BucketSeconds != 6*3600 || len(payload.Series) != 28 {
+		t.Fatalf("range=%q bucket=%d series=%d", payload.Range, payload.BucketSeconds, len(payload.Series))
+	}
+	if payload.Client.Requests != 2 || payload.Client.BytesOut <= 0 || len(payload.Categories) != 1 {
+		t.Fatalf("payload = %+v", payload)
+	}
+	category := payload.Categories[0]
+	if category.Direction != "client" || category.Category != "Home synchronized" || category.Requests != 2 {
+		t.Fatalf("category = %+v", category)
+	}
+	if len(payload.Clients) != 1 || payload.Clients[0].Client != "ios" {
+		t.Fatalf("clients = %+v", payload.Clients)
+	}
+	if strings.Contains(response.Body.String(), "/api/home") {
+		t.Fatalf("traffic response exposed a path: %s", response.Body.String())
+	}
+}
+
+func TestAPISystemTrafficRejectsUnknownRange(t *testing.T) {
+	server := newSystemAPITestServer(t, &fakeRepository{}, Options{})
+	response := httptest.NewRecorder()
+	server.Handler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "http://castdock.test/api/system/traffic?range=1y", nil))
+	assertAPIError(t, response, http.StatusBadRequest, "invalid_query")
+}
+
+func TestAPISystemReportsServerInternals(t *testing.T) {
+	server := newSystemAPITestServer(t, &fakeRepository{}, Options{})
+	server.Handler().ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "http://castdock.test/api/feeds/abc", nil))
+	response := httptest.NewRecorder()
+	server.Handler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "http://castdock.test/api/system", nil))
+	var payload struct {
+		Server apiServerInternals `json:"server"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode system: %v", err)
+	}
+	if payload.Server.Goroutines <= 0 || payload.Server.RequestsServed != 1 || payload.Server.ClientErrors != 1 || payload.Server.CPUs <= 0 {
+		t.Fatalf("server internals = %+v", payload.Server)
+	}
 }

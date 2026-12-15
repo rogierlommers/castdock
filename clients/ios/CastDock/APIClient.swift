@@ -107,6 +107,10 @@ actor APIClient {
         try await decoded(path: "/api/system")
     }
 
+    func systemTraffic(range: SystemTraffic.Range) async throws -> SystemTraffic {
+        try await decoded(path: "/api/system/traffic", query: ["range": range.rawValue])
+    }
+
     /// The server's live network-event history. Each element is a complete, newest-first snapshot,
     /// sent once on connect and again whenever an event is recorded. The stream ends when the server
     /// closes the connection; cancelling the consuming task closes it early.

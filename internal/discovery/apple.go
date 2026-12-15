@@ -178,3 +178,9 @@ func (a *Apple) get(ctx context.Context, endpoint string, target any) error {
 	}
 	return getJSON(ctx, a.client, request, target)
 }
+
+// WrapTransport wraps the directory client's transport, for example to measure
+// traffic; call it once, before the provider is used.
+func (a *Apple) WrapTransport(wrap func(http.RoundTripper) http.RoundTripper) {
+	wrapClientTransport(a.client, wrap)
+}

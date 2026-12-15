@@ -108,6 +108,8 @@ func networkEventDescription(method, path string) string {
 		return "Play History synchronized"
 	case method == http.MethodGet && path == "/api/system":
 		return "System synchronized"
+	case method == http.MethodGet && path == "/api/system/traffic":
+		return "Traffic statistics synchronized"
 	case method == http.MethodGet && path == "/api/system/network-events/stream":
 		return "System network events streamed"
 	case method == http.MethodGet && path == "/api/discover/search":
@@ -120,6 +122,32 @@ func networkEventDescription(method, path string) string {
 		return "Health checked"
 	case method == http.MethodDelete && strings.HasPrefix(path, "/api/feeds/"):
 		return "Subscription removed"
+	case method == http.MethodPost && path == "/api/feeds":
+		return "Subscription added"
+	case method == http.MethodGet && path == "/api/feeds":
+		return "Subscriptions synchronized"
+	case method == http.MethodPost && path == "/api/feeds/refresh":
+		return "Library refresh started"
+	case method == http.MethodPost && strings.HasPrefix(path, "/api/feeds/") && strings.HasSuffix(path, "/refresh"):
+		return "Subscription refreshed"
+	case method == http.MethodPost && strings.HasPrefix(path, "/api/feeds/") && strings.HasSuffix(path, "/playback-options"):
+		return "Playback speed saved"
+	case method == http.MethodGet && strings.HasPrefix(path, "/api/feeds/"):
+		return "Subscription synchronized"
+	case method == http.MethodPost && path == "/api/library/import":
+		return "OPML imported"
+	case method == http.MethodGet && path == "/api/library/import":
+		return "OPML import progress checked"
+	case method == http.MethodGet && path == "/api/library/export.opml":
+		return "OPML exported"
+	case method == http.MethodGet && path == "/api/episodes/recent":
+		return "Recent episodes synchronized"
+	case method == http.MethodGet && path == "/api/episodes/archive":
+		return "Archive synchronized"
+	case method == http.MethodGet && path == "/api/episodes/search":
+		return "Episodes searched"
+	case method == http.MethodGet && path == "/api/session":
+		return "Session checked"
 	case method == http.MethodPost && path == "/api/queue/reorder":
 		return "Up Next reordered"
 	case method == http.MethodPost && strings.HasSuffix(path, "/playback"):

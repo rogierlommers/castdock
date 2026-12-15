@@ -202,7 +202,7 @@ paths:
     get:
       tags: [System]
       summary: Get read-only runtime and library diagnostics
-      description: Returns runtime details, library and database statistics, recent bounded network events, and only the explicit configuration allow-list.
+      description: Returns runtime details, library, listening and database statistics, process internals, recent bounded network events, and only the explicit configuration allow-list.
       operationId: getSystem
       responses:
         "200":
@@ -211,6 +211,39 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/System"
+        "401":
+          $ref: "#/components/responses/UnauthorizedAPIError"
+        "500":
+          $ref: "#/components/responses/InternalAPIError"
+  /api/system/traffic:
+    get:
+      tags: [System]
+      summary: Get network traffic volume over time
+      description: >-
+        Totals of client requests to the API (by network event description and client) and of
+        CastDock's own requests to the internet (feed refreshes, podcast previews, chapters and ID3
+        reads, directory lookups). Samples are kept in hourly buckets for 31 days; the series is
+        zero-filled and aligned to UTC boundaries of its bucket size. Byte counts are message bodies:
+        `bytesIn` entered CastDock and `bytesOut` left it. No URLs, hosts or search terms are recorded.
+      operationId: getSystemTraffic
+      parameters:
+        - name: range
+          in: query
+          required: false
+          description: 24h (hourly buckets, default), 7d (6-hour buckets) or 30d (daily buckets)
+          schema:
+            type: string
+            enum: ["24h", "7d", "30d"]
+            default: "24h"
+      responses:
+        "200":
+          description: Traffic totals for the range
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemTraffic"
+        "400":
+          $ref: "#/components/responses/BadAPIRequest"
         "401":
           $ref: "#/components/responses/UnauthorizedAPIError"
         "500":
@@ -1033,13 +1066,15 @@ components:
             $ref: "#/components/schemas/Episode"
     System:
       type: object
-      required: [runtime, statistics, networkEvents, configuration]
+      required: [runtime, statistics, server, networkEvents, configuration]
       additionalProperties: false
       properties:
         runtime:
           $ref: "#/components/schemas/SystemRuntime"
         statistics:
           $ref: "#/components/schemas/SystemStatistics"
+        server:
+          $ref: "#/components/schemas/SystemServerInternals"
         networkEvents:
           $ref: "#/components/schemas/NetworkEventSnapshot"
         configuration:
@@ -1055,7 +1090,7 @@ components:
         uptime: {type: string, description: Human-readable process uptime}
     SystemStatistics:
       type: object
-      required: [feedCount, episodeCount, inboxCount, queuedCount, archivedCount, completedCount, inProgressCount, databaseBytes]
+      required: [feedCount, episodeCount, inboxCount, queuedCount, archivedCount, completedCount, inProgressCount, databaseBytes, listening, trivia, chapters, formats]
       additionalProperties: false
       properties:
         feedCount: {type: integer, minimum: 0}
@@ -1067,6 +1102,154 @@ components:
         inProgressCount: {type: integer, minimum: 0}
         databaseBytes: {type: integer, format: int64, minimum: 0}
         latestFeedScan: {type: string, format: date-time}
+        listening:
+          $ref: "#/components/schemas/ListeningStatistics"
+        trivia:
+          $ref: "#/components/schemas/LibraryTrivia"
+        chapters:
+          $ref: "#/components/schemas/ChapterStatistics"
+        formats:
+          type: array
+          maxItems: 6
+          description: Episodes per enclosure MIME type, most common first; the five most common, then `other`. A missing type is `unknown`.
+          items:
+            type: object
+            required: [type, count]
+            additionalProperties: false
+            properties:
+              type: {type: string}
+              count: {type: integer, minimum: 0}
+    ListeningStatistics:
+      type: object
+      description: Durations in seconds, from publisher-reported episode durations and saved playback.
+      required: [listenedSeconds, librarySeconds, inboxRemainingSeconds, queueRemainingSeconds, averageEpisodeSeconds]
+      additionalProperties: false
+      properties:
+        listenedSeconds: {type: number, minimum: 0, description: Completed episodes plus positions of unfinished ones}
+        librarySeconds: {type: number, minimum: 0, description: Total duration of every episode}
+        inboxRemainingSeconds: {type: number, minimum: 0}
+        queueRemainingSeconds: {type: number, minimum: 0, description: Unplayed time left in Up Next}
+        averageEpisodeSeconds: {type: number, minimum: 0, description: Mean of episodes with a known duration}
+        longestEpisode:
+          $ref: "#/components/schemas/EpisodeHighlight"
+    LibraryTrivia:
+      type: object
+      required: [episodesLast30Days, staleFeedCount, failingFeedCount, averageEpisodesPerFeed]
+      additionalProperties: false
+      properties:
+        oldestEpisode:
+          $ref: "#/components/schemas/EpisodeHighlight"
+        newestEpisode:
+          $ref: "#/components/schemas/EpisodeHighlight"
+        busiestFeed:
+          type: object
+          description: The subscription with the most stored episodes
+          required: [feedId, title, episodeCount]
+          additionalProperties: false
+          properties:
+            feedId: {type: integer, format: int64}
+            title: {type: string}
+            episodeCount: {type: integer, minimum: 0}
+        episodesLast30Days: {type: integer, minimum: 0}
+        staleFeedCount: {type: integer, minimum: 0, description: Subscriptions without an episode published in the last 90 days}
+        failingFeedCount: {type: integer, minimum: 0, description: Subscriptions whose last refresh failed}
+        averageEpisodesPerFeed: {type: number, minimum: 0}
+    EpisodeHighlight:
+      type: object
+      required: [episodeId, title, feedTitle, durationSeconds]
+      additionalProperties: false
+      properties:
+        episodeId: {type: integer, format: int64}
+        title: {type: string}
+        feedTitle: {type: string}
+        publishedAt: {type: string, format: date-time}
+        durationSeconds: {type: integer, minimum: 0}
+    ChapterStatistics:
+      type: object
+      description: Episodes with fetched chapters per source, and episodes per other lookup status.
+      required: [podlove, json, id3, pending, none, failed]
+      additionalProperties: false
+      properties:
+        podlove: {type: integer, minimum: 0}
+        json: {type: integer, minimum: 0}
+        id3: {type: integer, minimum: 0}
+        pending: {type: integer, minimum: 0}
+        none: {type: integer, minimum: 0}
+        failed: {type: integer, minimum: 0}
+    SystemServerInternals:
+      type: object
+      description: Process and SQLite internals. Request counters cover the current process.
+      required: [goroutines, heapInUseBytes, totalAllocBytes, gcCycles, cpus, requestsServed, clientErrors, serverErrors, databasePageSize, databasePages, databaseFreePages]
+      additionalProperties: false
+      properties:
+        goroutines: {type: integer, minimum: 0}
+        heapInUseBytes: {type: integer, format: int64, minimum: 0}
+        totalAllocBytes: {type: integer, format: int64, minimum: 0}
+        gcCycles: {type: integer, minimum: 0}
+        cpus: {type: integer, minimum: 0}
+        requestsServed: {type: integer, format: int64, minimum: 0}
+        clientErrors: {type: integer, format: int64, minimum: 0, description: Responses with status 400–499}
+        serverErrors: {type: integer, format: int64, minimum: 0, description: Responses with status 500–599}
+        sqliteVersion: {type: string}
+        journalMode: {type: string}
+        databasePageSize: {type: integer, format: int64, minimum: 0}
+        databasePages: {type: integer, format: int64, minimum: 0}
+        databaseFreePages: {type: integer, format: int64, minimum: 0}
+    SystemTraffic:
+      type: object
+      required: [range, bucketSeconds, since, client, upstream, series, categories, clients]
+      additionalProperties: false
+      properties:
+        range:
+          type: string
+          enum: ["24h", "7d", "30d"]
+        bucketSeconds: {type: integer, minimum: 3600}
+        since: {type: string, format: date-time, description: Start of the first bucket}
+        client:
+          $ref: "#/components/schemas/TrafficTotals"
+        upstream:
+          $ref: "#/components/schemas/TrafficTotals"
+        series:
+          type: array
+          maxItems: 30
+          items:
+            type: object
+            required: [start, clientBytes, upstreamBytes]
+            additionalProperties: false
+            properties:
+              start: {type: string, format: date-time}
+              clientBytes: {type: integer, format: int64, minimum: 0, description: Body bytes of client requests and responses}
+              upstreamBytes: {type: integer, format: int64, minimum: 0, description: Body bytes of CastDock's own internet requests and responses}
+        categories:
+          type: array
+          description: Totals per direction and category, largest volume first
+          items:
+            allOf:
+              - $ref: "#/components/schemas/TrafficTotals"
+              - type: object
+                required: [direction, category]
+                properties:
+                  direction: {type: string, enum: [client, upstream]}
+                  category: {type: string, maxLength: 128}
+        clients:
+          type: array
+          description: Client totals per X-CastDock-Client name, largest volume first
+          items:
+            allOf:
+              - $ref: "#/components/schemas/TrafficTotals"
+              - type: object
+                required: [client]
+                properties:
+                  client: {type: string, maxLength: 64}
+    TrafficTotals:
+      type: object
+      required: [requests, errors, bytesIn, bytesOut, averageMillis]
+      properties:
+        requests: {type: integer, format: int64, minimum: 0}
+        errors: {type: integer, format: int64, minimum: 0, description: Status 400 or above, or a failed upstream connection}
+        bytesIn: {type: integer, format: int64, minimum: 0, description: Body bytes that entered CastDock}
+        bytesOut: {type: integer, format: int64, minimum: 0, description: Body bytes that left CastDock}
+        averageMillis: {type: integer, format: int64, minimum: 0, description: Mean request duration}
     SystemConfiguration:
       type: object
       required: [listenAddress, databasePath, refreshInterval, refreshConcurrency, httpTimeout, maxFeedBytes, maxOPMLBytes, maxOPMLFeeds, allowPrivateFeeds, logLevel, accessLogEnabled, authenticationEnabled, sessionTTL, discoveryProvider]

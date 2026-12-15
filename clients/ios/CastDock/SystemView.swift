@@ -13,6 +13,7 @@ struct SystemView: View {
     @State private var confirmsDisconnect = false
     @StateObject private var networkEvents = NetworkEventFeed()
     @State private var networkEventStreamAttempt = 0
+    @State private var trafficReload = 0
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -22,6 +23,8 @@ struct SystemView: View {
                 connectionSection
                 if let system {
                     statisticsSection(system.statistics)
+                    TrafficSection(reloadToken: trafficReload)
+                    StatisticsDetailSections(statistics: system.statistics, server: system.server)
                     runtimeSection(system)
                     configurationSection(system.configuration)
                 } else if let loadError {
@@ -46,6 +49,7 @@ struct SystemView: View {
             }
             .refreshable {
                 if networkEvents.connection == .disconnected { networkEventStreamAttempt += 1 }
+                trafficReload += 1
                 await loadSystem()
                 await model.refreshCachedFiles()
             }
@@ -106,7 +110,7 @@ struct SystemView: View {
     // MARK: Server
 
     private func statisticsSection(_ statistics: SystemInfo.Statistics) -> some View {
-        Section("Library statistics") {
+        Section("Statistics") {
             // Rows of 2, 3 and 2 keep the seven tiles balanced instead of leaving one orphaned.
             VStack(spacing: 10) {
                 HStack(spacing: 10) {

@@ -17,6 +17,7 @@ import (
 	"github.com/rlommers/castdock/internal/server"
 	"github.com/rlommers/castdock/internal/storage"
 	"github.com/rlommers/castdock/internal/syndication"
+	"github.com/rlommers/castdock/internal/traffic"
 )
 
 func main() {
@@ -43,7 +44,23 @@ func run() error {
 	}
 	defer store.Close()
 
+	meter := traffic.NewMeter(store, logger)
+	meterCtx, stopMeter := context.WithCancel(context.Background())
+	defer stopMeter()
+	meter.Start(meterCtx)
+	// stopTraffic runs after other background work settles, so its last
+	// requests are counted before the final flush.
+	stopTraffic := func() {
+		stopMeter()
+		meter.Wait()
+	}
+
 	fetcher := syndication.NewFetcher(cfg.HTTPTimeout, cfg.MaxFeedBytes, cfg.AllowPrivateFeeds)
+	fetcher.WrapTransports(syndication.TransportWrappers{
+		Feed:    traffic.Wrapper(meter, "Feed refresh"),
+		Preview: traffic.Wrapper(meter, "Podcast preview"),
+		Media:   traffic.Wrapper(meter, "Chapters and ID3"),
+	})
 	feedService := syndication.NewService(ctx, store, fetcher, logger, cfg.RefreshConcurrency)
 	chapterService := syndication.NewChapterService(ctx, store, fetcher, logger)
 	authentication := auth.New("", "", cfg.SessionTTL)
@@ -58,9 +75,13 @@ func run() error {
 	var directory discovery.Provider
 	switch cfg.DiscoveryProvider {
 	case config.DiscoveryPodcastIndex:
-		directory = discovery.NewPodcastIndex(cfg.PodcastIndexKey, cfg.PodcastIndexSecret)
+		podcastIndex := discovery.NewPodcastIndex(cfg.PodcastIndexKey, cfg.PodcastIndexSecret)
+		podcastIndex.WrapTransport(traffic.Wrapper(meter, "Directory lookup"))
+		directory = podcastIndex
 	case config.DiscoveryApple:
-		directory = discovery.NewApple()
+		apple := discovery.NewApple()
+		apple.WrapTransport(traffic.Wrapper(meter, "Directory lookup"))
+		directory = apple
 	}
 	discoveryService := discovery.NewService(directory, store, discovery.Options{Logger: logger, Previewer: fetcher})
 	webServer, err := server.New(store, feedService, logger, server.Options{
@@ -70,6 +91,7 @@ func run() error {
 		Authentication: authentication,
 		Chapters:       chapterService,
 		Discovery:      discoveryService,
+		Traffic:        meter,
 		SystemConfig: server.SystemConfiguration{
 			StartedAt:             startedAt,
 			ListenAddress:         cfg.ListenAddr,
@@ -117,11 +139,13 @@ func run() error {
 		shutdownErr := httpServer.Shutdown(shutdownCtx)
 		feedService.WaitForRefreshes()
 		chapterService.Wait()
+		stopTraffic()
 		return shutdownErr
 	case err := <-serverErrors:
 		cancel()
 		feedService.WaitForRefreshes()
 		chapterService.Wait()
+		stopTraffic()
 		if errors.Is(err, http.ErrServerClosed) {
 			return nil
 		}

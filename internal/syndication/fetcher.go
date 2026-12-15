@@ -35,8 +35,11 @@ type Fetcher struct {
 	// the feed transport and its private-network policy but allows longer
 	// redirect chains.
 	mediaClient *http.Client
-	parser      *gofeed.Parser
-	maxBytes    int64
+	// previewClient is client under its own name, so previews can be
+	// measured apart from refreshes.
+	previewClient *http.Client
+	parser        *gofeed.Parser
+	maxBytes      int64
 }
 
 func NewFetcher(timeout time.Duration, maxBytes int64, allowPrivate bool) *Fetcher {
@@ -72,7 +75,28 @@ func NewFetcher(timeout time.Duration, maxBytes int64, allowPrivate bool) *Fetch
 
 	client := &http.Client{Timeout: timeout, Transport: transport, CheckRedirect: checkRedirects(5)}
 	mediaClient := &http.Client{Timeout: timeout, Transport: transport, CheckRedirect: checkRedirects(maxMediaRedirects)}
-	return &Fetcher{client: client, mediaClient: mediaClient, parser: gofeed.NewParser(), maxBytes: maxBytes}
+	previewClient := &http.Client{Timeout: timeout, Transport: transport, CheckRedirect: checkRedirects(5)}
+	return &Fetcher{client: client, mediaClient: mediaClient, previewClient: previewClient, parser: gofeed.NewParser(), maxBytes: maxBytes}
+}
+
+// TransportWrappers wrap the fetcher's transport per kind of request, for
+// example to measure traffic. A nil wrapper leaves that kind unchanged.
+type TransportWrappers struct {
+	Feed    func(http.RoundTripper) http.RoundTripper
+	Preview func(http.RoundTripper) http.RoundTripper
+	Media   func(http.RoundTripper) http.RoundTripper
+}
+
+// WrapTransports applies wrappers; call it once, before the fetcher is used.
+func (f *Fetcher) WrapTransports(wrappers TransportWrappers) {
+	for _, pair := range []struct {
+		client *http.Client
+		wrap   func(http.RoundTripper) http.RoundTripper
+	}{{f.client, wrappers.Feed}, {f.previewClient, wrappers.Preview}, {f.mediaClient, wrappers.Media}} {
+		if pair.wrap != nil {
+			pair.client.Transport = pair.wrap(pair.client.Transport)
+		}
+	}
 }
 
 func checkRedirects(limit int) func(*http.Request, []*http.Request) error {
@@ -86,6 +110,10 @@ func checkRedirects(limit int) func(*http.Request, []*http.Request) error {
 }
 
 func (f *Fetcher) Fetch(ctx context.Context, feed podcast.Feed) (FetchResult, error) {
+	return f.fetch(ctx, f.client, feed)
+}
+
+func (f *Fetcher) fetch(ctx context.Context, client *http.Client, feed podcast.Feed) (FetchResult, error) {
 	normalized, err := NormalizeURL(feed.URL)
 	if err != nil {
 		return FetchResult{}, err
@@ -103,7 +131,7 @@ func (f *Fetcher) Fetch(ctx context.Context, feed podcast.Feed) (FetchResult, er
 		req.Header.Set("If-Modified-Since", feed.LastModified)
 	}
 
-	resp, err := f.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return FetchResult{}, fmt.Errorf("fetch feed: %w", err)
 	}
@@ -228,7 +256,7 @@ func firstNonEmpty(values ...string) string {
 // what a show is about before subscribing. The usual URL, redirect,
 // private-network and size rules apply.
 func (f *Fetcher) Preview(ctx context.Context, rawURL string) (podcast.ParsedFeed, error) {
-	result, err := f.Fetch(ctx, podcast.Feed{URL: rawURL})
+	result, err := f.fetch(ctx, f.previewClient, podcast.Feed{URL: rawURL})
 	if err != nil {
 		return podcast.ParsedFeed{}, err
 	}

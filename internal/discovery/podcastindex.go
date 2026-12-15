@@ -180,3 +180,9 @@ func podcastIndexSignature(key, secret, date string) string {
 	sum := sha1.Sum([]byte(key + secret + date))
 	return hex.EncodeToString(sum[:])
 }
+
+// WrapTransport wraps the directory client's transport, for example to measure
+// traffic; call it once, before the provider is used.
+func (p *PodcastIndex) WrapTransport(wrap func(http.RoundTripper) http.RoundTripper) {
+	wrapClientTransport(p.client, wrap)
+}

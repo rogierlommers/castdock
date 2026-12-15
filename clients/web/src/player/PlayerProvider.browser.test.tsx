@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "../app/App";
 import { AuthProvider } from "../auth/AuthProvider";
+import { detailedStatistics, serverInternals, trafficReport } from "../features/system/systemFixtures";
 
 const episode = {
   id: 7, feedId: 3, podcastTitle: "Syntax", title: "Persistent players", description: "Notes",
@@ -21,10 +22,12 @@ describe("persistent player browser integration", () => {
       if (path === "/api/session") return new Response(JSON.stringify({ authenticationEnabled: false, authenticated: true }));
       if (path === "/api/home") return new Response(JSON.stringify({ inbox: [], upNext: [episode] }));
       if (path === "/api/episodes/7") return new Response(JSON.stringify(episode));
+      if (path.startsWith("/api/system/traffic")) return new Response(JSON.stringify(trafficReport()));
       if (path === "/api/history") return new Response(JSON.stringify({ items: [episode] }));
       if (path === "/api/system") return new Response(JSON.stringify({
         runtime: { applicationVersion: "test", goVersion: "go-test", startedAt: "2026-11-20T10:00:00Z", uptime: "2h" },
-        statistics: { feedCount: 1, episodeCount: 1, inboxCount: 0, queuedCount: 1, archivedCount: 0, completedCount: 0, inProgressCount: 1, databaseBytes: 1024 },
+        statistics: { feedCount: 1, episodeCount: 1, inboxCount: 0, queuedCount: 1, archivedCount: 0, completedCount: 0, inProgressCount: 1, databaseBytes: 1024, ...detailedStatistics() },
+        server: serverInternals(),
         networkEvents: [],
         configuration: { listenAddress: ":8080", databasePath: "/data/test.db", refreshInterval: "1h", refreshConcurrency: 1, httpTimeout: "15s", maxFeedBytes: 1024, maxOPMLBytes: 1024, maxOPMLFeeds: 10, allowPrivateFeeds: false, logLevel: "info", accessLogEnabled: false, authenticationEnabled: false, sessionTTL: "24h", discoveryProvider: "Off" },
       }));

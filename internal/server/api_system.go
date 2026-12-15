@@ -15,6 +15,7 @@ type apiHistoryResponse struct {
 type apiSystemResponse struct {
 	Runtime       apiSystemRuntime       `json:"runtime"`
 	Statistics    apiSystemStatistics    `json:"statistics"`
+	Server        apiServerInternals     `json:"server"`
 	NetworkEvents []networkEvent         `json:"networkEvents"`
 	Configuration apiSystemConfiguration `json:"configuration"`
 }
@@ -27,15 +28,19 @@ type apiSystemRuntime struct {
 }
 
 type apiSystemStatistics struct {
-	FeedCount       int        `json:"feedCount"`
-	EpisodeCount    int        `json:"episodeCount"`
-	InboxCount      int        `json:"inboxCount"`
-	QueuedCount     int        `json:"queuedCount"`
-	ArchivedCount   int        `json:"archivedCount"`
-	CompletedCount  int        `json:"completedCount"`
-	InProgressCount int        `json:"inProgressCount"`
-	DatabaseBytes   int64      `json:"databaseBytes"`
-	LatestFeedScan  *time.Time `json:"latestFeedScan,omitempty"`
+	FeedCount       int                    `json:"feedCount"`
+	EpisodeCount    int                    `json:"episodeCount"`
+	InboxCount      int                    `json:"inboxCount"`
+	QueuedCount     int                    `json:"queuedCount"`
+	ArchivedCount   int                    `json:"archivedCount"`
+	CompletedCount  int                    `json:"completedCount"`
+	InProgressCount int                    `json:"inProgressCount"`
+	DatabaseBytes   int64                  `json:"databaseBytes"`
+	LatestFeedScan  *time.Time             `json:"latestFeedScan,omitempty"`
+	Listening       apiListeningStatistics `json:"listening"`
+	Trivia          apiLibraryTrivia       `json:"trivia"`
+	Chapters        apiChapterStatistics   `json:"chapters"`
+	Formats         []apiFormatCount       `json:"formats"`
 }
 
 type apiSystemConfiguration struct {
@@ -70,12 +75,18 @@ func (s *Server) apiSystem(w http.ResponseWriter, r *http.Request) {
 		s.apiInternalError(w, r, err)
 		return
 	}
+	internals, err := s.serverInternals(r.Context())
+	if err != nil {
+		s.apiInternalError(w, r, err)
+		return
+	}
 	s.writeJSON(w, apiSystemResponse{
 		Runtime: apiSystemRuntime{
 			ApplicationVersion: applicationVersion(), GoVersion: runtime.Version(),
 			StartedAt: s.systemConfig.StartedAt, Uptime: formatUptime(time.Since(s.systemConfig.StartedAt)),
 		},
 		Statistics:    newAPISystemStatistics(statistics),
+		Server:        internals,
 		NetworkEvents: s.networkEvents.recent(),
 		Configuration: newAPISystemConfiguration(s.systemConfig),
 	})
@@ -92,6 +103,8 @@ func newAPISystemStatistics(statistics podcast.LibraryStatistics) apiSystemStati
 		ArchivedCount: statistics.ArchivedCount, CompletedCount: statistics.CompletedCount,
 		InProgressCount: statistics.InProgressCount, DatabaseBytes: statistics.DatabaseBytes,
 		LatestFeedScan: statistics.LatestFeedScan,
+		Listening:      newAPIListeningStatistics(statistics.Listening), Trivia: newAPILibraryTrivia(statistics.Trivia),
+		Chapters: newAPIChapterStatistics(statistics), Formats: newAPIFormats(statistics.Formats),
 	}
 }
 
