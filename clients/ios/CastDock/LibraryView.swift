@@ -9,7 +9,7 @@ enum LibrarySection: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .subscriptions: "Subscriptions"
+        case .subscriptions: "Podcasts"
         case .recent: "Recent"
         case .discover: "Discover"
         case .status: "Status"
