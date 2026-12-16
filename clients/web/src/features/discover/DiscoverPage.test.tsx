@@ -5,7 +5,8 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { components } from "../../api/generated";
-import { LibraryRoutes } from "./LibraryRoutes";
+import { LibraryRoutes } from "../library/LibraryRoutes";
+import { DiscoverPage } from "./DiscoverPage";
 
 vi.mock("../../player/PlayerProvider", async (importOriginal) => {
   const original = await importOriginal<typeof import("../../player/PlayerProvider")>();
@@ -33,13 +34,13 @@ const podcast = (title: string, overrides: Partial<DirectoryPodcast> = {}): Dire
   ...overrides,
 });
 
-function renderDiscover() {
+function renderDiscover(path = "/discover") {
   cleanup();
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={["/library/discover"]}>
-        <Routes><Route path="/library/*" element={<LibraryRoutes />} /></Routes>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes><Route path="/discover" element={<DiscoverPage />} /><Route path="/library/*" element={<LibraryRoutes />} /></Routes>
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -66,6 +67,14 @@ describe("DiscoverPage", () => {
     window.localStorage.clear();
   });
 
+  it("sends old Library → Discover links to the Discover area", async () => {
+    stubFetch((path) => (path === "/api/discover" ? json({ enabled: false, provider: null, capabilities: { search: false, trending: false, categories: false, countryFilter: false, languageFilter: false } }) : undefined));
+    renderDiscover("/library/discover");
+    expect(await screen.findByRole("heading", { level: 1, name: "Discover" })).toBeInTheDocument();
+    expect(await screen.findByText("Discovery is turned off")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Podcasts" })).toHaveAttribute("href", "/library");
+  });
+
   it("is reachable from the Library navigation and shows trending shows with subscribe state", async () => {
     stubFetch((path) => {
       if (path === "/api/feeds") return json({ items: [], page: 1, hasPrevious: false, hasNext: false });
@@ -74,8 +83,7 @@ describe("DiscoverPage", () => {
       return undefined;
     });
     renderDiscover();
-    expect(within(screen.getByRole("navigation", { name: "Library" })).getByRole("link", { name: "Discover" })).toHaveAttribute("aria-current", "page");
-    expect(await screen.findByRole("heading", { level: 1, name: "Find podcasts" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Discover" })).toBeInTheDocument();
     const results = await screen.findByRole("list");
     const tiles = within(results).getAllByRole("listitem");
     expect(tiles).toHaveLength(2);

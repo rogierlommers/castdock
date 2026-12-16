@@ -4,10 +4,11 @@ enum AppTab: String {
     case listen
     case library
     case history
+    case discover
     case system
 }
 
-/// The four areas of the web client — Listen, Library, Play History and System — as an always
+/// The five areas of the web client — Listen, Library, Play History, Discover and System — as an always
 /// visible tab bar. Outside Listen, a mini player keeps playback in reach and leads back to it.
 struct RootTabView: View {
     @EnvironmentObject private var model: AppModel
@@ -29,6 +30,11 @@ struct RootTabView: View {
                 .miniPlayer(model: model) { selection = .listen }
                 .tabItem { Label("Play History", systemImage: "clock.arrow.circlepath") }
                 .tag(AppTab.history)
+
+            DiscoverTabView()
+                .miniPlayer(model: model) { selection = .listen }
+                .tabItem { Label("Discover", systemImage: "magnifyingglass") }
+                .tag(AppTab.discover)
 
             SystemView()
                 .miniPlayer(model: model) { selection = .listen }

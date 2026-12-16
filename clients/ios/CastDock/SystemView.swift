@@ -22,7 +22,6 @@ struct SystemView: View {
             List {
                 connectionSection
                 if let system {
-                    statisticsSection(system.statistics)
                     TrafficSection(reloadToken: trafficReload)
                     StatisticsDetailSections(statistics: system.statistics, server: system.server)
                     runtimeSection(system)
@@ -108,28 +107,6 @@ struct SystemView: View {
     }
 
     // MARK: Server
-
-    private func statisticsSection(_ statistics: SystemInfo.Statistics) -> some View {
-        Section("Statistics") {
-            // Rows of 2, 3 and 2 keep the seven tiles balanced instead of leaving one orphaned.
-            VStack(spacing: 10) {
-                HStack(spacing: 10) {
-                    StatisticTile(value: statistics.feedCount, label: "Subscriptions", systemImage: "square.stack", color: .orange)
-                    StatisticTile(value: statistics.episodeCount, label: "Episodes", systemImage: "waveform", color: .purple)
-                }
-                HStack(spacing: 10) {
-                    StatisticTile(value: statistics.inboxCount, label: "Inbox", systemImage: "tray", color: .blue)
-                    StatisticTile(value: statistics.queuedCount, label: "Up Next", systemImage: "text.line.first.and.arrowtriangle.forward", color: .indigo)
-                    StatisticTile(value: statistics.inProgressCount, label: "In progress", systemImage: "play.circle", color: .teal)
-                }
-                HStack(spacing: 10) {
-                    StatisticTile(value: statistics.archivedCount, label: "Archived", systemImage: "archivebox", color: .brown)
-                    StatisticTile(value: statistics.completedCount, label: "Completed", systemImage: "checkmark.circle", color: .green)
-                }
-            }
-            .padding(.vertical, 6)
-        }
-    }
 
     private func runtimeSection(_ system: SystemInfo) -> some View {
         Section("Server") {
@@ -268,35 +245,6 @@ struct SystemView: View {
     }
 
     private func yesNo(_ value: Bool) -> String { value ? "Yes" : "No" }
-}
-
-private struct StatisticTile: View {
-    let value: Int
-    let label: String
-    let systemImage: String
-    let color: Color
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Image(systemName: systemImage)
-                .font(.callout)
-                .foregroundStyle(color)
-            Text(value.formatted())
-                .font(.title3.weight(.semibold).monospacedDigit())
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-            Text(label)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
-        .background(color.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(label): \(value.formatted())")
-    }
 }
 
 private struct NetworkEventStreamKey: Hashable {

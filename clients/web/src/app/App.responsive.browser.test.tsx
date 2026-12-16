@@ -134,7 +134,7 @@ describe.each([320, 375, 1280])("authenticated shell at %ipx", (width) => {
       ] });
       return Response.json({});
     }));
-    history.replaceState({}, "", "/library/discover");
+    history.replaceState({}, "", "/discover");
     const host = document.createElement("div");
     document.body.append(host);
     queryClient = new QueryClient();
@@ -171,11 +171,7 @@ describe.each([320, 375, 1280])("authenticated shell at %ipx", (width) => {
       expectAccessibleTarget(control);
       expect(control.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
     }
-    // The Library tabs scroll sideways on narrow screens rather than widening the page.
-    const libraryNav = document.querySelector<HTMLElement>(".library-nav")!;
-    expect(libraryNav.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
-    if (libraryNav.scrollWidth > libraryNav.clientWidth) expect(getComputedStyle(libraryNav).overflowX).toBe("auto");
 
     // Details open as a dialog that fits the viewport (a bottom sheet on phones) and scrolls inside itself.
     await act(async () => tiles[0].querySelector<HTMLElement>(".discover-details-toggle")!.click());

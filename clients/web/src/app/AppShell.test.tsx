@@ -8,7 +8,7 @@ import { AuthProvider } from "../auth/AuthProvider";
 import { SignInPage } from "../features/auth/SignInPage";
 import { App } from "./App";
 
-const destinations = ["Listen", "Library", "Play History", "System"];
+const destinations = ["Listen", "Library", "Play History", "Discover", "System"];
 
 function BackControl() {
   const navigate = useNavigate();

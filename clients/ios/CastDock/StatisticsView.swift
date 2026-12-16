@@ -3,8 +3,8 @@ import SwiftUI
 
 // MARK: Library facts
 
-/// Listening, library trivia, chapter and format statistics, and server internals from
-/// `GET /api/system`. Each section is skipped when an older server leaves its data out.
+/// Listening, chapter and format statistics, and server internals from `GET /api/system`; the
+/// library counts and trivia live in Library → Statistics. Each section is skipped when an older server leaves its data out.
 struct StatisticsDetailSections: View {
     let statistics: SystemInfo.Statistics
     let server: SystemInfo.ServerInternals?
@@ -20,26 +20,6 @@ struct StatisticsDetailSections: View {
                 if let longest = listening.longestEpisode {
                     HighlightRow(label: "Longest episode", title: longest.title, detail: "\(longest.feedTitle) · \(StatisticFormat.span(Double(longest.durationSeconds)))")
                 }
-            }
-        }
-        if let trivia = statistics.trivia {
-            Section("Library trivia") {
-                if let oldest = trivia.oldestEpisode {
-                    HighlightRow(label: "Oldest episode", title: oldest.title, detail: "\(oldest.feedTitle) · \(StatisticFormat.date(oldest.publishedAt))")
-                }
-                if let newest = trivia.newestEpisode {
-                    HighlightRow(label: "Newest episode", title: newest.title, detail: "\(newest.feedTitle) · \(StatisticFormat.date(newest.publishedAt))")
-                }
-                if let busiest = trivia.busiestFeed {
-                    HighlightRow(label: "Busiest show", title: busiest.title, detail: "\(busiest.episodeCount.formatted()) episodes")
-                }
-                LabeledContent("Published last 30 days") {
-                    let perWeek = Double(trivia.episodesLast30Days) / (30.0 / 7.0)
-                    Text("\(trivia.episodesLast30Days.formatted()) (\(perWeek.formatted(.number.precision(.fractionLength(0...1)))) a week)")
-                }
-                LabeledContent("Episodes per show", value: trivia.averageEpisodesPerFeed.formatted(.number.precision(.fractionLength(0...1))))
-                LabeledContent("Quiet for 90 days", value: StatisticFormat.count(trivia.staleFeedCount, "show"))
-                LabeledContent("Last refresh failed", value: StatisticFormat.count(trivia.failingFeedCount, "show"))
             }
         }
         if let chapters = statistics.chapters {
@@ -72,7 +52,7 @@ struct StatisticsDetailSections: View {
     }
 }
 
-private struct HighlightRow: View {
+struct HighlightRow: View {
     let label: String
     let title: String
     let detail: String

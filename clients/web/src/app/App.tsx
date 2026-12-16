@@ -2,6 +2,7 @@ import { Route, Routes } from "react-router";
 
 import { AppShell } from "./AppShell";
 import { NotFoundPage } from "./router";
+import { DiscoverPage } from "../features/discover/DiscoverPage";
 import { HistoryPage } from "../features/history/HistoryPage";
 import { ListenPage } from "../features/listen/ListenPage";
 import { LibraryRoutes } from "../features/library/LibraryRoutes";
@@ -23,6 +24,10 @@ export function App() {
         <Route
           path="history"
           element={<HistoryPage />}
+        />
+        <Route
+          path="discover"
+          element={<DiscoverPage />}
         />
         <Route
           path="system/*"

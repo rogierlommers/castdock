@@ -3,16 +3,16 @@ import SwiftUI
 enum LibrarySection: String, CaseIterable, Identifiable {
     case subscriptions
     case recent
-    case discover
     case status
+    case statistics
 
     var id: String { rawValue }
     var title: String {
         switch self {
         case .subscriptions: "Podcasts"
         case .recent: "Recent"
-        case .discover: "Discover"
         case .status: "Status"
+        case .statistics: "Statistics"
         }
     }
 }
@@ -24,8 +24,8 @@ enum LibraryRoute: Hashable {
 
 /// Library mirrors the web client: subscriptions with search across podcasts, episode titles and
 /// show notes (archived episodes included), recently published episodes with their own search,
-/// Discover (the server's podcast directory), Status (per-feed refresh health), and OPML import/export. All lists are server-owned
-/// and re-fetched on return.
+/// Status (per-feed refresh health), Statistics (library counts and trivia), and OPML import/export.
+/// Discover has its own tab. All lists are server-owned and re-fetched on return.
 struct LibraryView: View {
     @EnvironmentObject private var model: AppModel
     @SceneStorage("library.section") private var section: LibrarySection = .subscriptions
@@ -40,8 +40,8 @@ struct LibraryView: View {
     /// The search `recent` was last loaded for, so returning to Recent never shows a stale filter.
     @State private var recentSearch: String?
     @StateObject private var episodeSearch = PagedEpisodes()
-    @StateObject private var discover = DiscoverModel()
-    @State private var discoverDetail: DirectoryPodcast?
+    @State private var statistics: SystemInfo.Statistics?
+    @State private var statisticsError: String?
     @SceneStorage("library.feedStatusFilter") private var feedStatusFilter: FeedStatusFilter = .all
     @State private var refreshingFeedID: Int64?
 
@@ -87,10 +87,10 @@ struct LibraryView: View {
                             ? "Newest episodes across all subscriptions."
                             : "Newest episodes whose title, show notes or podcast match “\(committedSearch)”.")
                     }
-                case .discover:
-                    DiscoverSections(discover: discover, showDetails: { discoverDetail = $0 }, subscribe: subscribeFromDirectory)
                 case .status:
                     feedStatusContent
+                case .statistics:
+                    statisticsContent
                 }
             }
             .navigationTitle("Library")
@@ -129,9 +129,6 @@ struct LibraryView: View {
                     routeAfterNotesDismissal = .subscription(SubscriptionRoute(feedID: episode.feedId, title: episode.podcastTitle))
                     notesEpisode = nil
                 }
-            }
-            .sheet(item: $discoverDetail) { podcast in
-                DirectoryDetailSheet(discover: discover, podcast: podcast) { subscribeFromDirectory(podcast) }
             }
             .alert("Add Podcast", isPresented: $showsAddPodcast) {
                 TextField("https://example.com/feed.xml", text: $newFeedURL)
@@ -221,6 +218,22 @@ struct LibraryView: View {
             FeedStatusSections(feeds: feeds, search: committedSearch, filter: $feedStatusFilter, refreshingFeedID: refreshingFeedID) { feed in
                 Task { await refreshFeed(feed) }
             }
+        }
+    }
+
+    // MARK: Statistics
+
+    @ViewBuilder
+    private var statisticsContent: some View {
+        if let statistics {
+            LibraryStatisticsSections(statistics: statistics)
+        } else if let statisticsError {
+            Section {
+                Label(statisticsError, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+                Button("Try again") { Task { await loadStatistics() } }
+            }
+        } else {
+            Section { LoadingRow() }
         }
     }
 
@@ -319,9 +332,7 @@ struct LibraryView: View {
             await episodeSearch.reload()
         case .recent:
             await loadRecentIfNeeded()
-        case .discover:
-            await discover.search(committedSearch)
-        case .status:
+        case .status, .statistics:
             break
         }
     }
@@ -332,10 +343,10 @@ struct LibraryView: View {
             if !feedsLoaded { await loadFeeds() }
         case .recent:
             await loadRecentIfNeeded()
-        case .discover:
-            await discover.loadIfNeeded(using: model)
         case .status:
             if !feedsLoaded { await loadFeeds() }
+        case .statistics:
+            if statistics == nil { await loadStatistics() }
         }
     }
 
@@ -346,10 +357,10 @@ struct LibraryView: View {
             if episodeSearch.hasLoaded { await episodeSearch.reload() }
         case .recent:
             if recent.hasLoaded { await recent.reload() } else { await loadVisibleSectionIfNeeded() }
-        case .discover:
-            await discover.loadIfNeeded(using: model)
         case .status:
             await loadFeeds()
+        case .statistics:
+            await loadStatistics()
         }
     }
 
@@ -378,6 +389,17 @@ struct LibraryView: View {
         feedsLoaded = true
     }
 
+    private func loadStatistics() async {
+        do {
+            statistics = try await model.withClient { try await $0.system() }.statistics
+            statisticsError = nil
+        } catch is CancellationError {
+            return
+        } catch {
+            statisticsError = error.localizedDescription
+        }
+    }
+
     private func subscribe() async {
         let url = newFeedURL.trimmingCharacters(in: .whitespacesAndNewlines)
         newFeedURL = ""
@@ -399,15 +421,6 @@ struct LibraryView: View {
             path.append(.subscription(SubscriptionRoute(feedID: result.feed.id, title: title)))
         } catch {
             banner = Banner(text: error.localizedDescription, style: .warning)
-        }
-    }
-
-    /// Subscribes to a directory result in place: the row turns into a checkmark and Subscriptions reloads.
-    private func subscribeFromDirectory(_ podcast: DirectoryPodcast) {
-        Task {
-            banner = Banner(text: "Subscribing to \(podcast.displayTitle)…", style: .progress)
-            banner = await discover.subscribe(podcast)
-            await loadFeeds()
         }
     }
 
@@ -459,8 +472,8 @@ struct LibraryView: View {
 }
 
 /// Search applies to Podcasts (podcast names, episode titles and show notes), Recent (filters the
-/// newest-first list by episode title, show notes or podcast), Discover (the podcast directory) and
-/// Status (podcast name or feed address, filtered on the device).
+/// newest-first list by episode title, show notes or podcast) and Status (podcast name or feed
+/// address, filtered on the device). Statistics has nothing to search.
 private struct LibrarySearch: ViewModifier {
     let section: LibrarySection
     @Binding var text: String
@@ -469,12 +482,12 @@ private struct LibrarySearch: ViewModifier {
         switch section {
         case .subscriptions:
             content.searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "Podcasts, episode titles and show notes")
-        case .discover:
-            content.searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search podcasts by name or host")
         case .recent:
             content.searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "Episodes, show notes and podcasts")
         case .status:
             content.searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "Podcast name or feed address")
+        case .statistics:
+            content
         }
     }
 }
