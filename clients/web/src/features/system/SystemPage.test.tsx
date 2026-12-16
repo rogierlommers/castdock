@@ -352,16 +352,14 @@ describe("SystemPage statistics", () => {
   });
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-  it("shows chapters, formats and server internals; listening and trivia live elsewhere", async () => {
+  it("shows traffic and server internals; listening, trivia, chapters and formats live elsewhere", async () => {
     vi.stubGlobal("fetch", vi.fn(withTraffic(async () => json(system()))));
     renderSystem("/system/traffic");
     const section = await screen.findByRole("region", { name: "Network traffic" });
     expect(within(section).queryByRole("region", { name: "Listening" })).not.toBeInTheDocument();
     expect(within(section).queryByText("Whole library")).not.toBeInTheDocument();
     expect(within(section).queryByRole("region", { name: "Library trivia" })).not.toBeInTheDocument();
-    const chapters = within(section).getByRole("region", { name: "Chapters and formats" });
-    expect(within(chapters).getByText("Podlove (inline)").nextSibling).toHaveTextContent("3");
-    expect(within(chapters).getByText("audio/mpeg")).toBeInTheDocument();
+    expect(within(section).queryByRole("region", { name: "Chapters and formats" })).not.toBeInTheDocument();
     const internals = within(section).getByRole("region", { name: "Server internals" });
     expect(within(internals).getByText("Errors (4xx / 5xx)").nextSibling).toHaveTextContent("3 / 1 (2%)");
     expect(within(internals).getByText("3.50.0 · WAL")).toBeInTheDocument();

@@ -53,7 +53,7 @@ describe("Library tabs", () => {
 describe("Library statistics", () => {
   afterEach(() => { vi.unstubAllGlobals(); });
 
-  it("shows library counts as labelled tiles in the iOS order and the library trivia", async () => {
+  it("shows library counts as labelled tiles in the iOS order, the library trivia, and chapters and formats", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => json(system())));
     renderLibrary("/library/statistics");
     expect(screen.getByRole("heading", { level: 1, name: "Statistics" })).toBeInTheDocument();
@@ -74,6 +74,9 @@ describe("Library statistics", () => {
     expect(within(trivia).getByText("Pilot")).toBeInTheDocument();
     expect(within(trivia).getByText("Busy Show")).toBeInTheDocument();
     expect(within(trivia).getByText("Published last 30 days").nextSibling).toHaveTextContent("12 (2.8 a week)");
+    const chapters = screen.getByRole("region", { name: "Chapters and formats" });
+    expect(within(within(chapters).getByRole("region", { name: "Chapter sources" })).getByText("Podlove (inline)").nextSibling).toHaveTextContent("3");
+    expect(within(within(chapters).getByRole("region", { name: "Audio formats" })).getByText("audio/mpeg")).toBeInTheDocument();
   });
 
   it("offers a retry when the statistics cannot load", async () => {

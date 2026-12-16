@@ -20,16 +20,13 @@ interface StatisticTile { label: string; value: number; icon: StatisticIconName;
 const numberFormat = new Intl.NumberFormat();
 const decimalFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
 
-/** Network traffic, chapter sources and audio formats, and server internals. */
+/** Network traffic and server internals. */
 export function StatisticsSection({ statistics, server }: { statistics: Statistics; server: ServerInternals }) {
   return (
     <section aria-labelledby="network-traffic-heading" className="system-section statistics-section">
       <div className="section-heading"><h2 id="network-traffic-heading">Network traffic</h2></div>
       <TrafficGroup />
-      <div className="statistic-groups">
-        <ChaptersAndFormatsGroup statistics={statistics} />
-        <ServerInternalsGroup server={server} />
-      </div>
+      <ServerInternalsGroup server={server} />
     </section>
   );
 }
@@ -116,7 +113,8 @@ function Highlight({ episode, detail }: { episode: EpisodeHighlight; detail: str
   return <span className="fact-highlight"><span>{episode.title || "Untitled episode"}</span><small>{episode.feedTitle || "Untitled show"} · {detail}</small></span>;
 }
 
-function ChaptersAndFormatsGroup({ statistics }: { statistics: Statistics }) {
+/** Where episode chapters came from and which audio formats the library holds, side by side on wide screens. */
+export function LibraryChaptersSection({ statistics }: { statistics: Statistics }) {
   const chapters = statistics.chapters;
   const chapterRows: ProportionRow[] = [
     { label: "Podlove (inline)", value: chapters.podlove },
@@ -127,12 +125,15 @@ function ChaptersAndFormatsGroup({ statistics }: { statistics: Statistics }) {
     { label: "Lookup failed", value: chapters.failed },
   ];
   return (
-    <StatisticGroup heading="Chapters and formats">
-      <h4 className="statistic-subheading">Chapter sources</h4>
-      <ProportionList rows={chapterRows} />
-      <h4 className="statistic-subheading">Audio formats</h4>
-      {statistics.formats.length === 0 ? <p className="empty-state">No episodes yet.</p> : <ProportionList rows={statistics.formats.map((format) => ({ label: format.type, value: format.count }))} />}
-    </StatisticGroup>
+    <section aria-labelledby="library-chapters-heading" className="system-section statistics-section">
+      <div className="section-heading"><h2 id="library-chapters-heading">Chapters and formats</h2></div>
+      <div className="statistic-groups">
+        <StatisticGroup heading="Chapter sources"><ProportionList rows={chapterRows} /></StatisticGroup>
+        <StatisticGroup heading="Audio formats">
+          {statistics.formats.length === 0 ? <p className="empty-state">No episodes yet.</p> : <ProportionList rows={statistics.formats.map((format) => ({ label: format.type, value: format.count }))} />}
+        </StatisticGroup>
+      </div>
+    </section>
   );
 }
 
