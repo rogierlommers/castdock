@@ -352,15 +352,12 @@ describe("SystemPage statistics", () => {
   });
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-  it("shows listening, chapters, formats and server internals; trivia lives in Library", async () => {
+  it("shows chapters, formats and server internals; listening and trivia live elsewhere", async () => {
     vi.stubGlobal("fetch", vi.fn(withTraffic(async () => json(system()))));
     renderSystem("/system/statistics");
     const section = await screen.findByRole("region", { name: "Statistics" });
-    const listening = within(section).getByRole("region", { name: "Listening" });
-    expect(within(listening).queryByText("Time listened")).not.toBeInTheDocument();
-    expect(within(listening).queryByText("Left in Inbox")).not.toBeInTheDocument();
-    expect(within(listening).getByText("Whole library").nextSibling).toHaveTextContent("4 d 4 h");
-    expect(within(listening).getByText("The Long One")).toBeInTheDocument();
+    expect(within(section).queryByRole("region", { name: "Listening" })).not.toBeInTheDocument();
+    expect(within(section).queryByText("Whole library")).not.toBeInTheDocument();
     expect(within(section).queryByRole("region", { name: "Library trivia" })).not.toBeInTheDocument();
     const chapters = within(section).getByRole("region", { name: "Chapters and formats" });
     expect(within(chapters).getByText("Podlove (inline)").nextSibling).toHaveTextContent("3");

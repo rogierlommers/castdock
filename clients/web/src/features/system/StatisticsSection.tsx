@@ -20,14 +20,11 @@ interface StatisticTile { label: string; value: number; icon: StatisticIconName;
 const numberFormat = new Intl.NumberFormat();
 const decimalFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
 
-/** Listening and library facts, network traffic, and server internals. */
+/** Network traffic, chapter sources and audio formats, and server internals. */
 export function StatisticsSection({ statistics, server }: { statistics: Statistics; server: ServerInternals }) {
   return (
     <section aria-labelledby="statistics-heading" className="system-section statistics-section">
       <div className="section-heading"><h2 id="statistics-heading">Statistics</h2></div>
-      <div className="statistic-groups">
-        <ListeningGroup statistics={statistics} />
-      </div>
       <TrafficGroup />
       <div className="statistic-groups">
         <ChaptersAndFormatsGroup statistics={statistics} />
@@ -93,18 +90,6 @@ function StatisticGroup({ heading, children }: { heading: string; children: Reac
 
 function FactList({ rows }: { rows: FactRow[] }) {
   return <dl className="fact-list">{rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>;
-}
-
-function ListeningGroup({ statistics }: { statistics: Statistics }) {
-  const listening = statistics.listening;
-  return (
-    <StatisticGroup heading="Listening">
-      <FactList rows={[
-        ["Whole library", formatSpan(listening.librarySeconds)],
-        ["Longest episode", listening.longestEpisode ? <Highlight episode={listening.longestEpisode} detail={formatSpan(listening.longestEpisode.durationSeconds)} /> : "—"],
-      ]} />
-    </StatisticGroup>
-  );
 }
 
 /** Library facts: oldest and newest episodes, busiest show, publishing pace and feed health counts. */
