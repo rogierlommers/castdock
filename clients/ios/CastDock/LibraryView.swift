@@ -21,8 +21,9 @@ enum LibraryRoute: Hashable {
 }
 
 /// Library mirrors the web client: subscriptions with search across podcasts, episode titles and
-/// show notes (archived episodes included), recently published episodes, Discover (the server's
-/// podcast directory), and OPML import/export. All lists are server-owned and re-fetched on return.
+/// show notes (archived episodes included), recently published episodes with their own search,
+/// Discover (the server's podcast directory), and OPML import/export. All lists are server-owned
+/// and re-fetched on return.
 struct LibraryView: View {
     @EnvironmentObject private var model: AppModel
     @SceneStorage("library.section") private var section: LibrarySection = .subscriptions
@@ -34,6 +35,8 @@ struct LibraryView: View {
     @State private var feedsLoaded = false
     @State private var feedsError: String?
     @StateObject private var recent = PagedEpisodes()
+    /// The search `recent` was last loaded for, so returning to Recent never shows a stale filter.
+    @State private var recentSearch: String?
     @StateObject private var episodeSearch = PagedEpisodes()
     @StateObject private var discover = DiscoverModel()
     @State private var discoverDetail: DirectoryPodcast?
@@ -69,9 +72,16 @@ struct LibraryView: View {
                     subscriptionsContent
                 case .recent:
                     Section {
-                        PagedEpisodeRows(list: recent, emptyText: "No recent episodes", showNotes: showNotes, openSubscription: openSubscription)
+                        PagedEpisodeRows(
+                            list: recent,
+                            emptyText: committedSearch.isEmpty ? "No recent episodes" : "No recent episodes match “\(committedSearch)”",
+                            showNotes: showNotes,
+                            openSubscription: openSubscription
+                        )
                     } footer: {
-                        Text("Newest episodes across all subscriptions.")
+                        Text(committedSearch.isEmpty
+                            ? "Newest episodes across all subscriptions."
+                            : "Newest episodes whose title, show notes or podcast match “\(committedSearch)”.")
                     }
                 case .discover:
                     DiscoverSections(discover: discover, showDetails: { discoverDetail = $0 }, subscribe: subscribeFromDirectory)
@@ -280,7 +290,7 @@ struct LibraryView: View {
             }
             await episodeSearch.reload()
         case .recent:
-            break
+            await loadRecentIfNeeded()
         case .discover:
             await discover.search(committedSearch)
         }
@@ -291,13 +301,7 @@ struct LibraryView: View {
         case .subscriptions:
             if !feedsLoaded { await loadFeeds() }
         case .recent:
-            if !recent.hasLoaded {
-                recent.reset { [model] page in
-                    let result = try await model.withClient { try await $0.recentEpisodes(page: page) }
-                    return EpisodeBatch(items: result.items, page: result.page, hasNext: result.hasNext)
-                }
-                await recent.reload()
-            }
+            await loadRecentIfNeeded()
         case .discover:
             await discover.loadIfNeeded(using: model)
         }
@@ -313,6 +317,19 @@ struct LibraryView: View {
         case .discover:
             await discover.loadIfNeeded(using: model)
         }
+    }
+
+    /// Loads Recent for the committed search unless it is already loaded for it. Switching to Recent
+    /// clears the search and reaches here twice (section and search change); the second call is a no-op.
+    private func loadRecentIfNeeded() async {
+        let term = committedSearch
+        guard recentSearch != term || (!recent.hasLoaded && !recent.isLoading) else { return }
+        recentSearch = term
+        recent.reset { [model] page in
+            let result = try await model.withClient { try await $0.recentEpisodes(search: term, page: page) }
+            return EpisodeBatch(items: result.items, page: result.page, hasNext: result.hasNext)
+        }
+        await recent.reload()
     }
 
     private func loadFeeds() async {
@@ -390,8 +407,8 @@ struct LibraryView: View {
     }
 }
 
-/// Search applies to Subscriptions (podcasts, episode titles and show notes) and Discover (the
-/// podcast directory); Recent has none, as on the web.
+/// Search applies to Subscriptions (podcasts, episode titles and show notes), Recent (filters the
+/// newest-first list by episode title, show notes or podcast) and Discover (the podcast directory).
 private struct LibrarySearch: ViewModifier {
     let section: LibrarySection
     @Binding var text: String
@@ -403,7 +420,7 @@ private struct LibrarySearch: ViewModifier {
         case .discover:
             content.searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search podcasts by name or host")
         case .recent:
-            content
+            content.searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "Episodes, show notes and podcasts")
         }
     }
 }

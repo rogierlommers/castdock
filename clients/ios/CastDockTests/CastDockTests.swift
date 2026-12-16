@@ -1317,6 +1317,8 @@ final class CastDockTests: XCTestCase {
         let client = APIClient(configuration: configuration, session: URLSession(configuration: sessionConfiguration))
         _ = try await client.searchEpisodes("C++ & more", page: 2)
         _ = try await client.recentEpisodes(page: 0)
+        _ = try await client.recentEpisodes(search: "  C++ news ", page: 2)
+        _ = try await client.recentEpisodes(search: "   ")
         do {
             _ = try await client.importOPML(Data("<opml/>".utf8), filename: "my \"subs\".opml")
             XCTFail("A conflicting import must fail")
@@ -1327,7 +1329,9 @@ final class CastDockTests: XCTestCase {
         let sent = requests.withLock { $0 }
         XCTAssertEqual(sent[0].url?.query(percentEncoded: true), "page=2&q=C%2B%2B%20%26%20more")
         XCTAssertEqual(sent[1].url?.query(percentEncoded: true), "page=1", "Pages are clamped to the first page")
-        let upload = sent[2]
+        XCTAssertEqual(sent[2].url?.query(percentEncoded: true), "page=2&q=C%2B%2B%20news", "Recent searches are trimmed and encoded")
+        XCTAssertEqual(sent[3].url?.query(percentEncoded: true), "page=1", "A blank Recent search sends no q")
+        let upload = sent[4]
         XCTAssertEqual(upload.value(forHTTPHeaderField: "X-CastDock-Client"), "ios")
         XCTAssertTrue(upload.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("multipart/form-data; boundary=") == true)
     }

@@ -323,7 +323,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get the newest episodes across the library */
+        /**
+         * Get the newest episodes across the library
+         * @description Lists episodes in every lifecycle state, newest first. An optional search keeps only episodes whose title, plain-text show notes or podcast title contain it, matched literally and case-insensitively, without changing the order.
+         */
         get: operations["listRecentEpisodes"];
         put?: never;
         post?: never;
@@ -1751,6 +1754,8 @@ export interface operations {
             query?: {
                 /** @description One-based page number; defaults to 1 */
                 page?: components["parameters"]["Page"];
+                /** @description Optional search text for titles, show notes and podcast titles; surrounding whitespace is ignored */
+                q?: string;
             };
             header?: never;
             path?: never;

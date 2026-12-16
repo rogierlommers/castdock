@@ -30,6 +30,7 @@ type libraryAPIRepository struct {
 	feedEpisodeOffset         int
 	recentEpisodes            []podcast.Episode
 	recentLimit, recentOffset int
+	recentSearch              string
 	stateEpisodes             []podcast.Episode
 	state                     podcast.EpisodeState
 	search                    string
@@ -55,8 +56,8 @@ func (r *libraryAPIRepository) EpisodesForFeed(_ context.Context, id int64, limi
 	return r.feedEpisodes, nil
 }
 
-func (r *libraryAPIRepository) RecentEpisodes(_ context.Context, limit, offset int) ([]podcast.Episode, error) {
-	r.recentLimit, r.recentOffset = limit, offset
+func (r *libraryAPIRepository) RecentEpisodes(_ context.Context, search string, limit, offset int) ([]podcast.Episode, error) {
+	r.recentSearch, r.recentLimit, r.recentOffset = search, limit, offset
 	return r.recentEpisodes, nil
 }
 
@@ -340,8 +341,19 @@ func TestAPIRecentAndArchivePages(t *testing.T) {
 
 	recent := httptest.NewRecorder()
 	server.Handler().ServeHTTP(recent, httptest.NewRequest(http.MethodGet, "http://castdock.test/api/episodes/recent?page=2", nil))
-	if recent.Code != http.StatusOK || repository.recentLimit != 51 || repository.recentOffset != 50 || !strings.Contains(recent.Body.String(), `"hasPrevious":true`) || !strings.Contains(recent.Body.String(), `"hasNext":true`) || strings.Count(recent.Body.String(), `"id":`) != 50 || strings.Contains(recent.Body.String(), "bad()") {
+	if recent.Code != http.StatusOK || repository.recentSearch != "" || repository.recentLimit != 51 || repository.recentOffset != 50 || !strings.Contains(recent.Body.String(), `"hasPrevious":true`) || !strings.Contains(recent.Body.String(), `"hasNext":true`) || strings.Count(recent.Body.String(), `"id":`) != 50 || strings.Contains(recent.Body.String(), "bad()") {
 		t.Fatalf("recent: status=%d query=%d/%d body=%s", recent.Code, repository.recentLimit, repository.recentOffset, recent.Body.String())
+	}
+
+	filtered := httptest.NewRecorder()
+	server.Handler().ServeHTTP(filtered, httptest.NewRequest(http.MethodGet, "http://castdock.test/api/episodes/recent?q=%20needle%20", nil))
+	if filtered.Code != http.StatusOK || repository.recentSearch != "needle" || repository.recentOffset != 0 {
+		t.Fatalf("filtered recent: status=%d search=%q offset=%d body=%s", filtered.Code, repository.recentSearch, repository.recentOffset, filtered.Body.String())
+	}
+	tooLong := httptest.NewRecorder()
+	server.Handler().ServeHTTP(tooLong, httptest.NewRequest(http.MethodGet, "http://castdock.test/api/episodes/recent?q="+strings.Repeat("x", 201), nil))
+	if tooLong.Code != http.StatusBadRequest || !strings.Contains(tooLong.Body.String(), "invalid_search") {
+		t.Fatalf("long recent search: status=%d body=%s", tooLong.Code, tooLong.Body.String())
 	}
 
 	archive := httptest.NewRecorder()

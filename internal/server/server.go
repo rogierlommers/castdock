@@ -30,7 +30,7 @@ import (
 type Repository interface {
 	Health(context.Context) error
 	ListFeeds(context.Context) ([]podcast.Feed, error)
-	RecentEpisodes(context.Context, int, int) ([]podcast.Episode, error)
+	RecentEpisodes(context.Context, string, int, int) ([]podcast.Episode, error)
 	PlayHistoryEpisodes(context.Context, int) ([]podcast.Episode, error)
 	InboxEpisodes(context.Context) ([]podcast.Episode, error)
 	Feed(context.Context, int64) (podcast.Feed, error)

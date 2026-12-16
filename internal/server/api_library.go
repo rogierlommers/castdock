@@ -231,7 +231,12 @@ func (s *Server) apiRecentEpisodes(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	episodes, err := s.repository.RecentEpisodes(r.Context(), apiRecentPageSize+1, (page-1)*apiRecentPageSize)
+	search := strings.TrimSpace(r.URL.Query().Get("q"))
+	if utf8.RuneCountInString(search) > apiMaxSearchRunes {
+		s.writeAPIError(w, http.StatusBadRequest, "invalid_search", fmt.Sprintf("Search must contain at most %d characters.", apiMaxSearchRunes))
+		return
+	}
+	episodes, err := s.repository.RecentEpisodes(r.Context(), search, apiRecentPageSize+1, (page-1)*apiRecentPageSize)
 	if err != nil {
 		s.apiInternalError(w, r, err)
 		return

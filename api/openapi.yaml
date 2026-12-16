@@ -538,9 +538,17 @@ paths:
     get:
       tags: [Library]
       summary: Get the newest episodes across the library
+      description: Lists episodes in every lifecycle state, newest first. An optional search keeps only episodes whose title, plain-text show notes or podcast title contain it, matched literally and case-insensitively, without changing the order.
       operationId: listRecentEpisodes
       parameters:
         - $ref: "#/components/parameters/Page"
+        - name: q
+          in: query
+          required: false
+          description: Optional search text for titles, show notes and podcast titles; surrounding whitespace is ignored
+          schema:
+            type: string
+            maxLength: 200
       responses:
         "200":
           description: Newest-first bounded episode page

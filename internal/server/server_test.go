@@ -59,7 +59,7 @@ func (f *fakeRepository) EpisodeChapters(context.Context, int64) (podcast.Episod
 
 func (f *fakeRepository) Health(context.Context) error                      { return nil }
 func (f *fakeRepository) ListFeeds(context.Context) ([]podcast.Feed, error) { return f.feeds, nil }
-func (f *fakeRepository) RecentEpisodes(context.Context, int, int) ([]podcast.Episode, error) {
+func (f *fakeRepository) RecentEpisodes(context.Context, string, int, int) ([]podcast.Episode, error) {
 	return f.recent, nil
 }
 func (f *fakeRepository) PlayHistoryEpisodes(_ context.Context, limit int) ([]podcast.Episode, error) {
