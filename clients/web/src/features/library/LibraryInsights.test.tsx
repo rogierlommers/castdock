@@ -45,7 +45,7 @@ describe("Library tabs", () => {
     vi.stubGlobal("fetch", vi.fn(async () => json({ items: [], page: 1, hasPrevious: false, hasNext: false })));
     renderLibrary("/library/import-export");
     const nav = screen.getByRole("navigation", { name: "Library" });
-    expect(within(nav).getAllByRole("link").map((link) => link.textContent)).toEqual(["Subscriptions", "Discover", "Recent Published", "Feed status", "Statistics", "Import/export"]);
+    expect(within(nav).getAllByRole("link").map((link) => link.textContent)).toEqual(["Podcasts", "Discover", "Recent Published", "Feed status", "Statistics", "Import/export"]);
     vi.unstubAllGlobals();
   });
 });
@@ -89,43 +89,93 @@ describe("Feed status", () => {
   afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
   const feeds = [
-    feed({ id: 1, title: "Zeta Healthy" }),
-    feed({ id: 2, title: "Beta Broken", lastError: "unexpected HTTP status 404", lastSuccess: "2026-11-01T00:00:00Z" }),
-    feed({ id: 3, title: "Alpha Quiet", lastEpisodePublished: "2026-06-01T00:00:00Z" }),
-    feed({ id: 4, title: "New Feed", lastChecked: undefined, lastSuccess: undefined, lastEpisodePublished: undefined, episodeCount: 0 }),
+    feed({ id: 1, title: "Zeta Healthy", episodeCount: 50 }),
+    feed({ id: 2, title: "Beta Broken", url: "https://broken.example/feed.xml", lastError: "unexpected HTTP status 404", lastSuccess: "2026-11-01T00:00:00Z" }),
+    feed({ id: 3, title: "Alpha Quiet", lastEpisodePublished: "2026-06-01T00:00:00Z", episodeCount: 5 }),
+    feed({ id: 4, title: "", url: "https://new.example/rss", lastChecked: undefined, lastSuccess: undefined, lastEpisodePublished: undefined, episodeCount: 0 }),
   ];
+  const listFeeds = (items: Feed[]) => vi.fn(async () => json({ items, page: 1, hasPrevious: false, hasNext: false }));
+  const table = () => screen.getByRole("table", { name: "Feed status" });
+  const podcastNames = () => within(table()).getAllByRole("rowheader").map((cell) => cell.querySelector(".feed-status-title")!.textContent);
+  const chip = (name: RegExp) => screen.getByRole("button", { name });
 
-  it("lists every feed with failing feeds first, their error, and per-feed details", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => json({ items: feeds, page: 1, hasPrevious: false, hasNext: false })));
+  it("lists every feed in one table, failing feeds first, with their error under the row", async () => {
+    vi.stubGlobal("fetch", listFeeds(feeds));
     renderLibrary("/library/feed-status");
-    const list = await screen.findByRole("list", { name: "Feed status" });
-    const cards = within(list).getAllByRole("listitem");
-    expect(cards.map((card) => within(card).getByRole("heading", { level: 2 }).textContent)).toEqual(["Beta Broken", "New Feed", "Alpha Quiet", "Zeta Healthy"]);
-    expect(screen.getByText("4 feeds · 1 failing · 1 quiet for 90 days · 1 not checked yet")).toBeInTheDocument();
+    await screen.findByRole("table", { name: "Feed status" });
+    expect(podcastNames()).toEqual(["Beta Broken", "new.example", "Alpha Quiet", "Zeta Healthy"]);
+    expect(within(table()).getAllByRole("columnheader").map((header) => header.textContent)).toEqual(["Podcast", "Status", "Last checked", "Last success", "Newest episode", "Episodes", "Speed", "Subscribed", "Refresh"]);
+    expect(within(table()).getByRole("columnheader", { name: "Status" })).toHaveAttribute("aria-sort", "ascending");
+    expect(screen.getByText("4 feeds")).toBeInTheDocument();
 
-    const broken = cards[0];
-    expect(within(broken).getByText("Refresh failed", { selector: ".status-pill" })).toBeInTheDocument();
-    expect(within(broken).getByRole("note", { name: "Last refresh failed" })).toHaveTextContent("couldn't find this feed (HTTP 404)");
-    expect(within(broken).getByText("unexpected HTTP status 404")).toBeInTheDocument();
-    expect(within(broken).getByRole("link", { name: "Beta Broken" })).toHaveAttribute("href", "/library/feeds/2");
-    expect(within(cards[1]).getByText("Last checked").nextSibling).toHaveTextContent("Never");
-    expect(within(cards[1]).getByText("Newest episode").nextSibling).toHaveTextContent("No dated episodes");
-    expect(within(cards[2]).getByText("Quiet")).toBeInTheDocument();
-    expect(within(cards[3]).getByText("Healthy")).toBeInTheDocument();
-    expect(within(cards[3]).getByText("Episodes").nextSibling).toHaveTextContent("10");
+    const broken = within(table()).getByRole("row", { name: /Beta Broken/ });
+    expect(within(broken).getByRole("link", { name: /Beta Broken/ })).toHaveAttribute("href", "/library/feeds/2");
+    expect(within(broken).getByText("broken.example/feed.xml")).toBeInTheDocument();
+    expect(within(broken).getAllByText("Refresh failed")[0]).toBeInTheDocument();
+    expect(screen.getByRole("note", { name: "Last refresh failed" })).toHaveTextContent("couldn't find this feed (HTTP 404)");
+    expect(screen.getByText("unexpected HTTP status 404")).toBeInTheDocument();
+
+    const unchecked = within(table()).getByRole("row", { name: /new\.example/ });
+    expect(within(unchecked).getAllByText("Never")).toHaveLength(2);
+    expect(within(unchecked).getByText("No dated episodes")).toBeInTheDocument();
+    expect(within(within(table()).getByRole("row", { name: /Alpha Quiet/ })).getAllByText("Quiet")[0]).toBeInTheDocument();
+    expect(within(within(table()).getByRole("row", { name: /Zeta Healthy/ })).getAllByText("Healthy")[0]).toBeInTheDocument();
   });
 
-  it("filters out healthy feeds, or to failing or quiet feeds", async () => {
+  it("sorts by a column header and reverses on a second click", async () => {
     const user = userEvent.setup();
-    vi.stubGlobal("fetch", vi.fn(async () => json({ items: feeds, page: 1, hasPrevious: false, hasNext: false })));
+    vi.stubGlobal("fetch", listFeeds(feeds));
     renderLibrary("/library/feed-status");
-    await screen.findByRole("list", { name: "Feed status" });
-    await user.selectOptions(screen.getByLabelText("Show"), "attention");
-    expect(within(screen.getByRole("list", { name: "Feed status" })).getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual(["Beta Broken", "New Feed", "Alpha Quiet"]);
-    await user.selectOptions(screen.getByLabelText("Show"), "failed");
-    expect(within(screen.getByRole("list", { name: "Feed status" })).getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual(["Beta Broken"]);
-    await user.selectOptions(screen.getByLabelText("Show"), "quiet");
-    expect(within(screen.getByRole("list", { name: "Feed status" })).getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual(["Alpha Quiet"]);
+    await screen.findByRole("table", { name: "Feed status" });
+    await user.click(screen.getByRole("button", { name: "Podcast" }));
+    expect(podcastNames()).toEqual(["Alpha Quiet", "Beta Broken", "new.example", "Zeta Healthy"]);
+    expect(screen.getByRole("columnheader", { name: "Podcast" })).toHaveAttribute("aria-sort", "ascending");
+    await user.click(screen.getByRole("button", { name: "Podcast" }));
+    expect(podcastNames()).toEqual(["Zeta Healthy", "new.example", "Beta Broken", "Alpha Quiet"]);
+    await user.click(screen.getByRole("button", { name: "Episodes" }));
+    expect(podcastNames()).toEqual(["Zeta Healthy", "Beta Broken", "Alpha Quiet", "new.example"]);
+    await user.click(screen.getByRole("button", { name: "Newest episode" }));
+    expect(podcastNames().at(-1)).toBe("new.example");
+  });
+
+  it("searches by podcast name or feed address on the client, and filters with chips that count matches", async () => {
+    const user = userEvent.setup();
+    const fetchMock = listFeeds(feeds);
+    vi.stubGlobal("fetch", fetchMock);
+    renderLibrary("/library/feed-status");
+    await screen.findByRole("table", { name: "Feed status" });
+    expect(chip(/^Needs attention/)).toHaveTextContent("3");
+
+    await user.click(chip(/^Needs attention/));
+    expect(chip(/^Needs attention/)).toHaveAttribute("aria-pressed", "true");
+    expect(podcastNames()).toEqual(["Beta Broken", "new.example", "Alpha Quiet"]);
+    await user.click(chip(/^Quiet for 90 days/));
+    expect(podcastNames()).toEqual(["Alpha Quiet"]);
+    await user.click(chip(/^All feeds/));
+
+    const search = screen.getByRole("searchbox", { name: "Search feeds" });
+    await user.type(search, "broken.example");
+    expect(podcastNames()).toEqual(["Beta Broken"]);
+    expect(screen.getByText("Showing 1 of 4 feeds")).toBeInTheDocument();
+    expect(chip(/^Refresh failed/)).toHaveTextContent("1");
+    await user.clear(search);
+    await user.type(search, "zeta HEALTHY");
+    expect(podcastNames()).toEqual(["Zeta Healthy"]);
+    await user.type(search, " nothing");
+    expect(screen.getByText("No feeds match “zeta HEALTHY nothing”.")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(podcastNames()).toHaveLength(4);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("says so when no feed needs attention", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("fetch", listFeeds([feeds[0]]));
+    renderLibrary("/library/feed-status");
+    await screen.findByRole("table", { name: "Feed status" });
+    await user.click(chip(/^Needs attention/));
+    expect(screen.getByText("Every feed refreshed successfully and is still publishing.")).toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
 
   it("refreshes one feed and reloads the list", async () => {
@@ -137,24 +187,15 @@ describe("Feed status", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     renderLibrary("/library/feed-status");
-    await user.click(await screen.findByRole("button", { name: "Refresh now" }));
+    await user.click(await screen.findByRole("button", { name: "Refresh Beta Broken" }));
     expect(await screen.findByText("Beta Broken refreshed.")).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByText("Healthy")).toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("note", { name: "Last refresh failed" })).not.toBeInTheDocument());
+    expect(within(table()).getAllByText("Healthy")[0]).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith("/api/feeds/2/refresh", expect.objectContaining({ method: "POST" }));
   });
 
-  it("says so when no feed needs attention", async () => {
-    const user = userEvent.setup();
-    vi.stubGlobal("fetch", vi.fn(async () => json({ items: [feeds[0]], page: 1, hasPrevious: false, hasNext: false })));
-    renderLibrary("/library/feed-status");
-    await screen.findByRole("list", { name: "Feed status" });
-    await user.selectOptions(screen.getByLabelText("Show"), "attention");
-    expect(screen.getByText("Every feed refreshed successfully and is still publishing.")).toBeInTheDocument();
-    expect(screen.queryByRole("list", { name: "Feed status" })).not.toBeInTheDocument();
-  });
-
-  it("points to Subscriptions when there are no feeds", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => json({ items: [], page: 1, hasPrevious: false, hasNext: false })));
+  it("points to Podcasts when there are no feeds", async () => {
+    vi.stubGlobal("fetch", listFeeds([]));
     renderLibrary("/library/feed-status");
     expect(await screen.findByRole("link", { name: "Add a podcast" })).toHaveAttribute("href", "/library");
   });

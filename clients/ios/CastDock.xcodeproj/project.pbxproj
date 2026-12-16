@@ -21,6 +21,7 @@
 		A1000000000000000000000C /* CastDockTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000D /* CastDockTests.swift */; };
 		A10000000000000000000010 /* SystemView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000010 /* SystemView.swift */; };
 		A1000000000000000000001C /* DiscoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000001C /* DiscoverView.swift */; };
+		A1000000000000000000001E /* FeedStatusView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000001E /* FeedStatusView.swift */; };
 		A1000000000000000000001D /* StatisticsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000001D /* StatisticsView.swift */; };
 		A10000000000000000000011 /* CarPlaySceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000011 /* CarPlaySceneDelegate.swift */; };
 		A10000000000000000000012 /* CarPlayController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000012 /* CarPlayController.swift */; };
@@ -62,6 +63,7 @@
 		A2000000000000000000000F /* CastDockTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CastDockTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A20000000000000000000010 /* SystemView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemView.swift; sourceTree = "<group>"; };
 		A2000000000000000000001C /* DiscoverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoverView.swift; sourceTree = "<group>"; };
+		A2000000000000000000001E /* FeedStatusView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedStatusView.swift; sourceTree = "<group>"; };
 		A2000000000000000000001D /* StatisticsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatisticsView.swift; sourceTree = "<group>"; };
 		A20000000000000000000011 /* CarPlaySceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlaySceneDelegate.swift; sourceTree = "<group>"; };
 		A20000000000000000000012 /* CarPlayController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlayController.swift; sourceTree = "<group>"; };
@@ -118,6 +120,7 @@
 				A2000000000000000000000A /* EpisodeMediaCache.swift */,
 				A20000000000000000000010 /* SystemView.swift */,
 				A2000000000000000000001C /* DiscoverView.swift */,
+				A2000000000000000000001E /* FeedStatusView.swift */,
 				A2000000000000000000001D /* StatisticsView.swift */,
 				A20000000000000000000011 /* CarPlaySceneDelegate.swift */,
 				A20000000000000000000012 /* CarPlayController.swift */,
@@ -264,6 +267,7 @@
 				A1000000000000000000000A /* EpisodeMediaCache.swift in Sources */,
 				A10000000000000000000010 /* SystemView.swift in Sources */,
 				A1000000000000000000001C /* DiscoverView.swift in Sources */,
+				A1000000000000000000001E /* FeedStatusView.swift in Sources */,
 				A1000000000000000000001D /* StatisticsView.swift in Sources */,
 				A10000000000000000000011 /* CarPlaySceneDelegate.swift in Sources */,
 				A10000000000000000000012 /* CarPlayController.swift in Sources */,

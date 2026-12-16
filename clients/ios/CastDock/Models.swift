@@ -41,8 +41,12 @@ struct Feed: Decodable, Identifiable, Equatable, Sendable {
     let imageUrl: String?
     let episodeCount: Int
     let lastError: String?
+    let lastChecked: String?
     let lastSuccess: String?
     let lastEpisodePublished: String?
+    /// Optional so the app keeps decoding feeds from servers that predate these fields.
+    let playbackSpeed: Double?
+    let createdAt: String?
 
     /// The title, or the feed host while a new subscription has not been fetched yet.
     var displayTitle: String {

@@ -1,10 +1,10 @@
-import { type ReactNode, useId } from "react";
+import { useId } from "react";
 
 
 // Explains a feed's last refresh error. The raw server message stays
 // available under "Technical details"; the summary is presentation only and
 // falls back to a generic line for messages it does not recognise.
-export function FeedErrorNotice({ error, children }: { error: string; children?: ReactNode }) {
+export function FeedErrorNotice({ error }: { error: string }) {
   const titleId = useId();
   return (
     <div className="feed-error" role="note" aria-labelledby={titleId}>
@@ -16,7 +16,6 @@ export function FeedErrorNotice({ error, children }: { error: string; children?:
           <summary>Technical details</summary>
           <code>{error}</code>
         </details>
-        {children}
       </div>
     </div>
   );
