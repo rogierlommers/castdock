@@ -293,13 +293,13 @@ p {
 .episode-row { border-block-start: 1px solid var(--color-border); padding-block: var(--space-2); }
 .episode-row-header { align-items: center; display: flex; gap: var(--space-1); }
 .episode-row-header > .episode-summary { flex: 1; min-width: 0; }
-.queue-item { border-radius: var(--radius-small); position: relative; }
+.queue-item { --queue-handle-size: 2rem; border-radius: var(--radius-small); position: relative; }
 .queue-item.is-dragging { background: var(--color-surface); box-shadow: 0 6px 18px rgb(0 0 0 / 18%); z-index: 2; }
-.queue-drag-handle { align-items: center; align-self: stretch; background: transparent; border: 0; border-radius: var(--radius-small); color: var(--color-text-secondary); cursor: grab; display: flex; flex: 0 0 auto; justify-content: center; min-height: var(--control-min-size); min-width: 2rem; padding: 0; touch-action: none; }
+.queue-drag-handle { align-items: center; align-self: stretch; background: transparent; border: 0; border-radius: var(--radius-small); color: var(--color-text-secondary); cursor: grab; display: flex; flex: 0 0 auto; justify-content: center; min-height: var(--control-min-size); min-width: var(--queue-handle-size); padding: 0; touch-action: none; }
 .queue-drag-handle:hover:not([aria-disabled="true"]) { background: var(--color-action-tile); color: var(--color-text); }
 .queue-drag-handle:active:not([aria-disabled="true"]) { cursor: grabbing; }
 .queue-drag-handle[aria-disabled="true"] { cursor: default; opacity: .4; }
-@media (pointer: coarse) { .queue-drag-handle { min-width: var(--control-min-size); } }
+@media (pointer: coarse) { .queue-item { --queue-handle-size: var(--control-min-size); } }
 .episode-summary { align-items: center; background: transparent; border: 0; color: inherit; cursor: pointer; display: flex; gap: var(--space-3); padding: var(--space-2); text-align: start; width: 100%; }
 .episode-artwork { border-radius: var(--radius-small); flex: 0 0 var(--artwork-size); height: var(--artwork-size); object-fit: cover; width: var(--artwork-size); }
 .episode-copy { display: grid; flex: 1; gap: var(--space-1); min-width: 0; }
@@ -311,6 +311,8 @@ p {
 .state-badge { background: var(--color-surface-muted); border-radius: 999px; color: var(--color-text-secondary); font-size: .75rem; padding: .2rem .5rem; text-transform: capitalize; }
 .state-badge.played { color: var(--color-accent); }
 .episode-details { display: grid; gap: var(--space-3); padding: 0 var(--space-2) var(--space-3) calc(var(--artwork-size) + var(--space-5)); }
+/* A leading handle (Up Next's grip) shifts the summary right; indent the expanded actions by the same amount so they line up with the text. */
+.episode-row.has-handle .episode-details { padding-inline-start: calc(var(--queue-handle-size, 0px) + var(--space-1) + var(--artwork-size) + var(--space-5)); }
 .episode-actions { display: flex; gap: 6px; }
 .episode-action { align-items: center; background: var(--color-action-tile); border: 0; border-radius: 10px; color: var(--color-action); cursor: pointer; display: flex; flex: 1 1 0; flex-direction: column; font: inherit; font-size: .72rem; font-weight: 600; gap: 3px; justify-content: center; max-width: 5.5rem; min-height: 52px; min-width: 0; padding: 6px 4px; transition: background-color var(--motion-fast) ease, transform var(--motion-fast) ease; }
 .episode-action span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -589,7 +591,7 @@ p {
   .player-global-error { bottom: calc(var(--control-min-size) + var(--space-2) + var(--refresh-status-height)); left: var(--space-2); right: var(--space-2); }
   .player-backdrop { padding: 0; }
   .expanded-player { align-content: start; border-radius: 0; height: 100%; max-height: 100%; max-width: none; padding-inline: var(--space-4); }
-  .episode-details { padding-inline: 0; }
+  .episode-details, .episode-row.has-handle .episode-details { padding-inline: 0; }
   .episode-actions { gap: 4px; }
   .episode-action { font-size: .68rem; letter-spacing: -.01em; max-width: none; padding-inline: 2px; }
   .library-heading { display: grid; }
