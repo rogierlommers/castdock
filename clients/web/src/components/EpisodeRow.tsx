@@ -35,7 +35,7 @@ export function EpisodeRow({
   actions: EpisodeAction[];
   /** Queue moves, shown after the primary action while the row is expanded. */
   movement?: EpisodeAction[];
-  /** A control shown before the summary, such as Up Next's drag handle; the expanded actions keep the full width. */
+  /** A control shown before the summary, such as Up Next's drag handle; on wide screens the expanded actions indent past it to line up with the text. */
   handle?: ReactNode;
   testId?: string;
   showStatus?: boolean;
@@ -49,7 +49,7 @@ export function EpisodeRow({
   const timeLeft = formatPlayTimeLeft(episode.durationSeconds, episode.positionSeconds, episode.playbackSpeed);
   const progress = episode.durationSeconds > 0 ? Math.min(100, episode.positionSeconds / episode.durationSeconds * 100) : 0;
   return (
-    <article className="episode-row" data-testid={testId}>
+    <article className={handle ? "episode-row has-handle" : "episode-row"} data-testid={testId}>
       <div className="episode-row-header">
       {handle}
       <button
