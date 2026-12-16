@@ -46,7 +46,11 @@ func Open(ctx context.Context, path string, logger *slog.Logger) (*Store, error)
 		return nil, fmt.Errorf("resolve database path: %w", err)
 	}
 	dsnURL := &url.URL{Scheme: "file", Path: filepath.ToSlash(absolutePath)}
-	dsnURL.RawQuery = "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)"
+	// _txlock=immediate makes every BeginTx take the write lock up front. A
+	// deferred transaction that reads before it writes cannot wait for the
+	// lock: once another connection commits, SQLite fails the upgrade at once
+	// with SQLITE_BUSY and ignores busy_timeout.
+	dsnURL.RawQuery = "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_txlock=immediate"
 	dsn := dsnURL.String()
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
