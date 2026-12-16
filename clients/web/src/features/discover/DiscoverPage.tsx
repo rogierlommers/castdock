@@ -1,13 +1,14 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { Link } from "react-router";
 
 import { APIClientError, apiRequest } from "../../api/client";
 import type { components } from "../../api/generated";
 import { Button } from "../../components/Control";
 import { formatDate, formatDuration, formatRelativeTime } from "../../lib/formatters";
-import { plural } from "./ImportExportPage";
-import { errorMessage, MutationStatus, safeHTTPURL, subscribeToFeed } from "./library";
+import { plural } from "../library/ImportExportPage";
+import { errorMessage, MutationStatus, safeHTTPURL, subscribeToFeed } from "../library/library";
 
 type DiscoveryInfo = components["schemas"]["DiscoveryInfo"];
 type DirectoryPodcast = components["schemas"]["DirectoryPodcast"];
@@ -49,13 +50,16 @@ function storeCode(key: string, value: string) {
 export function DiscoverPage() {
   const info = useQuery({ queryKey: ["discover-info"], queryFn: ({ signal }) => apiRequest<DiscoveryInfo>("/api/discover", { signal }), staleTime: Infinity });
   return (
-    <div className="library-content">
-      <h1 className="visually-hidden" id="library-heading" tabIndex={-1}>Find podcasts</h1>
+    <div className="discover-page">
+      <header className="page-heading">
+        <h1 id="discover-heading" tabIndex={-1}>Discover</h1>
+        <p>Find new shows in the podcast directory and subscribe in one click.</p>
+      </header>
       {info.isPending && <div className="list-section" role="status">Loading the podcast directory…</div>}
       {info.isError && <div className="list-section"><p role="alert">{errorMessage(info.error, "We couldn’t reach the podcast directory.")}</p><Button onClick={() => void info.refetch()} type="button">Try again</Button></div>}
       {info.data && (info.data.enabled
         ? <Discover info={info.data} />
-        : <div className="empty-state" role="status"><h2>Discovery is turned off</h2><p>Set <code>CASTDOCK_DISCOVERY_PROVIDER</code> to <code>auto</code>, <code>apple</code> or <code>podcastindex</code> on the server to search for podcasts. You can still add a feed by URL on Subscriptions.</p></div>)}
+        : <div className="empty-state" role="status"><h2>Discovery is turned off</h2><p>Set <code>CASTDOCK_DISCOVERY_PROVIDER</code> to <code>auto</code>, <code>apple</code> or <code>podcastindex</code> on the server to search for podcasts. You can still add a feed by URL on <Link to="/library">Podcasts</Link>.</p></div>)}
     </div>
   );
 }

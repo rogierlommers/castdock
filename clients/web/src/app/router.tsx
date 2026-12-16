@@ -9,6 +9,7 @@ export const destinations: readonly Destination[] = [
   { label: "Listen", path: "/" },
   { label: "Library", path: "/library" },
   { label: "Play History", path: "/history" },
+  { label: "Discover", path: "/discover" },
   { label: "System", path: "/system" },
 ] as const;
 
@@ -23,6 +24,7 @@ export function routePresentation(pathname: string): RoutePresentation {
     return { headingId: "library-heading", title: "Library" };
   }
   if (pathname === "/history") return { headingId: "history-heading", title: "Play History" };
+  if (pathname === "/discover") return { headingId: "discover-heading", title: "Discover" };
   if (pathname === "/system" || pathname.startsWith("/system/")) return { headingId: "system-heading", title: "System" };
   return { headingId: "not-found-heading", title: "Page not found" };
 }

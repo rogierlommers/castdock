@@ -1,6 +1,5 @@
 import { Navigate, NavLink, Route, Routes } from "react-router";
 
-import { DiscoverPage } from "./DiscoverPage";
 import { FeedPage } from "./FeedPage";
 import { FeedStatusPage } from "./FeedStatusPage";
 import { ImportExportPage } from "./ImportExportPage";
@@ -10,7 +9,6 @@ import { SubscriptionsPage } from "./SubscriptionsPage";
 
 const links = [
   { to: "/library", label: "Podcasts", end: true },
-  { to: "/library/discover", label: "Discover", end: false },
   { to: "/library/recent", label: "Recent Published", end: false },
   { to: "/library/feed-status", label: "Feed status", end: false },
   { to: "/library/statistics", label: "Statistics", end: false },
@@ -26,7 +24,8 @@ export function LibraryRoutes() {
       <Routes>
         <Route index element={<SubscriptionsPage />} />
         <Route path="feeds/:id" element={<FeedPage />} />
-        <Route path="discover" element={<DiscoverPage />} />
+        {/* Discover moved to its own area; keep old links working. */}
+        <Route path="discover" element={<Navigate replace to="/discover" />} />
         <Route path="recent" element={<RecentPage />} />
         {/* Archive was folded into Subscriptions search; keep old links working. */}
         <Route path="archive" element={<Navigate replace to="/library" />} />

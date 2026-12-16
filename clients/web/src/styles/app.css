@@ -166,7 +166,7 @@ p {
 }
 
 .listen-page { display: grid; gap: var(--space-5); }
-.history-page, .system-page { display: grid; gap: var(--space-5); }
+.history-page, .system-page, .discover-page { display: grid; gap: var(--space-5); }
 .library-page, .library-content { display: grid; gap: var(--space-5); }
 .library-nav { display: flex; gap: var(--space-2); overflow-x: auto; padding-block-end: var(--space-1); }
 .library-nav-link { align-items: center; border-bottom: 2px solid transparent; color: var(--color-text-secondary); display: flex; font-weight: 700; min-height: var(--control-min-size); padding: var(--space-2) var(--space-3); text-decoration: none; white-space: nowrap; }
@@ -579,7 +579,7 @@ p {
     border-block-start: 1px solid var(--color-border);
     bottom: var(--refresh-status-height);
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     left: 0;
     position: fixed;
     right: 0;
@@ -600,10 +600,14 @@ p {
   .traffic-optional { display: none; }
   .traffic-table th, .traffic-table td { padding-inline: var(--space-1); }
 
+  /* Five tabs: a long label such as Play History may take two short lines within the 44 px row. */
   .mobile-tabs .nav-link {
     border-radius: 0;
     font-size: 0.75rem;
     justify-content: center;
+    line-height: 1.15;
+    max-height: var(--control-min-size);
+    padding-block: 0;
     padding-inline: var(--space-1);
     text-align: center;
   }
