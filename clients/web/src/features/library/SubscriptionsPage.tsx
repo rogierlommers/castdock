@@ -115,7 +115,8 @@ export function SubscriptionsPage() {
 
   return (
     <div className="library-content">
-      <header className="library-heading"><div><p className="eyebrow">Subscriptions</p><h1 id="library-heading" tabIndex={-1}>Library</h1><p>Add podcasts and manage feed refreshes.</p></div>{items.length > 0 && <button className="control secondary-button" disabled={refreshing} onClick={() => void refreshAll()} type="button">Refresh all</button>}</header>
+      <h1 className="visually-hidden" id="library-heading" tabIndex={-1}>Library</h1>
+      {items.length > 0 && <header className="library-heading"><button className="control secondary-button" disabled={refreshing} onClick={() => void refreshAll()} type="button">Refresh all</button></header>}
       <MutationStatus value={status} />
       {importRunning && job && <p className="import-banner" role="status"><span><strong>Importing subscriptions</strong> <span className="secondary-text">{job.processed} of {job.total} feeds processed</span></span><Link to="/library/import-export">View progress</Link></p>}
       <form className="list-section library-form" onSubmit={(event) => void subscribe(event)}>

@@ -11,7 +11,7 @@ export function RecentPage() {
   const recent = useQuery({ queryKey: ["recent", page], queryFn: ({ signal }) => apiRequest<EpisodePage>(`/api/episodes/recent?page=${page}` as "/api/episodes/recent", { signal }) });
   return (
     <div className="library-content">
-      <header><p className="eyebrow">Across your library</p><h1 id="library-heading" tabIndex={-1}>Recent Published</h1><p>Every episode, ordered from newest to oldest.</p></header>
+      <h1 className="visually-hidden" id="library-heading" tabIndex={-1}>Recent Published</h1>
       <MutationStatus value={status} />
       {recent.isPending && <section className="list-section" role="status">Loading recent episodes…</section>}
       {recent.isError && <section className="list-section"><p role="alert">We couldn’t load recent episodes.</p><Button onClick={() => void recent.refetch()} type="button">Try again</Button></section>}

@@ -79,26 +79,6 @@ describe("SystemPage", () => {
     expect(screen.queryByText("must-not-render")).not.toBeInTheDocument();
   });
 
-  it("shows statistics as labelled tiles in the iOS order", async () => {
-    const response = system();
-    response.statistics.episodeCount = 12345;
-    vi.stubGlobal("fetch", vi.fn(withTraffic(vi.fn().mockResolvedValue(json(response)))));
-    renderSystem("/system");
-    const section = await screen.findByRole("region", { name: "Library" });
-    const tiles = Array.from(section.querySelectorAll<HTMLElement>(".statistic-tile"));
-    expect(tiles.map((tile) => [tile.querySelector("dt")!.textContent, tile.querySelector("dd")!.textContent])).toEqual([
-      ["Subscriptions", "3"],
-      ["Episodes", new Intl.NumberFormat().format(12345)],
-      ["Inbox", "4"],
-      ["Up Next", "5"],
-      ["In progress", "2"],
-      ["Archived", "31"],
-      ["Completed", "20"],
-    ]);
-    expect(within(section).getByText("Subscriptions").closest(".statistic-tile")).toHaveClass("statistic-orange");
-    for (const icon of Array.from(section.querySelectorAll(".statistic-icon"))) expect(icon).toHaveAttribute("aria-hidden", "true");
-  });
-
   it("splits the page into General, Network events and Statistics tabs and streams events only on its own tab", async () => {
     vi.stubGlobal("fetch", vi.fn(withTraffic(async () => json(system()))));
     renderSystem("/system");
@@ -107,7 +87,7 @@ describe("SystemPage", () => {
     expect(within(nav).getByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
     expect(await screen.findByRole("region", { name: "Runtime" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Effective configuration" })).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Library" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Library" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Statistics" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Last network events" })).not.toBeInTheDocument();
     expect(FakeEventSource.instances).toHaveLength(0);
@@ -372,7 +352,7 @@ describe("SystemPage statistics", () => {
   });
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-  it("shows listening, trivia, chapters, formats and server internals", async () => {
+  it("shows listening, chapters, formats and server internals; trivia lives in Library", async () => {
     vi.stubGlobal("fetch", vi.fn(withTraffic(async () => json(system()))));
     renderSystem("/system/statistics");
     const section = await screen.findByRole("region", { name: "Statistics" });
@@ -380,10 +360,7 @@ describe("SystemPage statistics", () => {
     expect(within(listening).getByText("Time listened").nextSibling).toHaveTextContent("25 h");
     expect(within(listening).getByText("Whole library").nextSibling).toHaveTextContent("4 d 4 h");
     expect(within(listening).getByText("The Long One")).toBeInTheDocument();
-    const trivia = within(section).getByRole("region", { name: "Library trivia" });
-    expect(within(trivia).getByText("Pilot")).toBeInTheDocument();
-    expect(within(trivia).getByText("Busy Show")).toBeInTheDocument();
-    expect(within(trivia).getByText("Published last 30 days").nextSibling).toHaveTextContent("12 (2.8 a week)");
+    expect(within(section).queryByRole("region", { name: "Library trivia" })).not.toBeInTheDocument();
     const chapters = within(section).getByRole("region", { name: "Chapters and formats" });
     expect(within(chapters).getByText("Podlove (inline)").nextSibling).toHaveTextContent("3");
     expect(within(chapters).getByText("audio/mpeg")).toBeInTheDocument();

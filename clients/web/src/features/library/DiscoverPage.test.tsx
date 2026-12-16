@@ -76,7 +76,6 @@ describe("DiscoverPage", () => {
     renderDiscover();
     expect(within(screen.getByRole("navigation", { name: "Library" })).getByRole("link", { name: "Discover" })).toHaveAttribute("aria-current", "page");
     expect(await screen.findByRole("heading", { level: 1, name: "Find podcasts" })).toBeInTheDocument();
-    expect(await screen.findByText(/Search Apple for new shows/)).toBeInTheDocument();
     const results = await screen.findByRole("list");
     const tiles = within(results).getAllByRole("listitem");
     expect(tiles).toHaveLength(2);

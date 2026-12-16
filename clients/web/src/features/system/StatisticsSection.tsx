@@ -27,7 +27,6 @@ export function StatisticsSection({ statistics, server }: { statistics: Statisti
       <div className="section-heading"><h2 id="statistics-heading">Statistics</h2></div>
       <div className="statistic-groups">
         <ListeningGroup statistics={statistics} />
-        <TriviaGroup statistics={statistics} />
       </div>
       <TrafficGroup />
       <div className="statistic-groups">
@@ -98,11 +97,13 @@ function ListeningGroup({ statistics }: { statistics: Statistics }) {
   );
 }
 
-function TriviaGroup({ statistics }: { statistics: Statistics }) {
+/** Library facts: oldest and newest episodes, busiest show, publishing pace and feed health counts. */
+export function LibraryTriviaSection({ statistics }: { statistics: Statistics }) {
   const trivia = statistics.trivia;
   const perWeek = trivia.episodesLast30Days / (30 / 7);
   return (
-    <StatisticGroup heading="Library trivia">
+    <section aria-labelledby="library-trivia-heading" className="system-section statistics-section">
+      <div className="section-heading"><h2 id="library-trivia-heading">Library trivia</h2></div>
       <FactList rows={[
         ["Oldest episode", trivia.oldestEpisode ? <Highlight episode={trivia.oldestEpisode} detail={publishedDate(trivia.oldestEpisode)} /> : "—"],
         ["Newest episode", trivia.newestEpisode ? <Highlight episode={trivia.newestEpisode} detail={publishedDate(trivia.newestEpisode)} /> : "—"],
@@ -112,7 +113,7 @@ function TriviaGroup({ statistics }: { statistics: Statistics }) {
         ["Quiet for 90 days", `${numberFormat.format(trivia.staleFeedCount)} ${plural(trivia.staleFeedCount, "show")}`],
         ["Last refresh failed", `${numberFormat.format(trivia.failingFeedCount)} ${plural(trivia.failingFeedCount, "show")}`],
       ]} />
-    </StatisticGroup>
+    </section>
   );
 }
 
