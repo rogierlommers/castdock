@@ -198,6 +198,12 @@ actor APIClient {
         return try decoder.decode(RefreshStarted.self, from: data).started
     }
 
+    /// Refreshes one feed now and waits for the result; a failed publisher fetch throws its message (502).
+    func refreshFeed(id: Int64) async throws {
+        let (data, response) = try await authenticatedRequest(path: "/api/feeds/\(id)/refresh", method: "POST", body: Data())
+        try Self.ensure(response, data: data, accepts: [200])
+    }
+
     func importStatus() async throws -> OPMLImport? {
         let status: OPMLImportStatus = try await decoded(path: "/api/library/import")
         return status.job

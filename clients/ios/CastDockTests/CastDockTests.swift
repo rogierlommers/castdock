@@ -1493,6 +1493,76 @@ final class CastDockTests: XCTestCase {
         XCTAssertEqual(StatisticFormat.duration(milliseconds: 340), "340 ms")
     }
 
+    private func statusFeed(id: Int64, title: String, extra: String = #""lastChecked":"2026-12-15T10:00:00Z","lastSuccess":"2026-12-15T10:00:00Z","lastEpisodePublished":"2026-12-10T00:00:00Z""#) throws -> Feed {
+        let json = #"{"id":\#(id),"url":"https://example.com/\#(id).xml","title":"\#(title)","description":"","episodeCount":10,"playbackSpeed":1.5,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-12-15T00:00:00Z",\#(extra)}"#
+        return try JSONDecoder().decode(Feed.self, from: Data(json.utf8))
+    }
+
+    func testFeedStatusOrdersFailingFirstAndFiltersOutHealthyFeeds() throws {
+        let now = try Date("2026-12-16T12:00:00Z", strategy: .iso8601)
+        let healthy = try statusFeed(id: 1, title: "Zeta Healthy")
+        let broken = try statusFeed(id: 2, title: "Beta Broken", extra: #""lastChecked":"2026-12-15T10:00:00Z","lastError":"unexpected HTTP status 404""#)
+        let quiet = try statusFeed(id: 3, title: "Alpha Quiet", extra: #""lastChecked":"2026-12-15T10:00:00Z","lastSuccess":"2026-12-15T10:00:00Z","lastEpisodePublished":"2026-06-01T00:00:00Z""#)
+        let new = try statusFeed(id: 4, title: "New Feed", extra: #""updatedAt":"2026-12-15T00:00:00Z""#)
+
+        XCTAssertEqual(FeedHealth(broken), .failed)
+        XCTAssertEqual(FeedHealth(new), .unchecked)
+        XCTAssertEqual(FeedHealth(quiet), .healthy)
+        XCTAssertTrue(FeedHealth.isQuiet(quiet, now: now))
+        XCTAssertFalse(FeedHealth.isQuiet(healthy, now: now))
+        XCTAssertEqual(FeedHealth.sorted([healthy, quiet, new, broken]).map(\.displayTitle), ["Beta Broken", "New Feed", "Alpha Quiet", "Zeta Healthy"])
+
+        let all = [healthy, broken, quiet, new]
+        XCTAssertEqual(all.filter { FeedStatusFilter.attention.matches($0, now: now) }.map(\.id), [2, 3, 4])
+        XCTAssertEqual(all.filter { FeedStatusFilter.failed.matches($0, now: now) }.map(\.id), [2])
+        XCTAssertEqual(all.filter { FeedStatusFilter.quiet.matches($0, now: now) }.map(\.id), [3])
+        XCTAssertEqual(all.filter { FeedStatusFilter.unchecked.matches($0, now: now) }.map(\.id), [4])
+        XCTAssertEqual(all.filter { FeedStatusFilter.all.matches($0, now: now) }.count, 4)
+        XCTAssertEqual(healthy.playbackSpeed, 1.5)
+    }
+
+    func testFeedStatusExplainsCommonRefreshErrors() {
+        XCTAssertEqual(FeedHealth.hint(for: "unexpected HTTP status 404"), "The publisher’s server couldn’t find this feed (HTTP 404). It may have moved or been removed.")
+        XCTAssertEqual(FeedHealth.hint(for: "unexpected HTTP status 503"), "The publisher’s server had a problem (HTTP 503). This is often temporary.")
+        XCTAssertEqual(FeedHealth.hint(for: "dial tcp: lookup nope.invalid: no such host"), "The feed’s host name couldn’t be found. Check the address for typos.")
+        XCTAssertEqual(FeedHealth.hint(for: "something odd"), "CastDock will try again on the next scheduled refresh, or you can refresh now.")
+    }
+
+    func testFeedDecodesWithoutStatusFieldsFromOlderServers() throws {
+        let json = #"{"id":2,"url":"https://example.com/feed.xml","title":"Show","description":"","episodeCount":0}"#
+        let feed = try JSONDecoder().decode(Feed.self, from: Data(json.utf8))
+        XCTAssertNil(feed.lastChecked)
+        XCTAssertNil(feed.playbackSpeed)
+        XCTAssertNil(feed.createdAt)
+    }
+
+    func testRefreshFeedPostsAsTheNativeClientAndSurfacesPublisherErrors() async throws {
+        let client = try makeClient()
+        let requests = OSAllocatedUnfairLock(initialState: [String]())
+        TestURLProtocol.requestHandler = { request in
+            // The test host app may sync Home meanwhile; only the refresh requests matter here.
+            guard request.url!.path.hasPrefix("/api/feeds/") else {
+                return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(#"{"inbox":[],"upNext":[]}"#.utf8))
+            }
+            requests.withLock { $0.append("\(request.httpMethod ?? "") \(request.url!.path)") }
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-CastDock-Client"), "ios")
+            if request.url!.path == "/api/feeds/7/refresh" {
+                return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(#"{"refreshed":true}"#.utf8))
+            }
+            return (HTTPURLResponse(url: request.url!, statusCode: 502, httpVersion: nil, headerFields: nil)!, Data(#"{"error":{"code":"refresh_failed","message":"unexpected HTTP status 404"}}"#.utf8))
+        }
+        defer { TestURLProtocol.requestHandler = nil }
+
+        try await client.refreshFeed(id: 7)
+        do {
+            try await client.refreshFeed(id: 8)
+            XCTFail("A failed publisher refresh must throw.")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "unexpected HTTP status 404")
+        }
+        XCTAssertEqual(requests.withLock { $0 }, ["POST /api/feeds/7/refresh", "POST /api/feeds/8/refresh"])
+    }
+
     func testFeedIgnoresNonWebPublisherLinks() throws {
         let json = #"{"id":2,"url":"https://example.com/feed.xml","title":"Show","description":"","siteUrl":"javascript:alert(1)","episodeCount":0,"playbackSpeed":1,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}"#
         let feed = try JSONDecoder().decode(Feed.self, from: Data(json.utf8))

@@ -4,6 +4,7 @@ enum LibrarySection: String, CaseIterable, Identifiable {
     case subscriptions
     case recent
     case discover
+    case status
 
     var id: String { rawValue }
     var title: String {
@@ -11,6 +12,7 @@ enum LibrarySection: String, CaseIterable, Identifiable {
         case .subscriptions: "Subscriptions"
         case .recent: "Recent"
         case .discover: "Discover"
+        case .status: "Status"
         }
     }
 }
@@ -22,7 +24,7 @@ enum LibraryRoute: Hashable {
 
 /// Library mirrors the web client: subscriptions with search across podcasts, episode titles and
 /// show notes (archived episodes included), recently published episodes with their own search,
-/// Discover (the server's podcast directory), and OPML import/export. All lists are server-owned
+/// Discover (the server's podcast directory), Status (per-feed refresh health), and OPML import/export. All lists are server-owned
 /// and re-fetched on return.
 struct LibraryView: View {
     @EnvironmentObject private var model: AppModel
@@ -40,6 +42,8 @@ struct LibraryView: View {
     @StateObject private var episodeSearch = PagedEpisodes()
     @StateObject private var discover = DiscoverModel()
     @State private var discoverDetail: DirectoryPodcast?
+    @SceneStorage("library.feedStatusFilter") private var feedStatusFilter: FeedStatusFilter = .all
+    @State private var refreshingFeedID: Int64?
 
     @State private var notesEpisode: Episode?
     @State private var routeAfterNotesDismissal: LibraryRoute?
@@ -85,6 +89,8 @@ struct LibraryView: View {
                     }
                 case .discover:
                     DiscoverSections(discover: discover, showDetails: { discoverDetail = $0 }, subscribe: subscribeFromDirectory)
+                case .status:
+                    feedStatusContent
                 }
             }
             .navigationTitle("Library")
@@ -196,6 +202,28 @@ struct LibraryView: View {
         }
     }
 
+    // MARK: Feed status
+
+    @ViewBuilder
+    private var feedStatusContent: some View {
+        if let feedsError {
+            Section {
+                Label(feedsError, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+                Button("Try again") { Task { await loadFeeds() } }
+            }
+        } else if !feedsLoaded {
+            Section { LoadingRow() }
+        } else if feeds.isEmpty {
+            Section {
+                CompactEmptyRow(systemImage: "dot.radiowaves.left.and.right", text: "No subscriptions yet. Add a podcast to see its feed status here.")
+            }
+        } else {
+            FeedStatusSections(feeds: feeds, filter: $feedStatusFilter, refreshingFeedID: refreshingFeedID) { feed in
+                Task { await refreshFeed(feed) }
+            }
+        }
+    }
+
     private func feedRow(_ feed: Feed) -> some View {
         NavigationLink(value: LibraryRoute.subscription(SubscriptionRoute(feedID: feed.id, title: feed.displayTitle))) {
             HStack(spacing: 12) {
@@ -293,6 +321,8 @@ struct LibraryView: View {
             await loadRecentIfNeeded()
         case .discover:
             await discover.search(committedSearch)
+        case .status:
+            break
         }
     }
 
@@ -304,6 +334,8 @@ struct LibraryView: View {
             await loadRecentIfNeeded()
         case .discover:
             await discover.loadIfNeeded(using: model)
+        case .status:
+            if !feedsLoaded { await loadFeeds() }
         }
     }
 
@@ -316,6 +348,8 @@ struct LibraryView: View {
             if recent.hasLoaded { await recent.reload() } else { await loadVisibleSectionIfNeeded() }
         case .discover:
             await discover.loadIfNeeded(using: model)
+        case .status:
+            await loadFeeds()
         }
     }
 
@@ -392,6 +426,23 @@ struct LibraryView: View {
         if episodeSearch.hasLoaded { await episodeSearch.reload() }
     }
 
+    /// Refreshes one feed from Status; its row shows the stored result (success or the new error).
+    private func refreshFeed(_ feed: Feed) async {
+        refreshingFeedID = feed.id
+        defer { refreshingFeedID = nil }
+        banner = Banner(text: "Refreshing \(feed.displayTitle)…", style: .progress)
+        do {
+            try await model.withClient { try await $0.refreshFeed(id: feed.id) }
+            banner = Banner(text: "\(feed.displayTitle) refreshed.", style: .success)
+        } catch is CancellationError {
+            banner = nil
+        } catch {
+            // Name the feed: the server's message is generic, and the reloaded row shows the stored error.
+            banner = Banner(text: "\(feed.displayTitle): \(error.localizedDescription)", style: .warning)
+        }
+        await loadFeeds()
+    }
+
     private func refreshAllFeeds() async {
         isWorking = true
         defer { isWorking = false }
@@ -421,6 +472,8 @@ private struct LibrarySearch: ViewModifier {
             content.searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search podcasts by name or host")
         case .recent:
             content.searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "Episodes, show notes and podcasts")
+        case .status:
+            content
         }
     }
 }
