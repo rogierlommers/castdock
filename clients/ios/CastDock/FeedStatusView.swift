@@ -41,6 +41,15 @@ enum FeedHealth: Equatable {
         return now.timeIntervalSince(latest) > Double(quietDays) * 86_400
     }
 
+    /// Case-insensitive match on the podcast title or the feed address, like the web Feed status search;
+    /// every word must appear. An empty search matches everything.
+    static func matches(_ feed: Feed, search: String) -> Bool {
+        let words = search.lowercased().split(whereSeparator: \.isWhitespace)
+        guard !words.isEmpty else { return true }
+        let haystack = "\(feed.title) \(feed.url)".lowercased()
+        return words.allSatisfy { haystack.contains($0) }
+    }
+
     /// Failing feeds first, then feeds never checked, then the rest; each group by name.
     static func sorted(_ feeds: [Feed]) -> [Feed] {
         feeds.sorted { a, b in
@@ -113,6 +122,8 @@ enum FeedStatusFilter: String, CaseIterable, Identifiable {
 /// The Status segment of Library: a summary, a filter, and one row per subscription.
 struct FeedStatusSections: View {
     let feeds: [Feed]
+    /// The committed Library search; Status filters on the client because every feed is already loaded.
+    let search: String
     @Binding var filter: FeedStatusFilter
     let refreshingFeedID: Int64?
     let refresh: (Feed) -> Void
@@ -120,21 +131,29 @@ struct FeedStatusSections: View {
     var body: some View {
         let now = Date.now
         let sorted = FeedHealth.sorted(feeds)
-        let visible = sorted.filter { filter.matches($0, now: now) }
+        let searched = sorted.filter { FeedHealth.matches($0, search: search) }
+        let visible = searched.filter { filter.matches($0, now: now) }
         Section {
             Picker("Show", selection: $filter) {
-                ForEach(FeedStatusFilter.allCases) { Text($0.title).tag($0) }
+                // Counts follow the search, like the web filter chips.
+                ForEach(FeedStatusFilter.allCases) { option in
+                    Text("\(option.title) (\(searched.filter { option.matches($0, now: now) }.count))").tag(option)
+                }
             }
             .pickerStyle(.menu)
         } footer: {
-            Text(summary(sorted, now: now))
+            Text(search.isEmpty ? summary(sorted, now: now) : "Showing \(visible.count) of \(sorted.count) \(sorted.count == 1 ? "feed" : "feeds")")
         }
         if visible.isEmpty {
             Section {
-                CompactEmptyRow(
-                    systemImage: filter == .attention ? "checkmark.circle" : "line.3.horizontal.decrease.circle",
-                    text: filter == .attention ? "Every feed refreshed successfully and is still publishing." : "No feeds match this filter."
-                )
+                if !search.isEmpty {
+                    CompactEmptyRow(systemImage: "magnifyingglass", text: "No feeds match “\(search)”\(filter == .all ? "" : " with this filter")")
+                } else {
+                    CompactEmptyRow(
+                        systemImage: filter == .attention ? "checkmark.circle" : "line.3.horizontal.decrease.circle",
+                        text: filter == .attention ? "Every feed refreshed successfully and is still publishing." : "No feeds match this filter."
+                    )
+                }
             }
         }
         // One section per feed, so its link, facts, error and refresh button are separate rows.

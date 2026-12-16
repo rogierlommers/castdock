@@ -1521,6 +1521,15 @@ final class CastDockTests: XCTestCase {
         XCTAssertEqual(healthy.playbackSpeed, 1.5)
     }
 
+    func testFeedStatusSearchMatchesNameOrAddressWordByWord() throws {
+        let feed = try statusFeed(id: 9, title: "Accidental Tech Podcast")
+        XCTAssertTrue(FeedHealth.matches(feed, search: ""))
+        XCTAssertTrue(FeedHealth.matches(feed, search: "accidental"))
+        XCTAssertTrue(FeedHealth.matches(feed, search: "TECH  podcast"))
+        XCTAssertTrue(FeedHealth.matches(feed, search: "example.com/9"), "The feed address is searched too.")
+        XCTAssertFalse(FeedHealth.matches(feed, search: "tech daily"))
+    }
+
     func testFeedStatusExplainsCommonRefreshErrors() {
         XCTAssertEqual(FeedHealth.hint(for: "unexpected HTTP status 404"), "The publisher’s server couldn’t find this feed (HTTP 404). It may have moved or been removed.")
         XCTAssertEqual(FeedHealth.hint(for: "unexpected HTTP status 503"), "The publisher’s server had a problem (HTTP 503). This is often temporary.")

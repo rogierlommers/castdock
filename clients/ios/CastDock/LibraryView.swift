@@ -218,7 +218,7 @@ struct LibraryView: View {
                 CompactEmptyRow(systemImage: "dot.radiowaves.left.and.right", text: "No subscriptions yet. Add a podcast to see its feed status here.")
             }
         } else {
-            FeedStatusSections(feeds: feeds, filter: $feedStatusFilter, refreshingFeedID: refreshingFeedID) { feed in
+            FeedStatusSections(feeds: feeds, search: committedSearch, filter: $feedStatusFilter, refreshingFeedID: refreshingFeedID) { feed in
                 Task { await refreshFeed(feed) }
             }
         }
@@ -458,8 +458,9 @@ struct LibraryView: View {
     }
 }
 
-/// Search applies to Subscriptions (podcasts, episode titles and show notes), Recent (filters the
-/// newest-first list by episode title, show notes or podcast) and Discover (the podcast directory).
+/// Search applies to Podcasts (podcast names, episode titles and show notes), Recent (filters the
+/// newest-first list by episode title, show notes or podcast), Discover (the podcast directory) and
+/// Status (podcast name or feed address, filtered on the device).
 private struct LibrarySearch: ViewModifier {
     let section: LibrarySection
     @Binding var text: String
@@ -473,7 +474,7 @@ private struct LibrarySearch: ViewModifier {
         case .recent:
             content.searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "Episodes, show notes and podcasts")
         case .status:
-            content
+            content.searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "Podcast name or feed address")
         }
     }
 }
