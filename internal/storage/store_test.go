@@ -305,9 +305,22 @@ func TestEpisodeLifecycleAndQueueOrdering(t *testing.T) {
 	if err != nil || len(inbox) != 1 || inbox[0].GUID != "new" {
 		t.Fatalf("InboxEpisodes() = %+v, %v", inbox, err)
 	}
-	recent, err := store.RecentEpisodes(ctx, 10, 0)
+	recent, err := store.RecentEpisodes(ctx, "", 10, 0)
 	if err != nil || len(recent) != 2 || recent[0].GUID != "new" {
 		t.Fatalf("RecentEpisodes() = %+v, %v", recent, err)
+	}
+	recent, err = store.RecentEpisodes(ctx, "  OLD ", 10, 0)
+	if err != nil || len(recent) != 1 || recent[0].GUID != "old" {
+		t.Fatalf("RecentEpisodes() title search = %+v, %v", recent, err)
+	}
+	recent, err = store.RecentEpisodes(ctx, "exam", 10, 0)
+	if err != nil || len(recent) != 2 || recent[0].GUID != "new" || recent[1].GUID != "old" {
+		t.Fatalf("RecentEpisodes() podcast search must keep newest first = %+v, %v", recent, err)
+	}
+	for _, literal := range []string{"%", "_", "New_episode"} {
+		if found, err := store.RecentEpisodes(ctx, literal, 10, 0); err != nil || len(found) != 0 {
+			t.Fatalf("RecentEpisodes(%q) must match wildcards literally: %+v, %v", literal, found, err)
+		}
 	}
 	archived, err := store.EpisodesByState(ctx, podcast.EpisodeStateArchived, "Old episode", 10, 0)
 	if err != nil || len(archived) != 1 || archived[0].GUID != "old" {

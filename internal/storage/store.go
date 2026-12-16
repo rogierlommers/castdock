@@ -521,10 +521,17 @@ func (s *Store) EpisodesForFeed(ctx context.Context, feedID int64, limit, offset
 	return scanEpisodes(rows)
 }
 
-func (s *Store) RecentEpisodes(ctx context.Context, limit, offset int) ([]podcast.Episode, error) {
+// RecentEpisodes lists episodes in every lifecycle state, newest first. A non-empty search
+// keeps only episodes whose title, plain-text show notes or podcast title contain it, matched
+// literally (LIKE wildcards in the input are escaped) and case-insensitively for ASCII.
+func (s *Store) RecentEpisodes(ctx context.Context, search string, limit, offset int) ([]podcast.Episode, error) {
+	pattern := escapeLike(strings.TrimSpace(search))
 	rows, err := s.db.QueryContext(ctx, episodeSelect+`
+		WHERE ? = '' OR e.title LIKE '%' || ? || '%' ESCAPE '\'
+			OR e.description LIKE '%' || ? || '%' ESCAPE '\'
+			OR f.title LIKE '%' || ? || '%' ESCAPE '\'
 		ORDER BY e.published_at DESC, e.id DESC
-		LIMIT ? OFFSET ?`, limit, offset)
+		LIMIT ? OFFSET ?`, pattern, pattern, pattern, pattern, limit, offset)
 	if err != nil {
 		return nil, fmt.Errorf("list recent episodes: %w", err)
 	}

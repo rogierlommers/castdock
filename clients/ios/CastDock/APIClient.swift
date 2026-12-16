@@ -85,8 +85,13 @@ actor APIClient {
         return try decoder.decode(FeedDetail.self, from: data)
     }
 
-    func recentEpisodes(page: Int = 1) async throws -> EpisodePage {
-        try await decoded(path: "/api/episodes/recent", query: ["page": String(max(page, 1))])
+    /// Newest episodes first; a non-empty search keeps only episodes whose title, show notes or
+    /// podcast title contain it, without changing the order.
+    func recentEpisodes(search: String = "", page: Int = 1) async throws -> EpisodePage {
+        var query = ["page": String(max(page, 1))]
+        let search = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !search.isEmpty { query["q"] = search }
+        return try await decoded(path: "/api/episodes/recent", query: query)
     }
 
     func searchEpisodes(_ search: String, page: Int = 1) async throws -> EpisodePage {
