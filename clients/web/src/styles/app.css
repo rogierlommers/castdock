@@ -632,20 +632,95 @@ p {
 .feed-error-details summary { cursor: pointer; width: fit-content; }
 .feed-error-details code { display: block; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin-block-start: var(--space-1); overflow-wrap: anywhere; }
 
-.feed-status-toolbar { align-items: center; display: flex; flex-wrap: wrap; gap: var(--space-3); justify-content: space-between; }
-.feed-status-summary { color: var(--color-text-secondary); margin: 0; }
-.feed-status-list { display: grid; gap: var(--space-4); grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)); list-style: none; margin: 0; padding: 0; }
-.feed-status-card { align-content: start; display: grid; gap: var(--space-2); min-width: 0; }
-.feed-status-card .feed-error { margin-block-start: 0; }
-.feed-status-heading { align-items: flex-start; display: flex; gap: var(--space-3); justify-content: space-between; }
-.feed-status-heading h2 { font-size: 1.05rem; margin: 0; min-width: 0; overflow-wrap: anywhere; }
-.feed-status-heading a { color: inherit; text-decoration: none; }
-.feed-status-heading a:hover { text-decoration: underline; }
-.feed-status-badges { display: flex; flex-shrink: 0; flex-wrap: wrap; gap: var(--space-1); justify-content: flex-end; }
-.feed-status-url { font-size: .8rem; margin: 0; overflow-wrap: anywhere; }
-.feed-status-actions { display: flex; justify-content: flex-end; }
-.feed-error-body > .control { justify-self: start; margin-block-start: var(--space-1); }
-.status-pill { border: 1px solid transparent; border-radius: 999px; font-size: .78rem; font-weight: 700; padding: 2px var(--space-2); white-space: nowrap; }
+/* Library → Feed status: search and filter chips over one sortable table. */
+.feed-status-toolbar { display: grid; gap: var(--space-3); }
+.feed-status-filters { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.filter-chip { align-items: center; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 999px; color: var(--color-text); cursor: pointer; display: inline-flex; font: inherit; font-size: .88rem; font-weight: 600; gap: var(--space-2); min-height: 36px; padding: 0 var(--space-2) 0 var(--space-3); transition: background-color .15s, border-color .15s, color .15s; }
+.filter-chip:hover { border-color: var(--color-text-secondary); }
+.filter-chip:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.filter-chip[aria-pressed="true"] { background: var(--color-accent); border-color: var(--color-accent); color: #ffffff; }
+.filter-chip-count { background: var(--color-surface-muted); border-radius: 999px; color: var(--color-text-secondary); font-size: .76rem; font-variant-numeric: tabular-nums; min-width: 1.6rem; padding: 1px var(--space-2); text-align: center; }
+.filter-chip[aria-pressed="true"] .filter-chip-count { background: rgb(255 255 255 / 22%); color: #ffffff; }
+.filter-chip-failed:not([aria-pressed="true"]) .filter-chip-count:not(:empty) { color: var(--color-danger); }
+.feed-status-summary { color: var(--color-text-secondary); font-size: .88rem; margin: calc(var(--space-2) * -1) 0 0; }
+.feed-status-empty p { color: var(--color-text-secondary); margin: 0; }
+
+.feed-status-table-wrapper { background: var(--color-surface); container: feed-status / inline-size; border-radius: var(--radius-medium); box-shadow: 0 1px 2px rgb(0 0 0 / 4%), 0 8px 24px rgb(0 0 0 / 4%); overflow-x: auto; }
+.feed-status-table { border-collapse: separate; border-spacing: 0; font-size: .9rem; inline-size: 100%; }
+.feed-status-table th, .feed-status-table td { padding: var(--space-3); text-align: start; vertical-align: middle; }
+.feed-status-table thead th { background: color-mix(in srgb, var(--color-surface-muted) 45%, var(--color-surface)); border-block-end: 1px solid var(--color-border); color: var(--color-text-secondary); font-size: .74rem; font-weight: 700; letter-spacing: .04em; padding-block: var(--space-2); text-transform: uppercase; white-space: nowrap; }
+.feed-status-table tbody tr > * { border-block-start: 1px solid color-mix(in srgb, var(--color-border) 55%, transparent); }
+.feed-status-table tbody tr:first-child > * { border-block-start: 0; }
+.feed-status-table tbody th { font-weight: inherit; }
+.feed-status-row { transition: background-color .15s; }
+.feed-status-row:hover { background: color-mix(in srgb, var(--color-surface-muted) 35%, transparent); }
+.feed-status-row.feed-status-failed, .feed-status-error-row { background: color-mix(in srgb, var(--color-danger) 5%, var(--color-surface)); }
+.feed-status-row.feed-status-failed > :first-child { box-shadow: inset 3px 0 0 var(--color-danger); }
+.feed-status-error-row > td { border-block-start: 0 !important; box-shadow: inset 3px 0 0 var(--color-danger); padding-block-start: 0; padding-inline-start: calc(var(--space-3) + 44px + var(--space-3)); }
+.feed-status-error-row .feed-error { background: none; border: 0; margin: 0; max-width: 52rem; padding: 0 0 var(--space-1); }
+
+.sort-button { align-items: center; background: none; border: 0; border-radius: var(--radius-small); color: inherit; cursor: pointer; display: inline-flex; font: inherit; gap: var(--space-1); letter-spacing: inherit; margin-inline: calc(var(--space-1) * -1); padding: var(--space-1); text-transform: inherit; }
+.sort-button:hover, .sort-button.active { color: var(--color-text); }
+.sort-button:focus-visible { outline: 2px solid var(--color-accent); }
+.sort-indicator { fill: none; height: .75rem; opacity: 0; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.6; transition: opacity .15s, transform .15s; width: .75rem; }
+.sort-button:hover .sort-indicator { opacity: .45; }
+.sort-button.active .sort-indicator { opacity: 1; }
+.sort-indicator.descending { transform: rotate(180deg); }
+
+.col-podcast { min-width: 15rem; width: 32%; }
+.col-number { text-align: end !important; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.feed-status-table thead .col-number .sort-button { flex-direction: row-reverse; }
+.col-checked, .col-success, .col-newest, .col-subscribed, .col-status { white-space: nowrap; }
+.col-action { text-align: end !important; width: 1%; }
+.feed-status-podcast { align-items: center; color: inherit; display: flex; gap: var(--space-3); min-width: 0; text-decoration: none; }
+.feed-status-podcast img, .feed-status-podcast .artwork-placeholder { border-radius: 8px; box-shadow: 0 0 0 1px rgb(0 0 0 / 6%); flex: 0 0 44px; height: 44px; object-fit: cover; width: 44px; }
+.feed-status-podcast .artwork-placeholder { align-items: center; background: var(--color-surface-muted); color: var(--color-accent); display: inline-flex; justify-content: center; }
+.feed-status-name { display: grid; flex: 1 1 auto; gap: 2px; min-width: 0; }
+.feed-status-title { -webkit-box-orient: vertical; -webkit-line-clamp: 2; display: -webkit-box; font-weight: 650; line-clamp: 2; line-height: 1.25; overflow: hidden; overflow-wrap: break-word; }
+.feed-status-inline { display: none; flex-wrap: wrap; gap: var(--space-1); margin-block-start: 2px; }
+.feed-status-podcast:hover .feed-status-title { color: var(--color-accent); }
+.feed-status-podcast:focus-visible { border-radius: var(--radius-small); outline: 2px solid var(--color-accent); outline-offset: 3px; }
+/* contain keeps a long address from widening the column; it is cut with an ellipsis instead. */
+.feed-status-host { color: var(--color-text-secondary); contain: inline-size; font-size: .78rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.feed-status-when { display: grid; line-height: 1.25; }
+.feed-status-when small { color: var(--color-text-secondary); font-size: .78rem; }
+.feed-status-muted { color: var(--color-text-secondary); }
+.feed-status-badges { display: inline-flex; flex-wrap: wrap; gap: var(--space-1); }
+
+.status-pill { align-items: center; border: 1px solid transparent; border-radius: 999px; display: inline-flex; font-size: .76rem; font-weight: 700; gap: 6px; line-height: 1; padding: 5px 9px; white-space: nowrap; }
+.status-dot { background: currentColor; border-radius: 50%; height: 6px; width: 6px; }
 .status-pill-healthy { background: var(--color-success-surface); border-color: var(--color-success-border); color: var(--color-success); }
 .status-pill-failed { background: var(--color-danger-surface); border-color: var(--color-danger-border); color: var(--color-danger); }
 .status-pill-unchecked, .status-pill-quiet { background: var(--color-surface-muted); color: var(--color-text-secondary); }
+
+.icon-button { align-items: center; background: transparent; border: 1px solid transparent; border-radius: 50%; color: var(--color-text-secondary); cursor: pointer; display: inline-flex; height: var(--control-min-size); justify-content: center; transition: background-color .15s, color .15s; width: var(--control-min-size); }
+.icon-button svg { fill: none; height: 1.15rem; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 2; width: 1.15rem; }
+.icon-button:hover:not(:disabled) { background: var(--color-surface-muted); color: var(--color-text); }
+.icon-button:focus-visible { outline: 2px solid var(--color-accent); }
+.icon-button:disabled { cursor: default; opacity: .45; }
+.icon-button.spinning { opacity: 1; }
+.icon-button.spinning svg { animation: refresh-spin .9s linear infinite; }
+.feed-status-failed .refresh-button { color: var(--color-danger); }
+@keyframes refresh-spin { to { transform: rotate(360deg); } }
+
+/* Columns drop away by the table's own width (the sidebar takes part of the window), least important first. */
+@container feed-status (max-width: 1180px) { .feed-status-table .col-subscribed { display: none; } }
+@container feed-status (max-width: 1060px) { .feed-status-table .col-speed { display: none; } }
+@container feed-status (max-width: 960px) { .feed-status-table .col-success, .feed-status-table .col-episodes { display: none; } }
+@container feed-status (max-width: 780px) { .feed-status-table .col-checked { display: none; } }
+/* Phones: the status moves under the podcast name so titles keep their width. */
+@container feed-status (max-width: 540px) {
+  .feed-status-table .col-status { display: none; }
+  .feed-status-inline { display: flex; }
+  .feed-status-table th, .feed-status-table td { padding-inline: var(--space-2); }
+  .feed-status-table .col-podcast { min-width: 0; width: auto; }
+  .feed-status-podcast img, .feed-status-podcast .artwork-placeholder { flex-basis: 40px; height: 40px; width: 40px; }
+  .feed-status-error-row > td { padding-inline-start: var(--space-2); }
+  .feed-status-table .col-newest { white-space: normal; }
+}
+@container feed-status (max-width: 360px) { .feed-status-table .col-newest { display: none; } }
+@media (max-width: 640px) {
+  .feed-status-filters { flex-wrap: nowrap; overflow-x: auto; padding-block: 2px; scrollbar-width: none; }
+  .feed-status-filters::-webkit-scrollbar { display: none; }
+  .filter-chip { flex: 0 0 auto; }
+}
