@@ -4,7 +4,7 @@ import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { apiRequest } from "../../api/client";
 import type { components } from "../../api/generated";
 import { Button } from "../../components/Control";
-import { formatBytes, formatDate } from "../../lib/formatters";
+import { formatBytes, formatDate, formatSpan } from "../../lib/formatters";
 
 type System = components["schemas"]["System"];
 type Statistics = System["statistics"];
@@ -14,7 +14,7 @@ type Traffic = components["schemas"]["SystemTraffic"];
 type TrafficRange = Traffic["range"];
 
 type StatisticTone = "orange" | "purple" | "blue" | "indigo" | "teal" | "brown" | "green";
-type StatisticIconName = "subscriptions" | "episodes" | "inbox" | "upNext" | "inProgress" | "archived" | "completed";
+type StatisticIconName = "subscriptions" | "episodes" | "inbox" | "upNext" | "inProgress" | "archived" | "completed" | "listened" | "average";
 interface StatisticTile { label: string; value: number; icon: StatisticIconName; tone: StatisticTone }
 
 const numberFormat = new Intl.NumberFormat();
@@ -47,6 +47,16 @@ export function LibraryCountsSection({ statistics }: { statistics: Statistics })
   );
 }
 
+/** Time listened and the average episode length as two tinted tiles, shown above Play History. */
+export function ListeningTimeTiles({ listening }: { listening: Statistics["listening"] }) {
+  return (
+    <TileList className="statistic-tiles statistic-tiles-pair" tiles={[
+      { label: "Time listened", value: formatSpan(listening.listenedSeconds), icon: "listened", tone: "green" },
+      { label: "Average episode", value: formatSpan(listening.averageEpisodeSeconds), icon: "average", tone: "purple" },
+    ]} />
+  );
+}
+
 function StatisticTiles({ statistics }: { statistics: Statistics }) {
   const tiles: StatisticTile[] = [
     { label: "Subscriptions", value: statistics.feedCount, icon: "subscriptions", tone: "orange" },
@@ -57,13 +67,17 @@ function StatisticTiles({ statistics }: { statistics: Statistics }) {
     { label: "Archived", value: statistics.archivedCount, icon: "archived", tone: "brown" },
     { label: "Completed", value: statistics.completedCount, icon: "completed", tone: "green" },
   ];
+  return <TileList className="statistic-tiles" tiles={tiles.map((tile) => ({ ...tile, value: numberFormat.format(tile.value) }))} />;
+}
+
+function TileList({ className, tiles }: { className: string; tiles: (Omit<StatisticTile, "value"> & { value: string })[] }) {
   return (
-    <dl className="statistic-tiles">
+    <dl className={className}>
       {tiles.map((tile) => (
         <div className={`statistic-tile statistic-${tile.tone}`} key={tile.label}>
           <StatisticIcon name={tile.icon} />
           <dt>{tile.label}</dt>
-          <dd>{numberFormat.format(tile.value)}</dd>
+          <dd>{tile.value}</dd>
         </div>
       ))}
     </dl>
@@ -86,11 +100,7 @@ function ListeningGroup({ statistics }: { statistics: Statistics }) {
   return (
     <StatisticGroup heading="Listening">
       <FactList rows={[
-        ["Time listened", formatSpan(listening.listenedSeconds)],
-        ["Left in Inbox", formatSpan(listening.inboxRemainingSeconds)],
-        ["Left in Up Next", formatSpan(listening.queueRemainingSeconds)],
         ["Whole library", formatSpan(listening.librarySeconds)],
-        ["Average episode", formatSpan(listening.averageEpisodeSeconds)],
         ["Longest episode", listening.longestEpisode ? <Highlight episode={listening.longestEpisode} detail={formatSpan(listening.longestEpisode.durationSeconds)} /> : "—"],
       ]} />
     </StatisticGroup>
@@ -349,17 +359,6 @@ function bucketTime(value: string, bucketSeconds: number, long = false) {
 const bucketLabel = (seconds: number) => seconds >= 86_400 ? "day" : seconds > 3_600 ? `${seconds / 3_600} hours` : "hour";
 const rangeLabel = (range: TrafficRange) => trafficRanges.find((option) => option.value === range)?.label ?? range;
 
-/** A long duration in words: "42 min", "5 h 12 min", "3 d 4 h". */
-export function formatSpan(seconds: number) {
-  if (!Number.isFinite(seconds) || seconds <= 0) return "0 min";
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes} min`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 48) return minutes % 60 === 0 ? `${hours} h` : `${hours} h ${minutes % 60} min`;
-  const days = Math.floor(hours / 24);
-  return hours % 24 === 0 ? `${numberFormat.format(days)} d` : `${numberFormat.format(days)} d ${hours % 24} h`;
-}
-
 /** "340 ms" below a second, "52.6 s" from there on. */
 const formatMillis = (milliseconds: number) => milliseconds < 1_000 ? `${numberFormat.format(milliseconds)} ms` : `${decimalFormat.format(milliseconds / 1_000)} s`;
 const publishedDate = (episode: EpisodeHighlight) => episode.publishedAt ? formatDate(episode.publishedAt) : "undated";
@@ -380,6 +379,8 @@ const statisticIconPaths: Record<StatisticIconName, string> = {
   inProgress: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM10 8.5v7l5.5-3.5z",
   archived: "M3.5 5h17v4h-17zM5 9v10h14V9M10 13h4",
   completed: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM8 12.2l2.7 2.7L16.2 9.4",
+  listened: "M4 15.5V13a8 8 0 0 1 16 0v2.5M4 15h3.5v5H5.5A1.5 1.5 0 0 1 4 18.5zM20 15h-3.5v5h2a1.5 1.5 0 0 0 1.5-1.5z",
+  average: "M12 7a6.75 6.75 0 1 0 0 13.5A6.75 6.75 0 0 0 12 7zM12 10.5v3.25l2.25 1.5M9.5 3.5h5M12 3.5V7M18 6.5l1.5-1.5",
 };
 
 function StatisticIcon({ name }: { name: StatisticIconName }) {

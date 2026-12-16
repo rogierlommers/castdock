@@ -357,7 +357,8 @@ describe("SystemPage statistics", () => {
     renderSystem("/system/statistics");
     const section = await screen.findByRole("region", { name: "Statistics" });
     const listening = within(section).getByRole("region", { name: "Listening" });
-    expect(within(listening).getByText("Time listened").nextSibling).toHaveTextContent("25 h");
+    expect(within(listening).queryByText("Time listened")).not.toBeInTheDocument();
+    expect(within(listening).queryByText("Left in Inbox")).not.toBeInTheDocument();
     expect(within(listening).getByText("Whole library").nextSibling).toHaveTextContent("4 d 4 h");
     expect(within(listening).getByText("The Long One")).toBeInTheDocument();
     expect(within(section).queryByRole("region", { name: "Library trivia" })).not.toBeInTheDocument();

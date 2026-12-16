@@ -6,21 +6,28 @@ import type { components } from "../../api/generated";
 import { Button } from "../../components/Control";
 import { formatRelativeTime } from "../../lib/formatters";
 import { LibraryEpisodeList, MutationStatus } from "../library/library";
+import { ListeningTimeTiles } from "../system/StatisticsSection";
 
 type History = components["schemas"]["History"];
+type System = components["schemas"]["System"];
 
 export function HistoryPage() {
   const [status, setStatus] = useState("");
   const history = useQuery({ queryKey: ["history"], queryFn: ({ signal }) => apiRequest<History>("/api/history", { signal }) });
+  // Listening totals come from the system snapshot shared with the System and Library pages; without it the tiles stay hidden.
+  const system = useQuery({ queryKey: ["system"], queryFn: () => apiRequest<System>("/api/system"), retry: false });
+  const listening = system.data?.statistics?.listening;
 
   return (
     <div className="history-page">
-      <header className="page-heading">
-        <p className="eyebrow">Your listening activity</p>
-        <h1 id="history-heading" tabIndex={-1}>Play History</h1>
-        <p>The 20 episodes you played most recently.</p>
-        <button className="control secondary-button" disabled={history.isFetching} onClick={() => void history.refetch()} type="button">Refresh history</button>
+      <header className="page-heading history-heading">
+        <div>
+          <p className="eyebrow">Your listening activity</p>
+          <h1 id="history-heading" tabIndex={-1}>Play History</h1>
+        </div>
+        <button className="control secondary-button" disabled={history.isFetching} onClick={() => { void history.refetch(); void system.refetch(); }} type="button">Refresh history</button>
       </header>
+      {listening && <section aria-label="Listening totals" className="history-totals"><ListeningTimeTiles listening={listening} /></section>}
       <MutationStatus value={status} />
       {history.isPending && <section className="list-section" role="status">Loading play history…</section>}
       {history.isError && <section className="list-section"><p role="alert">We couldn’t load play history.</p><Button onClick={() => void history.refetch()} type="button">Try again</Button></section>}
