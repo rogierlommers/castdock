@@ -23,8 +23,8 @@ const decimalFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 
 /** Network traffic, chapter sources and audio formats, and server internals. */
 export function StatisticsSection({ statistics, server }: { statistics: Statistics; server: ServerInternals }) {
   return (
-    <section aria-labelledby="statistics-heading" className="system-section statistics-section">
-      <div className="section-heading"><h2 id="statistics-heading">Statistics</h2></div>
+    <section aria-labelledby="network-traffic-heading" className="system-section statistics-section">
+      <div className="section-heading"><h2 id="network-traffic-heading">Network traffic</h2></div>
       <TrafficGroup />
       <div className="statistic-groups">
         <ChaptersAndFormatsGroup statistics={statistics} />
@@ -187,9 +187,9 @@ function TrafficGroup() {
     placeholderData: (previous) => previous,
   });
   return (
-    <section aria-labelledby="network-traffic-heading" className="statistic-group traffic-group">
+    <section aria-labelledby="traffic-volume-heading" className="statistic-group traffic-group">
       <div className="traffic-heading">
-        <div><h3 id="network-traffic-heading">Network traffic</h3><p>Message bodies sent and received, kept for 30 days.</p></div>
+        <div><h3 id="traffic-volume-heading">Clients and internet</h3><p>Message bodies sent and received, kept for 30 days.</p></div>
         <div aria-label="Traffic range" className="range-picker" role="group">
           {trafficRanges.map((option) => (
             <button aria-pressed={range === option.value} className="range-option" key={option.value} onClick={() => setRange(option.value)} type="button">{option.label}</button>

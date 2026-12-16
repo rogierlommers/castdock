@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { NavLink, Route, Routes } from "react-router";
+import { Navigate, NavLink, Route, Routes } from "react-router";
 
 import { apiRequest } from "../../api/client";
 import type { components } from "../../api/generated";
@@ -15,7 +15,7 @@ type NetworkEvent = components["schemas"]["NetworkEvent"];
 const links = [
   { to: "/system", label: "General", end: true },
   { to: "/system/network-events", label: "Network events", end: false },
-  { to: "/system/statistics", label: "Statistics", end: false },
+  { to: "/system/traffic", label: "Network traffic", end: false },
 ] as const;
 
 export function SystemPage() {
@@ -28,7 +28,8 @@ export function SystemPage() {
       <Routes>
         <Route index element={<SystemData>{(system) => <GeneralSections system={system} />}</SystemData>} />
         <Route path="network-events" element={<NetworkEventsPage />} />
-        <Route path="statistics" element={<SystemData>{(system) => <StatisticsSection server={system.server} statistics={system.statistics} />}</SystemData>} />
+        <Route path="traffic" element={<SystemData>{(system) => <StatisticsSection server={system.server} statistics={system.statistics} />}</SystemData>} />
+        <Route path="statistics" element={<Navigate replace to="/system/traffic" />} />
         <Route path="*" element={<section className="list-section"><h2>System page not found</h2><p>The requested System page isn’t available.</p></section>} />
       </Routes>
     </div>

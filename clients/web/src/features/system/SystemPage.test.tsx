@@ -79,16 +79,16 @@ describe("SystemPage", () => {
     expect(screen.queryByText("must-not-render")).not.toBeInTheDocument();
   });
 
-  it("splits the page into General, Network events and Statistics tabs and streams events only on its own tab", async () => {
+  it("splits the page into General, Network events and Network traffic tabs and streams events only on its own tab", async () => {
     vi.stubGlobal("fetch", vi.fn(withTraffic(async () => json(system()))));
     renderSystem("/system");
     const nav = screen.getByRole("navigation", { name: "System" });
-    expect(within(nav).getAllByRole("link").map((link) => link.textContent)).toEqual(["General", "Network events", "Statistics"]);
+    expect(within(nav).getAllByRole("link").map((link) => link.textContent)).toEqual(["General", "Network events", "Network traffic"]);
     expect(within(nav).getByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
     expect(await screen.findByRole("region", { name: "Runtime" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Effective configuration" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Library" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Statistics" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Network traffic" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Last network events" })).not.toBeInTheDocument();
     expect(FakeEventSource.instances).toHaveLength(0);
 
@@ -97,8 +97,8 @@ describe("SystemPage", () => {
     expect(screen.queryByRole("region", { name: "Runtime" })).not.toBeInTheDocument();
     expect(FakeEventSource.instances).toHaveLength(1);
 
-    await act(async () => within(nav).getByRole("link", { name: "Statistics" }).click());
-    expect(await screen.findByRole("region", { name: "Statistics" })).toBeInTheDocument();
+    await act(async () => within(nav).getByRole("link", { name: "Network traffic" }).click());
+    expect(await screen.findByRole("region", { name: "Network traffic" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Last network events" })).not.toBeInTheDocument();
     expect(FakeEventSource.instances[0].close).toHaveBeenCalled();
   });
@@ -354,8 +354,8 @@ describe("SystemPage statistics", () => {
 
   it("shows chapters, formats and server internals; listening and trivia live elsewhere", async () => {
     vi.stubGlobal("fetch", vi.fn(withTraffic(async () => json(system()))));
-    renderSystem("/system/statistics");
-    const section = await screen.findByRole("region", { name: "Statistics" });
+    renderSystem("/system/traffic");
+    const section = await screen.findByRole("region", { name: "Network traffic" });
     expect(within(section).queryByRole("region", { name: "Listening" })).not.toBeInTheDocument();
     expect(within(section).queryByText("Whole library")).not.toBeInTheDocument();
     expect(within(section).queryByRole("region", { name: "Library trivia" })).not.toBeInTheDocument();
@@ -370,8 +370,10 @@ describe("SystemPage statistics", () => {
   it("charts traffic and refetches when the range changes", async () => {
     const fetchMock = vi.fn(withTraffic(async () => json(system())));
     vi.stubGlobal("fetch", fetchMock);
+    // The old Statistics address still lands on the traffic tab.
     renderSystem("/system/statistics");
-    const traffic = await screen.findByRole("region", { name: "Network traffic" });
+    const traffic = await screen.findByRole("region", { name: "Clients and internet" });
+    expect(screen.getByRole("link", { name: "Network traffic" })).toHaveAttribute("aria-current", "page");
     expect(await within(traffic).findByRole("img", { name: /Traffic per hour over 24 hours/ })).toBeInTheDocument();
     const totals = traffic.querySelector<HTMLElement>(".traffic-totals")!;
     expect(within(totals).getByText("Clients").closest("div")).toHaveTextContent("2 MB");
