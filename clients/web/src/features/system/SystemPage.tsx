@@ -1,32 +1,60 @@
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { NavLink, Route, Routes } from "react-router";
 
 import { apiRequest } from "../../api/client";
 import type { components } from "../../api/generated";
 import { Button } from "../../components/Control";
 import { formatBytes, formatDate, formatRelativeTime } from "../../lib/formatters";
-import { StatisticsSection } from "./StatisticsSection";
+import { LibraryCountsSection, StatisticsSection } from "./StatisticsSection";
 import { type NetworkEventConnection, useNetworkEvents } from "./useNetworkEvents";
 
 type System = components["schemas"]["System"];
 type NetworkEvent = components["schemas"]["NetworkEvent"];
 
-export function SystemPage() {
-  const system = useQuery({ queryKey: ["system"], queryFn: () => apiRequest<System>("/api/system") });
-  const networkEvents = useNetworkEvents(system.data?.networkEvents);
+const links = [
+  { to: "/system", label: "General", end: true },
+  { to: "/system/network-events", label: "Network events", end: false },
+  { to: "/system/statistics", label: "Statistics", end: false },
+] as const;
 
+export function SystemPage() {
   return (
     <div className="system-page">
       <header><p className="eyebrow">Runtime overview</p><h1 id="system-heading" tabIndex={-1}>System</h1><p>Read-only application health, statistics, and effective configuration.</p></header>
-      {system.isPending && <section className="list-section" role="status">Loading system details…</section>}
-      {system.isError && <section className="list-section"><p role="alert">We couldn’t load system details.</p><Button onClick={() => void system.refetch()} type="button">Try again</Button></section>}
-      {system.data && <SystemDetails system={system.data} />}
-      <NetworkEvents connection={networkEvents.connection} events={networkEvents.events} ready={networkEvents.loaded} />
+      <nav aria-label="System" className="library-nav">
+        {links.map((link) => <NavLink className={({ isActive }) => `library-nav-link${isActive ? " active" : ""}`} end={link.end} key={link.to} to={link.to}>{link.label}</NavLink>)}
+      </nav>
+      <Routes>
+        <Route index element={<SystemData>{(system) => <GeneralSections system={system} />}</SystemData>} />
+        <Route path="network-events" element={<NetworkEventsPage />} />
+        <Route path="statistics" element={<SystemData>{(system) => <StatisticsSection server={system.server} statistics={system.statistics} />}</SystemData>} />
+        <Route path="*" element={<section className="list-section"><h2>System page not found</h2><p>The requested System page isn’t available.</p></section>} />
+      </Routes>
     </div>
   );
 }
 
-function SystemDetails({ system }: { system: System }) {
+function useSystem() {
+  return useQuery({ queryKey: ["system"], queryFn: () => apiRequest<System>("/api/system") });
+}
+
+/** Loads the system snapshot once for a tab, with loading and retry states. */
+function SystemData({ children }: { children: (system: System) => ReactNode }) {
+  const system = useSystem();
+  if (system.isPending) return <section className="list-section" role="status">Loading system details…</section>;
+  if (system.isError) return <section className="list-section"><p role="alert">We couldn’t load system details.</p><Button onClick={() => void system.refetch()} type="button">Try again</Button></section>;
+  return <>{children(system.data)}</>;
+}
+
+/** The stream opens only while this tab is shown; the system snapshot seeds it. */
+function NetworkEventsPage() {
+  const system = useSystem();
+  const networkEvents = useNetworkEvents(system.data?.networkEvents);
+  return <NetworkEvents connection={networkEvents.connection} events={networkEvents.events} ready={networkEvents.loaded} />;
+}
+
+function GeneralSections({ system }: { system: System }) {
   const runtimeRows: DefinitionRow[] = [
     ["CastDock version", system.runtime.applicationVersion],
     ["Go version", system.runtime.goVersion],
@@ -51,7 +79,7 @@ function SystemDetails({ system }: { system: System }) {
     ["Session lifetime", system.configuration.sessionTTL],
     ["Podcast directory", system.configuration.discoveryProvider],
   ];
-  return <><DefinitionSection heading="Runtime" rows={runtimeRows} /><StatisticsSection server={system.server} statistics={system.statistics} /><DefinitionSection heading="Effective configuration" readOnly rows={configurationRows} /></>;
+  return <><DefinitionSection heading="Runtime" rows={runtimeRows} /><DefinitionSection heading="Effective configuration" readOnly rows={configurationRows} /><LibraryCountsSection statistics={system.statistics} /></>;
 }
 
 type DefinitionRow = readonly [label: string, value: ReactNode];

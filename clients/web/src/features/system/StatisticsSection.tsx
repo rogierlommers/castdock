@@ -20,12 +20,11 @@ interface StatisticTile { label: string; value: number; icon: StatisticIconName;
 const numberFormat = new Intl.NumberFormat();
 const decimalFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
 
-/** Library counts, listening and library facts, network traffic, and server internals. */
+/** Listening and library facts, network traffic, and server internals. */
 export function StatisticsSection({ statistics, server }: { statistics: Statistics; server: ServerInternals }) {
   return (
     <section aria-labelledby="statistics-heading" className="system-section statistics-section">
       <div className="section-heading"><h2 id="statistics-heading">Statistics</h2></div>
-      <StatisticTiles statistics={statistics} />
       <div className="statistic-groups">
         <ListeningGroup statistics={statistics} />
         <TriviaGroup statistics={statistics} />
@@ -39,7 +38,16 @@ export function StatisticsSection({ statistics, server }: { statistics: Statisti
   );
 }
 
-/** Tinted tiles, like the iOS System screen: rows of two, three and two, so no tile is left alone on a row. */
+/** Library counts as tinted tiles, like the iOS System screen: rows of two, three and two, so no tile is left alone on a row. */
+export function LibraryCountsSection({ statistics }: { statistics: Statistics }) {
+  return (
+    <section aria-labelledby="library-counts-heading" className="system-section statistics-section">
+      <div className="section-heading"><h2 id="library-counts-heading">Library</h2></div>
+      <StatisticTiles statistics={statistics} />
+    </section>
+  );
+}
+
 function StatisticTiles({ statistics }: { statistics: Statistics }) {
   const tiles: StatisticTile[] = [
     { label: "Subscriptions", value: statistics.feedCount, icon: "subscriptions", tone: "orange" },

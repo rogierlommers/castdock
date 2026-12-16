@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter, Route, Routes } from "react-router";
 import { page } from "vitest/browser";
 
 import { SystemPage } from "./SystemPage";
@@ -39,7 +40,7 @@ describe.each([320, 375, 1280])("library statistics tiles at %ipx", (width) => {
     host.className = "content";
     document.body.append(host);
     root = createRoot(host);
-    await act(async () => root?.render(<QueryClientProvider client={new QueryClient()}><SystemPage /></QueryClientProvider>));
+    await act(async () => root?.render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={["/system"]}><Routes><Route path="/system/*" element={<SystemPage />} /></Routes></MemoryRouter></QueryClientProvider>));
 
     const tiles = await vi.waitUntil(() => {
       const found = Array.from(document.querySelectorAll<HTMLElement>(".statistic-tile"));
