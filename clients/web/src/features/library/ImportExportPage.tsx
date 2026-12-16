@@ -52,7 +52,7 @@ export function ImportExportPage() {
 
   return (
     <div className="library-content">
-      <header><p className="eyebrow">Move subscriptions</p><h1 id="library-heading" tabIndex={-1}>Import/export</h1><p>Podcast apps use OPML files to move subscriptions between each other.</p></header>
+      <h1 className="visually-hidden" id="library-heading" tabIndex={-1}>Import/export</h1>
       <div className="opml-actions">
         <section aria-labelledby="opml-import-heading" className="list-section opml-action">
           <h2 id="opml-import-heading">Import from another app</h2>

@@ -6,7 +6,7 @@ import { apiRequest } from "../../api/client";
 import type { components } from "../../api/generated";
 import { Button } from "../../components/Control";
 import { formatBytes, formatDate, formatRelativeTime } from "../../lib/formatters";
-import { LibraryCountsSection, StatisticsSection } from "./StatisticsSection";
+import { StatisticsSection } from "./StatisticsSection";
 import { type NetworkEventConnection, useNetworkEvents } from "./useNetworkEvents";
 
 type System = components["schemas"]["System"];
@@ -79,7 +79,7 @@ function GeneralSections({ system }: { system: System }) {
     ["Session lifetime", system.configuration.sessionTTL],
     ["Podcast directory", system.configuration.discoveryProvider],
   ];
-  return <><DefinitionSection heading="Runtime" rows={runtimeRows} /><DefinitionSection heading="Effective configuration" readOnly rows={configurationRows} /><LibraryCountsSection statistics={system.statistics} /></>;
+  return <><DefinitionSection heading="Runtime" rows={runtimeRows} /><DefinitionSection heading="Effective configuration" readOnly rows={configurationRows} /></>;
 }
 
 type DefinitionRow = readonly [label: string, value: ReactNode];

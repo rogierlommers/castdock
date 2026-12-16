@@ -5,9 +5,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { page } from "vitest/browser";
 
-import { SystemPage } from "./SystemPage";
 import "../../styles/index.css";
-import { detailedStatistics, serverInternals, withTraffic } from "./systemFixtures";
+import { detailedStatistics, serverInternals } from "../system/systemFixtures";
+import { LibraryRoutes } from "./LibraryRoutes";
 
 vi.mock("../../auth/AuthProvider", async (importOriginal) => ({
   ...await importOriginal<typeof import("../../auth/AuthProvider")>(),
@@ -34,13 +34,12 @@ describe.each([320, 375, 1280])("library statistics tiles at %ipx", (width) => {
 
   it("lays out seven tinted tiles in rows of two, three and two inside the section", async () => {
     await page.viewport(width, 800);
-    vi.stubGlobal("fetch", vi.fn(withTraffic(async () => Response.json(system))));
-    vi.stubGlobal("EventSource", class { close() {} addEventListener() {} });
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(system)));
     const host = document.createElement("main");
     host.className = "content";
     document.body.append(host);
     root = createRoot(host);
-    await act(async () => root?.render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={["/system"]}><Routes><Route path="/system/*" element={<SystemPage />} /></Routes></MemoryRouter></QueryClientProvider>));
+    await act(async () => root?.render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={["/library/statistics"]}><Routes><Route path="/library/*" element={<LibraryRoutes />} /></Routes></MemoryRouter></QueryClientProvider>));
 
     const tiles = await vi.waitUntil(() => {
       const found = Array.from(document.querySelectorAll<HTMLElement>(".statistic-tile"));

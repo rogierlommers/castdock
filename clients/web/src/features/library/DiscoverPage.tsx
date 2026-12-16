@@ -50,7 +50,7 @@ export function DiscoverPage() {
   const info = useQuery({ queryKey: ["discover-info"], queryFn: ({ signal }) => apiRequest<DiscoveryInfo>("/api/discover", { signal }), staleTime: Infinity });
   return (
     <div className="library-content">
-      <header className="library-heading"><div><p className="eyebrow">Discover</p><h1 id="library-heading" tabIndex={-1}>Find podcasts</h1><p>{info.data?.provider ? `Search ${info.data.provider} for new shows and subscribe in one step.` : "Search a podcast directory for new shows and subscribe in one step."}</p></div></header>
+      <h1 className="visually-hidden" id="library-heading" tabIndex={-1}>Find podcasts</h1>
       {info.isPending && <div className="list-section" role="status">Loading the podcast directory…</div>}
       {info.isError && <div className="list-section"><p role="alert">{errorMessage(info.error, "We couldn’t reach the podcast directory.")}</p><Button onClick={() => void info.refetch()} type="button">Try again</Button></div>}
       {info.data && (info.data.enabled

@@ -171,7 +171,7 @@ p {
 .library-nav { display: flex; gap: var(--space-2); overflow-x: auto; padding-block-end: var(--space-1); }
 .library-nav-link { align-items: center; border-bottom: 2px solid transparent; color: var(--color-text-secondary); display: flex; font-weight: 700; min-height: var(--control-min-size); padding: var(--space-2) var(--space-3); text-decoration: none; white-space: nowrap; }
 .library-nav-link.active { border-color: var(--color-accent); color: var(--color-accent); }
-.library-heading { align-items: flex-start; display: flex; gap: var(--space-4); justify-content: space-between; }
+.library-heading { display: flex; justify-content: flex-end; }
 .library-form { align-items: end; display: grid; gap: var(--space-3); grid-template-columns: minmax(0, 1fr) auto; }
 .opml-actions { display: grid; gap: var(--space-4); grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); }
 .opml-action { align-content: start; display: grid; gap: var(--space-3); min-width: 0; }
@@ -594,7 +594,6 @@ p {
   .episode-details, .episode-row.has-handle .episode-details { padding-inline: 0; }
   .episode-actions { gap: 4px; }
   .episode-action { font-size: .68rem; letter-spacing: -.01em; max-width: none; padding-inline: 2px; }
-  .library-heading { display: grid; }
   .library-form, .playback-options { align-items: stretch; grid-template-columns: 1fr; }
   .podcast-header { grid-template-columns: 5rem minmax(0, 1fr); }
   .configuration-list > div { grid-template-columns: 1fr; }
@@ -632,3 +631,21 @@ p {
 .feed-error-details { color: var(--color-text-secondary); font-size: .8rem; }
 .feed-error-details summary { cursor: pointer; width: fit-content; }
 .feed-error-details code { display: block; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin-block-start: var(--space-1); overflow-wrap: anywhere; }
+
+.feed-status-toolbar { align-items: center; display: flex; flex-wrap: wrap; gap: var(--space-3); justify-content: space-between; }
+.feed-status-summary { color: var(--color-text-secondary); margin: 0; }
+.feed-status-list { display: grid; gap: var(--space-4); grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)); list-style: none; margin: 0; padding: 0; }
+.feed-status-card { align-content: start; display: grid; gap: var(--space-2); min-width: 0; }
+.feed-status-card .feed-error { margin-block-start: 0; }
+.feed-status-heading { align-items: flex-start; display: flex; gap: var(--space-3); justify-content: space-between; }
+.feed-status-heading h2 { font-size: 1.05rem; margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.feed-status-heading a { color: inherit; text-decoration: none; }
+.feed-status-heading a:hover { text-decoration: underline; }
+.feed-status-badges { display: flex; flex-shrink: 0; flex-wrap: wrap; gap: var(--space-1); justify-content: flex-end; }
+.feed-status-url { font-size: .8rem; margin: 0; overflow-wrap: anywhere; }
+.feed-status-actions { display: flex; justify-content: flex-end; }
+.feed-error-body > .control { justify-self: start; margin-block-start: var(--space-1); }
+.status-pill { border: 1px solid transparent; border-radius: 999px; font-size: .78rem; font-weight: 700; padding: 2px var(--space-2); white-space: nowrap; }
+.status-pill-healthy { background: var(--color-success-surface); border-color: var(--color-success-border); color: var(--color-success); }
+.status-pill-failed { background: var(--color-danger-surface); border-color: var(--color-danger-border); color: var(--color-danger); }
+.status-pill-unchecked, .status-pill-quiet { background: var(--color-surface-muted); color: var(--color-text-secondary); }
