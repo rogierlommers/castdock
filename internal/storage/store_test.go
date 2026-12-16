@@ -450,6 +450,74 @@ func TestQueueEpisodePlacesNewAndAlreadyQueuedEpisodesTransactionally(t *testing
 	assertQueuedGUIDs(t, store, []string{"two", "three", "one"})
 }
 
+func TestSavePlaybackMovesPlayingQueuedEpisodeToTop(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "castdock.db"), discardLogger())
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+	feed, _, err := store.AddFeed(ctx, "https://example.com/queue.xml")
+	if err != nil {
+		t.Fatalf("AddFeed() error = %v", err)
+	}
+	parsed := podcast.ParsedFeed{Title: "Queue", Episodes: []podcast.ParsedEpisode{
+		{GUID: "one", Title: "One"}, {GUID: "two", Title: "Two"}, {GUID: "three", Title: "Three"}, {GUID: "inbox", Title: "Inbox"},
+	}}
+	if err := store.SaveParsedFeed(ctx, feed.ID, parsed, false); err != nil {
+		t.Fatalf("SaveParsedFeed() error = %v", err)
+	}
+	episodes, err := store.EpisodesForFeed(ctx, feed.ID, 10, 0)
+	if err != nil {
+		t.Fatalf("EpisodesForFeed() error = %v", err)
+	}
+	ids := map[string]int64{}
+	for _, episode := range episodes {
+		ids[episode.GUID] = episode.ID
+	}
+	for _, guid := range []string{"one", "two", "three"} {
+		if err := store.QueueEpisode(ctx, ids[guid], nil); err != nil {
+			t.Fatalf("queue %s: %v", guid, err)
+		}
+	}
+	at := time.Now().UTC()
+	save := func(guid string, state playback.State) {
+		t.Helper()
+		at = at.Add(time.Second)
+		state.EpisodeID, state.Duration, state.ClientUpdatedAt = ids[guid], 60, at
+		if _, err := store.SavePlayback(ctx, state); err != nil {
+			t.Fatalf("SavePlayback(%s) error = %v", guid, err)
+		}
+	}
+
+	save("three", playback.State{Position: 1})
+	assertQueuedGUIDs(t, store, []string{"one", "two", "three"})
+
+	save("three", playback.State{Position: 2, Playing: true})
+	assertQueuedGUIDs(t, store, []string{"three", "one", "two"})
+
+	save("inbox", playback.State{Position: 1, Playing: true})
+	assertQueuedGUIDs(t, store, []string{"three", "one", "two"})
+	if episode, err := store.Episode(ctx, ids["inbox"]); err != nil || episode.State != podcast.EpisodeStateInbox {
+		t.Fatalf("played inbox episode = %+v, %v; want it left in the inbox", episode, err)
+	}
+
+	save("two", playback.State{Position: 1, Playing: true})
+	assertQueuedGUIDs(t, store, []string{"two", "three", "one"})
+
+	advanced, err := store.SavePlayback(ctx, playback.State{
+		EpisodeID: ids["two"], Position: 60, Duration: 60, Completed: true, ClientUpdatedAt: at.Add(time.Second),
+	})
+	if err != nil || !advanced {
+		t.Fatalf("completed SavePlayback() = %v, %v; want queue advance", advanced, err)
+	}
+	assertQueuedGUIDs(t, store, []string{"three", "one"})
+	next, err := store.NextQueuedEpisode(ctx)
+	if err != nil || next.GUID != "three" {
+		t.Fatalf("NextQueuedEpisode() = %+v, %v; want three", next, err)
+	}
+}
+
 func TestQueueEpisodeRollsBackPlacementFailure(t *testing.T) {
 	ctx := context.Background()
 	store, err := Open(ctx, filepath.Join(t.TempDir(), "castdock.db"), discardLogger())

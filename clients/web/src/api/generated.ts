@@ -475,7 +475,7 @@ export interface paths {
         put?: never;
         /**
          * Save episode playback state
-         * @description Older updates are ignored using the clientUpdatedAt timestamp. Completing a queued episode archives it and may return the next queued episode.
+         * @description Older updates are ignored using the clientUpdatedAt timestamp. An accepted playing update for a queued episode moves it to the top of Up Next. Completing a queued episode archives it and may return the next queued episode.
          */
         post: operations["saveEpisodePlayback"];
         delete?: never;
