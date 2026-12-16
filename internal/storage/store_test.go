@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -180,6 +181,62 @@ func TestLaterRefreshArchivesBackCatalogueAdditions(t *testing.T) {
 	inbox, err := store.InboxEpisodes(ctx)
 	if err != nil || len(inbox) != 4 {
 		t.Fatalf("InboxEpisodes() = %+v, %v, want released, backdated, undated and much-later", inbox, err)
+	}
+}
+
+// Scheduled refreshes save several feeds at once. A later refresh reads before
+// it writes, so a deferred transaction would fail with SQLITE_BUSY without
+// waiting as soon as another worker commits; transactions must take the write
+// lock up front so busy_timeout applies.
+func TestConcurrentLaterRefreshesDoNotFailWithBusy(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "castdock.db"), discardLogger())
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+	const feeds = 8
+	const rounds = 5
+	published := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	parsed := func(feed, round int) podcast.ParsedFeed {
+		episodes := make([]podcast.ParsedEpisode, 0, 20)
+		for i := range 20 {
+			at := published.Add(time.Duration(i) * time.Hour)
+			episodes = append(episodes, podcast.ParsedEpisode{
+				GUID: fmt.Sprintf("feed-%d-episode-%d", feed, i), Title: fmt.Sprintf("Round %d", round), PublishedAt: &at,
+			})
+		}
+		return podcast.ParsedFeed{Title: fmt.Sprintf("Feed %d", feed), Episodes: episodes}
+	}
+	ids := make([]int64, feeds)
+	for i := range feeds {
+		feed, _, err := store.AddFeed(ctx, fmt.Sprintf("https://example.com/%d.xml", i))
+		if err != nil {
+			t.Fatalf("AddFeed() error = %v", err)
+		}
+		if err := store.SaveParsedFeed(ctx, feed.ID, parsed(i, 0), true); err != nil {
+			t.Fatalf("initial SaveParsedFeed() error = %v", err)
+		}
+		ids[i] = feed.ID
+	}
+
+	errs := make(chan error, feeds*rounds)
+	var wg sync.WaitGroup
+	for i := range feeds {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for round := 1; round <= rounds; round++ {
+				if err := store.SaveParsedFeed(ctx, ids[i], parsed(i, round), false); err != nil {
+					errs <- err
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Errorf("concurrent SaveParsedFeed() error = %v", err)
 	}
 }
 
