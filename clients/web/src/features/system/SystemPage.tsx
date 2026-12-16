@@ -6,7 +6,7 @@ import { apiRequest } from "../../api/client";
 import type { components } from "../../api/generated";
 import { Button } from "../../components/Control";
 import { formatBytes, formatDate, formatRelativeTime } from "../../lib/formatters";
-import { StatisticsSection } from "./StatisticsSection";
+import { NetworkTrafficSection } from "./StatisticsSection";
 import { type NetworkEventConnection, useNetworkEvents } from "./useNetworkEvents";
 
 type System = components["schemas"]["System"];
@@ -28,7 +28,7 @@ export function SystemPage() {
       <Routes>
         <Route index element={<SystemData>{(system) => <GeneralSections system={system} />}</SystemData>} />
         <Route path="network-events" element={<NetworkEventsPage />} />
-        <Route path="traffic" element={<SystemData>{(system) => <StatisticsSection server={system.server} statistics={system.statistics} />}</SystemData>} />
+        <Route path="traffic" element={<NetworkTrafficSection />} />
         <Route path="statistics" element={<Navigate replace to="/system/traffic" />} />
         <Route path="*" element={<section className="list-section"><h2>System page not found</h2><p>The requested System page isn’t available.</p></section>} />
       </Routes>
@@ -80,7 +80,26 @@ function GeneralSections({ system }: { system: System }) {
     ["Session lifetime", system.configuration.sessionTTL],
     ["Podcast directory", system.configuration.discoveryProvider],
   ];
-  return <><DefinitionSection heading="Runtime" rows={runtimeRows} /><DefinitionSection heading="Effective configuration" readOnly rows={configurationRows} /></>;
+  return <><DefinitionSection heading="Runtime" rows={runtimeRows} /><DefinitionSection heading="Server internals" rows={serverInternalsRows(system.server)} /><DefinitionSection heading="Effective configuration" readOnly rows={configurationRows} /></>;
+}
+
+const numberFormat = new Intl.NumberFormat();
+const percentFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+
+/** Request counts, Go runtime memory and SQLite details for the running process. */
+function serverInternalsRows(server: System["server"]): DefinitionRow[] {
+  const errorRate = server.requestsServed === 0 ? 0 : (server.clientErrors + server.serverErrors) / server.requestsServed;
+  return [
+    ["Requests served", numberFormat.format(server.requestsServed)],
+    ["Errors (4xx / 5xx)", `${numberFormat.format(server.clientErrors)} / ${numberFormat.format(server.serverErrors)} (${percentFormat.format(errorRate * 100)}%)`],
+    ["Goroutines", numberFormat.format(server.goroutines)],
+    ["Heap in use", formatBytes(server.heapInUseBytes)],
+    ["Allocated since start", formatBytes(server.totalAllocBytes)],
+    ["Garbage collections", numberFormat.format(server.gcCycles)],
+    ["CPUs", numberFormat.format(server.cpus)],
+    ["SQLite", [server.sqliteVersion, server.journalMode?.toUpperCase()].filter(Boolean).join(" · ") || "—"],
+    ["Database pages", `${numberFormat.format(server.databasePages)} × ${formatBytes(server.databasePageSize)} (${numberFormat.format(server.databaseFreePages)} free)`],
+  ];
 }
 
 type DefinitionRow = readonly [label: string, value: ReactNode];

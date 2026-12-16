@@ -8,7 +8,6 @@ import { formatBytes, formatDate, formatSpan } from "../../lib/formatters";
 
 type System = components["schemas"]["System"];
 type Statistics = System["statistics"];
-type ServerInternals = System["server"];
 type EpisodeHighlight = components["schemas"]["EpisodeHighlight"];
 type Traffic = components["schemas"]["SystemTraffic"];
 type TrafficRange = Traffic["range"];
@@ -19,17 +18,6 @@ interface StatisticTile { label: string; value: number; icon: StatisticIconName;
 
 const numberFormat = new Intl.NumberFormat();
 const decimalFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
-
-/** Network traffic and server internals. */
-export function StatisticsSection({ statistics, server }: { statistics: Statistics; server: ServerInternals }) {
-  return (
-    <section aria-labelledby="network-traffic-heading" className="system-section statistics-section">
-      <div className="section-heading"><h2 id="network-traffic-heading">Network traffic</h2></div>
-      <TrafficGroup />
-      <ServerInternalsGroup server={server} />
-    </section>
-  );
-}
 
 /** Library counts as tinted tiles, like the iOS System screen: rows of two, three and two, so no tile is left alone on a row. */
 export function LibraryCountsSection({ statistics }: { statistics: Statistics }) {
@@ -158,29 +146,14 @@ function ProportionList({ rows }: { rows: ProportionRow[] }) {
   );
 }
 
-function ServerInternalsGroup({ server }: { server: ServerInternals }) {
-  const errorRate = server.requestsServed === 0 ? 0 : (server.clientErrors + server.serverErrors) / server.requestsServed;
-  const rows: FactRow[] = [
-    ["Requests served", numberFormat.format(server.requestsServed)],
-    ["Errors (4xx / 5xx)", `${numberFormat.format(server.clientErrors)} / ${numberFormat.format(server.serverErrors)} (${decimalFormat.format(errorRate * 100)}%)`],
-    ["Goroutines", numberFormat.format(server.goroutines)],
-    ["Heap in use", formatBytes(server.heapInUseBytes)],
-    ["Allocated since start", formatBytes(server.totalAllocBytes)],
-    ["Garbage collections", numberFormat.format(server.gcCycles)],
-    ["CPUs", numberFormat.format(server.cpus)],
-    ["SQLite", [server.sqliteVersion, server.journalMode?.toUpperCase()].filter(Boolean).join(" · ") || "—"],
-    ["Database pages", `${numberFormat.format(server.databasePages)} × ${formatBytes(server.databasePageSize)} (${numberFormat.format(server.databaseFreePages)} free)`],
-  ];
-  return <StatisticGroup heading="Server internals"><FactList rows={rows} /></StatisticGroup>;
-}
-
 const trafficRanges: { value: TrafficRange; label: string }[] = [
   { value: "24h", label: "24 hours" },
   { value: "7d", label: "7 days" },
   { value: "30d", label: "30 days" },
 ];
 
-function TrafficGroup() {
+/** Message volume between CastDock, its clients and the internet, per range, with a chart and a per-request table. */
+export function NetworkTrafficSection() {
   const [range, setRange] = useState<TrafficRange>("24h");
   const traffic = useQuery({
     queryKey: ["system-traffic", range],
@@ -188,9 +161,9 @@ function TrafficGroup() {
     placeholderData: (previous) => previous,
   });
   return (
-    <section aria-labelledby="traffic-volume-heading" className="statistic-group traffic-group">
+    <section aria-labelledby="network-traffic-heading" className="system-section traffic-group">
       <div className="traffic-heading">
-        <div><h3 id="traffic-volume-heading">Clients and internet</h3><p>Message bodies sent and received, kept for 30 days.</p></div>
+        <div><h2 id="network-traffic-heading">Network traffic</h2><p>Message bodies sent and received, kept for 30 days.</p></div>
         <div aria-label="Traffic range" className="range-picker" role="group">
           {trafficRanges.map((option) => (
             <button aria-pressed={range === option.value} className="range-option" key={option.value} onClick={() => setRange(option.value)} type="button">{option.label}</button>

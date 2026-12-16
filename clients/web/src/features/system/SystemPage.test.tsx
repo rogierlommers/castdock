@@ -352,17 +352,22 @@ describe("SystemPage statistics", () => {
   });
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-  it("shows traffic and server internals; listening, trivia, chapters and formats live elsewhere", async () => {
+  it("shows server internals between Runtime and configuration on General, and only traffic on its own tab", async () => {
     vi.stubGlobal("fetch", vi.fn(withTraffic(async () => json(system()))));
-    renderSystem("/system/traffic");
-    const section = await screen.findByRole("region", { name: "Network traffic" });
-    expect(within(section).queryByRole("region", { name: "Listening" })).not.toBeInTheDocument();
-    expect(within(section).queryByText("Whole library")).not.toBeInTheDocument();
-    expect(within(section).queryByRole("region", { name: "Library trivia" })).not.toBeInTheDocument();
-    expect(within(section).queryByRole("region", { name: "Chapters and formats" })).not.toBeInTheDocument();
-    const internals = within(section).getByRole("region", { name: "Server internals" });
+    const view = renderSystem("/system");
+    const internals = await screen.findByRole("region", { name: "Server internals" });
     expect(within(internals).getByText("Errors (4xx / 5xx)").nextSibling).toHaveTextContent("3 / 1 (2%)");
     expect(within(internals).getByText("3.50.0 · WAL")).toBeInTheDocument();
+    expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual(["Runtime", "Server internals", "Effective configuration"]);
+    view.unmount();
+
+    renderSystem("/system/traffic");
+    const section = await screen.findByRole("region", { name: "Network traffic" });
+    expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual(["Network traffic"]);
+    for (const moved of ["Server internals", "Listening", "Library trivia", "Chapters and formats"]) {
+      expect(screen.queryByRole("region", { name: moved })).not.toBeInTheDocument();
+    }
+    expect(within(section).queryByText("Whole library")).not.toBeInTheDocument();
   });
 
   it("charts traffic and refetches when the range changes", async () => {
@@ -370,7 +375,7 @@ describe("SystemPage statistics", () => {
     vi.stubGlobal("fetch", fetchMock);
     // The old Statistics address still lands on the traffic tab.
     renderSystem("/system/statistics");
-    const traffic = await screen.findByRole("region", { name: "Clients and internet" });
+    const traffic = await screen.findByRole("region", { name: "Network traffic" });
     expect(screen.getByRole("link", { name: "Network traffic" })).toHaveAttribute("aria-current", "page");
     expect(await within(traffic).findByRole("img", { name: /Traffic per hour over 24 hours/ })).toBeInTheDocument();
     const totals = traffic.querySelector<HTMLElement>(".traffic-totals")!;
