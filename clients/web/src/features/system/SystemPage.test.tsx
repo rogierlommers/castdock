@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, within } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { components } from "../../api/generated";
@@ -46,8 +47,9 @@ class FakeEventSource {
   }
 }
 
-function renderSystem() {
-  return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><SystemPage /></QueryClientProvider>);
+/** Renders the System page at one of its tabs; most tests here exercise the network-events tab. */
+function renderSystem(path = "/system/network-events") {
+  return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter initialEntries={[path]}><Routes><Route path="/system/*" element={<SystemPage />} /></Routes></MemoryRouter></QueryClientProvider>);
 }
 
 describe("SystemPage", () => {
@@ -64,7 +66,7 @@ describe("SystemPage", () => {
     const response = system();
     (response.configuration as Record<string, unknown>).futureSecret = "must-not-render";
     vi.stubGlobal("fetch", vi.fn(withTraffic(vi.fn().mockResolvedValue(json(response)))));
-    renderSystem();
+    renderSystem("/system");
     expect(await screen.findByText("1.2.3")).toBeInTheDocument();
     expect(screen.getByText("1.5 KB")).toBeInTheDocument();
     expect(screen.getByText("Nov 20, 2026")).toBeInTheDocument();
@@ -81,8 +83,8 @@ describe("SystemPage", () => {
     const response = system();
     response.statistics.episodeCount = 12345;
     vi.stubGlobal("fetch", vi.fn(withTraffic(vi.fn().mockResolvedValue(json(response)))));
-    renderSystem();
-    const section = await screen.findByRole("region", { name: "Statistics" });
+    renderSystem("/system");
+    const section = await screen.findByRole("region", { name: "Library" });
     const tiles = Array.from(section.querySelectorAll<HTMLElement>(".statistic-tile"));
     expect(tiles.map((tile) => [tile.querySelector("dt")!.textContent, tile.querySelector("dd")!.textContent])).toEqual([
       ["Subscriptions", "3"],
@@ -95,6 +97,30 @@ describe("SystemPage", () => {
     ]);
     expect(within(section).getByText("Subscriptions").closest(".statistic-tile")).toHaveClass("statistic-orange");
     for (const icon of Array.from(section.querySelectorAll(".statistic-icon"))) expect(icon).toHaveAttribute("aria-hidden", "true");
+  });
+
+  it("splits the page into General, Network events and Statistics tabs and streams events only on its own tab", async () => {
+    vi.stubGlobal("fetch", vi.fn(withTraffic(async () => json(system()))));
+    renderSystem("/system");
+    const nav = screen.getByRole("navigation", { name: "System" });
+    expect(within(nav).getAllByRole("link").map((link) => link.textContent)).toEqual(["General", "Network events", "Statistics"]);
+    expect(within(nav).getByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByRole("region", { name: "Runtime" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Effective configuration" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Library" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Statistics" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Last network events" })).not.toBeInTheDocument();
+    expect(FakeEventSource.instances).toHaveLength(0);
+
+    await act(async () => within(nav).getByRole("link", { name: "Network events" }).click());
+    expect(await screen.findByRole("region", { name: "Last network events" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Runtime" })).not.toBeInTheDocument();
+    expect(FakeEventSource.instances).toHaveLength(1);
+
+    await act(async () => within(nav).getByRole("link", { name: "Statistics" }).click());
+    expect(await screen.findByRole("region", { name: "Statistics" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Last network events" })).not.toBeInTheDocument();
+    expect(FakeEventSource.instances[0].close).toHaveBeenCalled();
   });
 
   it("renders initial and later snapshots newest-first and treats every event field as text", async () => {
@@ -183,7 +209,7 @@ describe("SystemPage", () => {
       ? json(system())
       : json({ authenticationEnabled: true, authenticated: false })))));
     renderSystem();
-    await screen.findByText("Runtime");
+    await screen.findByRole("region", { name: "Last network events" });
     const source = FakeEventSource.instances[0];
     await act(async () => { source.onerror?.(); await Promise.resolve(); await Promise.resolve(); });
     expect(loseAuthorization).toHaveBeenCalledOnce();
@@ -348,7 +374,7 @@ describe("SystemPage statistics", () => {
 
   it("shows listening, trivia, chapters, formats and server internals", async () => {
     vi.stubGlobal("fetch", vi.fn(withTraffic(async () => json(system()))));
-    renderSystem();
+    renderSystem("/system/statistics");
     const section = await screen.findByRole("region", { name: "Statistics" });
     const listening = within(section).getByRole("region", { name: "Listening" });
     expect(within(listening).getByText("Time listened").nextSibling).toHaveTextContent("25 h");
@@ -369,7 +395,7 @@ describe("SystemPage statistics", () => {
   it("charts traffic and refetches when the range changes", async () => {
     const fetchMock = vi.fn(withTraffic(async () => json(system())));
     vi.stubGlobal("fetch", fetchMock);
-    renderSystem();
+    renderSystem("/system/statistics");
     const traffic = await screen.findByRole("region", { name: "Network traffic" });
     expect(await within(traffic).findByRole("img", { name: /Traffic per hour over 24 hours/ })).toBeInTheDocument();
     const totals = traffic.querySelector<HTMLElement>(".traffic-totals")!;

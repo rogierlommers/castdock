@@ -25,7 +25,7 @@ export function App() {
           element={<HistoryPage />}
         />
         <Route
-          path="system"
+          path="system/*"
           element={<SystemPage />}
         />
         <Route path="*" element={<NotFoundPage />} />
