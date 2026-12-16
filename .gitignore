@@ -45,3 +45,6 @@ clients/ios/CastDock.xcodeproj/project.xcworkspace/xcuserdata/rlommers.xcuserdat
 /clients/web/test-results/
 /clients/web/playwright-report/
 /web/dist/
+
+# Claude Code local config and worktrees
+/.claude/
