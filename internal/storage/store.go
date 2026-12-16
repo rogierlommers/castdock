@@ -908,6 +908,23 @@ func (s *Store) SavePlayback(ctx context.Context, state playback.State) (bool, e
 		return false, tx.Commit()
 	}
 	advancedQueue := false
+	if state.Playing && !state.Completed {
+		// The episode being played is first in Up Next, so completing it
+		// advances to the episode that was at the top before playback started.
+		var queuePosition sql.NullInt64
+		if err := tx.QueryRowContext(ctx, "SELECT queue_position FROM episodes WHERE id = ? AND state = ?", state.EpisodeID, podcast.EpisodeStateQueued).Scan(&queuePosition); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return false, fmt.Errorf("read playing episode queue position: %w", err)
+		}
+		if queuePosition.Valid && queuePosition.Int64 > 1 {
+			var queueLength int
+			if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM episodes WHERE state = ?", podcast.EpisodeStateQueued).Scan(&queueLength); err != nil {
+				return false, fmt.Errorf("count queue: %w", err)
+			}
+			if err := reorderQueuedEpisodeTx(ctx, tx, state.EpisodeID, int(queuePosition.Int64), 1, queueLength); err != nil {
+				return false, fmt.Errorf("move playing episode to top of queue: %w", err)
+			}
+		}
+	}
 	if state.Completed {
 		var episodeState podcast.EpisodeState
 		var queuePosition sql.NullInt64
