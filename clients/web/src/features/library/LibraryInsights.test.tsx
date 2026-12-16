@@ -45,7 +45,7 @@ describe("Library tabs", () => {
     vi.stubGlobal("fetch", vi.fn(async () => json({ items: [], page: 1, hasPrevious: false, hasNext: false })));
     renderLibrary("/library/import-export");
     const nav = screen.getByRole("navigation", { name: "Library" });
-    expect(within(nav).getAllByRole("link").map((link) => link.textContent)).toEqual(["Subscriptions", "Discover", "Recent Published", "Feed status", "Statistics", "Import/export"]);
+    expect(within(nav).getAllByRole("link").map((link) => link.textContent)).toEqual(["Podcasts", "Discover", "Recent Published", "Feed status", "Statistics", "Import/export"]);
     vi.unstubAllGlobals();
   });
 });

@@ -9,7 +9,7 @@ import { StatisticsPage } from "./StatisticsPage";
 import { SubscriptionsPage } from "./SubscriptionsPage";
 
 const links = [
-  { to: "/library", label: "Subscriptions", end: true },
+  { to: "/library", label: "Podcasts", end: true },
   { to: "/library/discover", label: "Discover", end: false },
   { to: "/library/recent", label: "Recent Published", end: false },
   { to: "/library/feed-status", label: "Feed status", end: false },
