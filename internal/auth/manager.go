@@ -41,10 +41,8 @@ type Manager struct {
 // Production authentication uses NewPersistent so sessions survive restarts.
 func New(username, password string, ttl time.Duration) *Manager {
 	secret := make([]byte, MinimumSessionSecretBytes)
-	if _, err := rand.Read(secret); err != nil {
-		fallback := sha256.Sum256([]byte(username + "\x00" + password + "\x00castdock-in-memory"))
-		secret = fallback[:]
-	}
+	// crypto/rand.Read never returns an error; it crashes the program instead.
+	_, _ = rand.Read(secret)
 	return newManager(username, password, secret, ttl, newMemorySessionStore())
 }
 
@@ -70,8 +68,8 @@ func newManager(username, password string, secret []byte, ttl time.Duration, sto
 		return manager
 	}
 	manager.enabled = true
-	manager.usernameHash = sha256.Sum256([]byte(username))
-	manager.passwordHash = sha256.Sum256([]byte(password))
+	manager.usernameHash = keyedHash(secret, username)
+	manager.passwordHash = keyedHash(secret, password)
 	manager.credentialHash = keyedHash(secret, username+"\x00"+password)
 	return manager
 }
@@ -83,8 +81,10 @@ func (m *Manager) Authenticate(username, password string) bool {
 	if !m.enabled {
 		return false
 	}
-	usernameHash := sha256.Sum256([]byte(username))
-	passwordHash := sha256.Sum256([]byte(password))
+	// Keyed hashes give both sides a fixed length, so the comparison stays
+	// constant-time and leaks neither length nor content.
+	usernameHash := keyedHash(m.secret, username)
+	passwordHash := keyedHash(m.secret, password)
 	usernameMatches := subtle.ConstantTimeCompare(usernameHash[:], m.usernameHash[:])
 	passwordMatches := subtle.ConstantTimeCompare(passwordHash[:], m.passwordHash[:])
 	return usernameMatches&passwordMatches == 1

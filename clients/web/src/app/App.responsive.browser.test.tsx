@@ -50,6 +50,7 @@ describe.each([320, 375, 1280])("authenticated shell at %ipx", (width) => {
   it("keeps subscription cards and search inside the layout and lays out Import/export separately", async () => {
     await page.viewport(width, width === 320 ? 568 : 900);
     const longURL = "https://rss.beehiiv.com/podcasts/019d2587-e790-7b44-bb7a-6eebcaae225c-0611459-sounds-feed-with-a-very-long-path.xml";
+    const brokenURL = "https://broken.example/feed.xml";
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const path = String(input);
       if (path === "/api/session") return Response.json({ authenticationEnabled: false, authenticated: true });
@@ -57,7 +58,7 @@ describe.each([320, 375, 1280])("authenticated shell at %ipx", (width) => {
       if (path === "/api/feeds") return Response.json({ items: [
         { ...feed, title: "AnExtremelyLongPodcastTitleWithoutAnySpacesThatWouldOtherwiseOverflowItsCard and more words after it to wrap", lastSuccess: "2026-12-10T10:00:00Z" },
         { ...feed, id: 4, title: "", url: longURL },
-        { ...feed, id: 5, title: "", url: "https://broken.example/feed.xml", lastError: "unexpected status 500" },
+        { ...feed, id: 5, title: "", url: brokenURL, lastError: "unexpected status 500" },
       ], page: 1, hasPrevious: false, hasNext: false });
       return Response.json({});
     }));
@@ -85,8 +86,9 @@ describe.each([320, 375, 1280])("authenticated shell at %ipx", (width) => {
       }
     }
     // Cards follow the chosen sort, so find the pending ones by what they show rather than by position.
-    const pendingCard = cards.find((card) => card.textContent?.includes("rss.beehiiv.com"))!;
-    const failedCard = cards.find((card) => card.textContent?.includes("broken.example"))!;
+    const shownURL = (card: HTMLElement) => card.querySelector(".feed-card-url")?.textContent;
+    const pendingCard = cards.find((card) => shownURL(card) === longURL)!;
+    const failedCard = cards.find((card) => shownURL(card) === brokenURL)!;
     const truncatedURL = pendingCard.querySelector<HTMLElement>(".feed-card-url")!;
     expect(getComputedStyle(truncatedURL).textOverflow).toBe("ellipsis");
     expect(truncatedURL.getBoundingClientRect().right).toBeLessThanOrEqual(pendingCard.getBoundingClientRect().right);
