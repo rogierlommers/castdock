@@ -1199,6 +1199,17 @@ final class CastDockTests: XCTestCase {
         try JSONDecoder().decode(Episode.self, from: Data(episodeJSON().utf8))
     }
 
+    func testTimeLeftSumsUnfinishedEpisodesIgnoringSpeed() throws {
+        let decode = { (json: String) in try JSONDecoder().decode(Episode.self, from: Data(json.utf8)) }
+        let episodes = try [
+            decode(episodeJSON(id: 1, position: 12, speed: 2)),   // 48 s left; speed is ignored
+            decode(episodeJSON(id: 2, completed: true, position: 0)), // completed: nothing left
+            decode(episodeJSON(id: 3, position: 90)),              // past the end: never negative
+        ]
+        XCTAssertEqual(episodes.timeLeftSeconds, 48)
+        XCTAssertEqual([Episode]().timeLeftSeconds, 0)
+    }
+
     @MainActor
     func testShowNotesShareIncludesHeaderNotesAndLinkAddresses() async throws {
         let object: [String: Any] = [

@@ -118,6 +118,16 @@ struct Episode: Decodable, Identifiable, Equatable, Sendable {
     }
 }
 
+extension Sequence where Element == Episode {
+    /// Listening time still ahead in a list: each unfinished episode's duration less its saved position.
+    /// Matches the web Listen page's section totals, so it ignores playback speed.
+    var timeLeftSeconds: Double {
+        reduce(0) { sum, episode in
+            episode.completed ? sum : sum + Swift.max(Double(episode.durationSeconds) - episode.positionSeconds, 0)
+        }
+    }
+}
+
 /// One chapter as the server stores it, in playback order.
 struct Chapter: Decodable, Equatable, Sendable {
     let startSeconds: Double
