@@ -3,6 +3,7 @@ import AVFoundation
 import Combine
 import CarPlay
 import UIKit
+import MediaPlayer
 import os
 @testable import CastDock
 
@@ -1151,6 +1152,36 @@ final class CastDockTests: XCTestCase {
         XCTAssertEqual(engine.lastSeekTime?.seconds, 42)
         player.seek(to: .nan)
         XCTAssertEqual(player.currentTime, 42)
+    }
+
+    @MainActor
+    func testNowPlayingShowsEpisodeArtworkAndStopClearsIt() async throws {
+        let artworkFile = FileManager.default.temporaryDirectory.appending(path: "now-playing-\(UUID().uuidString).png")
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8), format: format).image { context in
+            UIColor.orange.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+        try XCTUnwrap(image.pngData()).write(to: artworkFile)
+        defer { try? FileManager.default.removeItem(at: artworkFile) }
+        let player = PlayerController(player: StubAVPlayer())
+        player.cachedMediaURL = nil
+        player.artworkURL = { _ in artworkFile }
+
+        await player.load(try makeEpisode(), client: try makeClient())
+        for _ in 0..<100 where MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtwork] == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+
+        let info = try XCTUnwrap(MPNowPlayingInfoCenter.default().nowPlayingInfo)
+        XCTAssertEqual(info[MPMediaItemPropertyTitle] as? String, "Episode")
+        let artwork = try XCTUnwrap(info[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork)
+        XCTAssertEqual(artwork.bounds.size, CGSize(width: 8, height: 8))
+        XCTAssertNotNil(artwork.image(at: CGSize(width: 8, height: 8)))
+
+        player.stop()
+        XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
     }
 
     private func makeClient() throws -> APIClient {
