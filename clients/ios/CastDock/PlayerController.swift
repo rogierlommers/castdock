@@ -68,6 +68,9 @@ final class PlayerController: ObservableObject {
     var onEpisodeLoaded: ((Int64) -> Void)?
     var onSyncCompleted: ((APIClient, String?) -> Void)?
     var cachedMediaURL: ((Episode) async -> URL?)?
+    /// Where the Now Playing artwork comes from: the cached file when there is one, else the episode image.
+    var artworkURL: ((Episode) -> URL?)?
+    var artworkSession: URLSession = .shared
 
     private let player: AVPlayer
     private var client: APIClient?
@@ -89,6 +92,10 @@ final class PlayerController: ObservableObject {
     private var playbackSyncRevision = 0
     private var savedPlaybackSyncRevision = 0
     private var mediaLoadGeneration = 0
+    private var nowPlayingArtwork: MPMediaItemArtwork?
+    private var artworkTask: Task<Void, Never>?
+    /// Artwork larger than this is not shown on the Lock Screen; publisher images are untrusted.
+    nonisolated static let maxArtworkBytes = 10 * 1024 * 1024
     /// Waits between attempts to save a completion; tests shorten it.
     var completionRetryDelays: [Duration] = [.seconds(1), .seconds(2), .seconds(4), .seconds(8)]
 
@@ -135,6 +142,7 @@ final class PlayerController: ObservableObject {
         speedUpdateTask = nil
         pendingPlaybackRate = nil
         self.episode = episode
+        loadNowPlayingArtwork(for: episode)
         onEpisodeLoaded?(episode.id)
         self.client = client
         errors = PlayerErrorState()
@@ -321,6 +329,9 @@ final class PlayerController: ObservableObject {
         isPlaying = false
         playbackRateError = nil
         errors = PlayerErrorState()
+        artworkTask?.cancel()
+        artworkTask = nil
+        nowPlayingArtwork = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
 
@@ -481,13 +492,60 @@ final class PlayerController: ObservableObject {
 
     private func updateNowPlaying() {
         guard let episode else { return }
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = [
+        var info: [String: Any] = [
             MPMediaItemPropertyTitle: episode.title,
             MPMediaItemPropertyAlbumTitle: episode.podcastTitle,
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Float(playbackRate) : 0
         ]
+        if let nowPlayingArtwork { info[MPMediaItemPropertyArtwork] = nowPlayingArtwork }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    /// Loads the episode artwork for the Lock Screen and Control Center without delaying playback;
+    /// a result for an episode that is no longer loaded is dropped.
+    private func loadNowPlayingArtwork(for episode: Episode) {
+        artworkTask?.cancel()
+        artworkTask = nil
+        nowPlayingArtwork = nil
+        guard let url = artworkURL?(episode) ?? episode.imageURL else { return }
+        let session = artworkSession
+        artworkTask = Task { [weak self] in
+            guard let image = await Self.fetchArtworkImage(from: url, session: session) else { return }
+            guard let self, !Task.isCancelled, self.episode?.id == episode.id else { return }
+            self.nowPlayingArtwork = Self.makeArtwork(image)
+            self.artworkTask = nil
+            self.updateNowPlaying()
+        }
+    }
+
+    nonisolated private static func fetchArtworkImage(from url: URL, session: URLSession) async -> UIImage? {
+        let data: Data
+        if url.isFileURL {
+            guard let fileData = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
+            data = fileData
+        } else {
+            guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return nil }
+            let request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 20)
+            guard let (body, response) = try? await session.data(for: request),
+                  let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  http.expectedContentLength <= Int64(maxArtworkBytes) else { return nil }
+            data = body
+        }
+        guard data.count <= maxArtworkBytes, let image = UIImage(data: data) else { return nil }
+        // The system shows artwork small; a bounded copy keeps oversized publisher images out of memory.
+        let maxSide: CGFloat = 1024
+        let largest = max(image.size.width, image.size.height)
+        guard largest > maxSide else { return image }
+        let scale = maxSide / largest
+        let target = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        return await image.byPreparingThumbnail(ofSize: target) ?? image
+    }
+
+    /// Nonisolated so the request handler, which MediaPlayer calls off the main thread, is not main-actor isolated.
+    nonisolated private static func makeArtwork(_ image: UIImage) -> MPMediaItemArtwork {
+        MPMediaItemArtwork(boundsSize: image.size) { _ in image }
     }
 }
 

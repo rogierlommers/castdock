@@ -41,6 +41,9 @@ final class AppModel: ObservableObject {
             self.cachedAudioURLs[episode.id] = cachedURL
             return cachedURL
         }
+        player.artworkURL = { [weak self] episode in
+            self?.artworkURL(for: episode)
+        }
         player.onEpisodeLoaded = { [weak self] episodeID in
             guard let self else { return }
             self.upNext = self.completeUpNext.filter { $0.id != episodeID }
