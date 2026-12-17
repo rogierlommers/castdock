@@ -21,7 +21,7 @@ struct HomeView: View {
                     markAsPlayed: { await model.markNowPlayingAsPlayed() },
                     loadChapters: { try await model.chapters(for: $0) }
                 )
-                Section("Inbox · \(model.inbox.count)") {
+                Section {
                     if model.inbox.isEmpty { CompactEmptyRow(systemImage: "checkmark.circle", text: "All caught up") }
                     ForEach(model.inbox) { episode in
                         ExpandableEpisodeRow(
@@ -47,8 +47,10 @@ struct HomeView: View {
                             .tint(.gray)
                         }
                     }
+                } header: {
+                    EpisodeSectionHeader(title: "Inbox · \(model.inbox.count)", remainingSeconds: model.inbox.timeLeftSeconds)
                 }
-                Section("Up Next · \(model.upNext.count)") {
+                Section {
                     if model.upNext.isEmpty { CompactEmptyRow(systemImage: "text.line.first.and.arrowtriangle.forward", text: "Nothing queued") }
                     ForEach(model.upNext) { episode in
                         ExpandableEpisodeRow(
@@ -65,6 +67,8 @@ struct HomeView: View {
                         }
                     }
                     .onMove(perform: model.moveQueue)
+                } header: {
+                    EpisodeSectionHeader(title: "Up Next · \(model.upNext.count)", remainingSeconds: model.upNext.timeLeftSeconds)
                 }
             }
             .navigationTitle("Listen")
@@ -129,6 +133,31 @@ struct HomeView: View {
             get: { expandedEpisodeID == episodeID },
             set: { expandedEpisodeID = $0 ? episodeID : nil }
         )
+    }
+}
+
+/// A Listen section title with a pill of the listening time still ahead, as on the web Listen page.
+private struct EpisodeSectionHeader: View {
+    let title: String
+    let remainingSeconds: Double
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(title)
+            if remainingSeconds > 0 {
+                Label(StatisticFormat.span(remainingSeconds) + " left", systemImage: "clock")
+                    .labelStyle(.titleAndIcon)
+                    .font(.caption.weight(.semibold))
+                    // A fixed color: `.secondary` would dim again on top of the header's own gray.
+                    .foregroundStyle(Color(.secondaryLabel))
+                    .textCase(nil)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color(.tertiarySystemFill)))
+                    .accessibilityLabel("\(StatisticFormat.span(remainingSeconds)) left")
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
