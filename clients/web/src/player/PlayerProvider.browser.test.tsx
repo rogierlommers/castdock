@@ -37,7 +37,12 @@ describe("persistent player browser integration", () => {
     document.body.append(host);
     createRoot(host).render(<QueryClientProvider client={new QueryClient()}><BrowserRouter><AuthProvider loadingFallback={<p>Loading</p>} signedOutFallback={<p>Signed out</p>}><App /></AuthProvider></BrowserRouter></QueryClientProvider>);
 
-    const playNow = await vi.waitUntil(() => document.querySelector<HTMLButtonElement>('[aria-label="Persistent players, show actions"]'));
+    // The first row waits for the session and home requests and the first render of the whole app, which can take
+    // longer than waitUntil's one-second default on a cold CI runner.
+    const playNow = await vi.waitUntil(
+      () => document.querySelector<HTMLButtonElement>('[aria-label="Persistent players, show actions"]'),
+      { timeout: 5_000 },
+    );
     playNow.click();
     (await vi.waitUntil(() => document.querySelector<HTMLButtonElement>('button[aria-label="Play now"]'))).click();
     const mini = await vi.waitUntil(() => document.querySelector<HTMLButtonElement>('[aria-label="Open full player"]'));
