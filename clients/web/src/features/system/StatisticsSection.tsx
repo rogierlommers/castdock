@@ -4,38 +4,20 @@ import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { apiRequest } from "../../api/client";
 import type { components } from "../../api/generated";
 import { Button } from "../../components/Control";
-import { formatBytes, formatDate } from "../../lib/formatters";
+import { formatBytes, formatDate, formatSpan } from "../../lib/formatters";
 
 type System = components["schemas"]["System"];
 type Statistics = System["statistics"];
-type ServerInternals = System["server"];
 type EpisodeHighlight = components["schemas"]["EpisodeHighlight"];
 type Traffic = components["schemas"]["SystemTraffic"];
 type TrafficRange = Traffic["range"];
 
 type StatisticTone = "orange" | "purple" | "blue" | "indigo" | "teal" | "brown" | "green";
-type StatisticIconName = "subscriptions" | "episodes" | "inbox" | "upNext" | "inProgress" | "archived" | "completed";
+type StatisticIconName = "subscriptions" | "episodes" | "inbox" | "upNext" | "inProgress" | "archived" | "completed" | "listened" | "average";
 interface StatisticTile { label: string; value: number; icon: StatisticIconName; tone: StatisticTone }
 
 const numberFormat = new Intl.NumberFormat();
 const decimalFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
-
-/** Listening and library facts, network traffic, and server internals. */
-export function StatisticsSection({ statistics, server }: { statistics: Statistics; server: ServerInternals }) {
-  return (
-    <section aria-labelledby="statistics-heading" className="system-section statistics-section">
-      <div className="section-heading"><h2 id="statistics-heading">Statistics</h2></div>
-      <div className="statistic-groups">
-        <ListeningGroup statistics={statistics} />
-      </div>
-      <TrafficGroup />
-      <div className="statistic-groups">
-        <ChaptersAndFormatsGroup statistics={statistics} />
-        <ServerInternalsGroup server={server} />
-      </div>
-    </section>
-  );
-}
 
 /** Library counts as tinted tiles, like the iOS System screen: rows of two, three and two, so no tile is left alone on a row. */
 export function LibraryCountsSection({ statistics }: { statistics: Statistics }) {
@@ -44,6 +26,16 @@ export function LibraryCountsSection({ statistics }: { statistics: Statistics })
       <div className="section-heading"><h2 id="library-counts-heading">Library</h2></div>
       <StatisticTiles statistics={statistics} />
     </section>
+  );
+}
+
+/** Time listened and the average episode length as two tinted tiles, shown above Play History. */
+export function ListeningTimeTiles({ listening }: { listening: Statistics["listening"] }) {
+  return (
+    <TileList className="statistic-tiles statistic-tiles-pair" tiles={[
+      { label: "Time listened", value: formatSpan(listening.listenedSeconds), icon: "listened", tone: "green" },
+      { label: "Average episode", value: formatSpan(listening.averageEpisodeSeconds), icon: "average", tone: "purple" },
+    ]} />
   );
 }
 
@@ -57,13 +49,17 @@ function StatisticTiles({ statistics }: { statistics: Statistics }) {
     { label: "Archived", value: statistics.archivedCount, icon: "archived", tone: "brown" },
     { label: "Completed", value: statistics.completedCount, icon: "completed", tone: "green" },
   ];
+  return <TileList className="statistic-tiles" tiles={tiles.map((tile) => ({ ...tile, value: numberFormat.format(tile.value) }))} />;
+}
+
+function TileList({ className, tiles }: { className: string; tiles: (Omit<StatisticTile, "value"> & { value: string })[] }) {
   return (
-    <dl className="statistic-tiles">
+    <dl className={className}>
       {tiles.map((tile) => (
         <div className={`statistic-tile statistic-${tile.tone}`} key={tile.label}>
           <StatisticIcon name={tile.icon} />
           <dt>{tile.label}</dt>
-          <dd>{numberFormat.format(tile.value)}</dd>
+          <dd>{tile.value}</dd>
         </div>
       ))}
     </dl>
@@ -79,22 +75,6 @@ function StatisticGroup({ heading, children }: { heading: string; children: Reac
 
 function FactList({ rows }: { rows: FactRow[] }) {
   return <dl className="fact-list">{rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>;
-}
-
-function ListeningGroup({ statistics }: { statistics: Statistics }) {
-  const listening = statistics.listening;
-  return (
-    <StatisticGroup heading="Listening">
-      <FactList rows={[
-        ["Time listened", formatSpan(listening.listenedSeconds)],
-        ["Left in Inbox", formatSpan(listening.inboxRemainingSeconds)],
-        ["Left in Up Next", formatSpan(listening.queueRemainingSeconds)],
-        ["Whole library", formatSpan(listening.librarySeconds)],
-        ["Average episode", formatSpan(listening.averageEpisodeSeconds)],
-        ["Longest episode", listening.longestEpisode ? <Highlight episode={listening.longestEpisode} detail={formatSpan(listening.longestEpisode.durationSeconds)} /> : "—"],
-      ]} />
-    </StatisticGroup>
-  );
 }
 
 /** Library facts: oldest and newest episodes, busiest show, publishing pace and feed health counts. */
@@ -121,7 +101,8 @@ function Highlight({ episode, detail }: { episode: EpisodeHighlight; detail: str
   return <span className="fact-highlight"><span>{episode.title || "Untitled episode"}</span><small>{episode.feedTitle || "Untitled show"} · {detail}</small></span>;
 }
 
-function ChaptersAndFormatsGroup({ statistics }: { statistics: Statistics }) {
+/** Where episode chapters came from and which audio formats the library holds, side by side on wide screens. */
+export function LibraryChaptersSection({ statistics }: { statistics: Statistics }) {
   const chapters = statistics.chapters;
   const chapterRows: ProportionRow[] = [
     { label: "Podlove (inline)", value: chapters.podlove },
@@ -132,12 +113,15 @@ function ChaptersAndFormatsGroup({ statistics }: { statistics: Statistics }) {
     { label: "Lookup failed", value: chapters.failed },
   ];
   return (
-    <StatisticGroup heading="Chapters and formats">
-      <h4 className="statistic-subheading">Chapter sources</h4>
-      <ProportionList rows={chapterRows} />
-      <h4 className="statistic-subheading">Audio formats</h4>
-      {statistics.formats.length === 0 ? <p className="empty-state">No episodes yet.</p> : <ProportionList rows={statistics.formats.map((format) => ({ label: format.type, value: format.count }))} />}
-    </StatisticGroup>
+    <section aria-labelledby="library-chapters-heading" className="system-section statistics-section">
+      <div className="section-heading"><h2 id="library-chapters-heading">Chapters and formats</h2></div>
+      <div className="statistic-groups">
+        <StatisticGroup heading="Chapter sources"><ProportionList rows={chapterRows} /></StatisticGroup>
+        <StatisticGroup heading="Audio formats">
+          {statistics.formats.length === 0 ? <p className="empty-state">No episodes yet.</p> : <ProportionList rows={statistics.formats.map((format) => ({ label: format.type, value: format.count }))} />}
+        </StatisticGroup>
+      </div>
+    </section>
   );
 }
 
@@ -162,29 +146,14 @@ function ProportionList({ rows }: { rows: ProportionRow[] }) {
   );
 }
 
-function ServerInternalsGroup({ server }: { server: ServerInternals }) {
-  const errorRate = server.requestsServed === 0 ? 0 : (server.clientErrors + server.serverErrors) / server.requestsServed;
-  const rows: FactRow[] = [
-    ["Requests served", numberFormat.format(server.requestsServed)],
-    ["Errors (4xx / 5xx)", `${numberFormat.format(server.clientErrors)} / ${numberFormat.format(server.serverErrors)} (${decimalFormat.format(errorRate * 100)}%)`],
-    ["Goroutines", numberFormat.format(server.goroutines)],
-    ["Heap in use", formatBytes(server.heapInUseBytes)],
-    ["Allocated since start", formatBytes(server.totalAllocBytes)],
-    ["Garbage collections", numberFormat.format(server.gcCycles)],
-    ["CPUs", numberFormat.format(server.cpus)],
-    ["SQLite", [server.sqliteVersion, server.journalMode?.toUpperCase()].filter(Boolean).join(" · ") || "—"],
-    ["Database pages", `${numberFormat.format(server.databasePages)} × ${formatBytes(server.databasePageSize)} (${numberFormat.format(server.databaseFreePages)} free)`],
-  ];
-  return <StatisticGroup heading="Server internals"><FactList rows={rows} /></StatisticGroup>;
-}
-
 const trafficRanges: { value: TrafficRange; label: string }[] = [
   { value: "24h", label: "24 hours" },
   { value: "7d", label: "7 days" },
   { value: "30d", label: "30 days" },
 ];
 
-function TrafficGroup() {
+/** Message volume between CastDock, its clients and the internet, per range, with a chart and a per-request table. */
+export function NetworkTrafficSection() {
   const [range, setRange] = useState<TrafficRange>("24h");
   const traffic = useQuery({
     queryKey: ["system-traffic", range],
@@ -192,9 +161,9 @@ function TrafficGroup() {
     placeholderData: (previous) => previous,
   });
   return (
-    <section aria-labelledby="network-traffic-heading" className="statistic-group traffic-group">
+    <section aria-labelledby="network-traffic-heading" className="system-section traffic-group">
       <div className="traffic-heading">
-        <div><h3 id="network-traffic-heading">Network traffic</h3><p>Message bodies sent and received, kept for 30 days.</p></div>
+        <div><h2 id="network-traffic-heading">Network traffic</h2><p>Message bodies sent and received, kept for 30 days.</p></div>
         <div aria-label="Traffic range" className="range-picker" role="group">
           {trafficRanges.map((option) => (
             <button aria-pressed={range === option.value} className="range-option" key={option.value} onClick={() => setRange(option.value)} type="button">{option.label}</button>
@@ -349,17 +318,6 @@ function bucketTime(value: string, bucketSeconds: number, long = false) {
 const bucketLabel = (seconds: number) => seconds >= 86_400 ? "day" : seconds > 3_600 ? `${seconds / 3_600} hours` : "hour";
 const rangeLabel = (range: TrafficRange) => trafficRanges.find((option) => option.value === range)?.label ?? range;
 
-/** A long duration in words: "42 min", "5 h 12 min", "3 d 4 h". */
-export function formatSpan(seconds: number) {
-  if (!Number.isFinite(seconds) || seconds <= 0) return "0 min";
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes} min`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 48) return minutes % 60 === 0 ? `${hours} h` : `${hours} h ${minutes % 60} min`;
-  const days = Math.floor(hours / 24);
-  return hours % 24 === 0 ? `${numberFormat.format(days)} d` : `${numberFormat.format(days)} d ${hours % 24} h`;
-}
-
 /** "340 ms" below a second, "52.6 s" from there on. */
 const formatMillis = (milliseconds: number) => milliseconds < 1_000 ? `${numberFormat.format(milliseconds)} ms` : `${decimalFormat.format(milliseconds / 1_000)} s`;
 const publishedDate = (episode: EpisodeHighlight) => episode.publishedAt ? formatDate(episode.publishedAt) : "undated";
@@ -380,6 +338,8 @@ const statisticIconPaths: Record<StatisticIconName, string> = {
   inProgress: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM10 8.5v7l5.5-3.5z",
   archived: "M3.5 5h17v4h-17zM5 9v10h14V9M10 13h4",
   completed: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM8 12.2l2.7 2.7L16.2 9.4",
+  listened: "M4 15.5V13a8 8 0 0 1 16 0v2.5M4 15h3.5v5H5.5A1.5 1.5 0 0 1 4 18.5zM20 15h-3.5v5h2a1.5 1.5 0 0 0 1.5-1.5z",
+  average: "M12 7a6.75 6.75 0 1 0 0 13.5A6.75 6.75 0 0 0 12 7zM12 10.5v3.25l2.25 1.5M9.5 3.5h5M12 3.5V7M18 6.5l1.5-1.5",
 };
 
 function StatisticIcon({ name }: { name: StatisticIconName }) {

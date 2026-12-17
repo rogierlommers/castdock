@@ -82,6 +82,25 @@ describe("HistoryPage", () => {
     expect(await screen.findByText("No play history yet")).toBeInTheDocument();
   });
 
+  it("shows time listened and the average episode above the history, and hides them when the snapshot fails", async () => {
+    const { detailedStatistics } = await import("../system/systemFixtures");
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => String(input) === "/api/system"
+      ? json({ statistics: detailedStatistics() })
+      : json({ items: [episode(1)] })));
+    const view = renderHistory();
+    const totals = await screen.findByRole("region", { name: "Listening totals" });
+    expect(within(totals).getByText("Time listened").nextSibling).toHaveTextContent("25 h");
+    expect(within(totals).getByText("Average episode").nextSibling).toHaveTextContent("50 min");
+    expect(screen.queryByText(/most recently/)).not.toBeInTheDocument();
+    view.unmount();
+
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => String(input) === "/api/system" ? json({}, 500) : json({ items: [episode(1)] })));
+    renderHistory();
+    expect(await screen.findByText("History episode 1")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Listening totals" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("renders newest history details, relative playback time, fallback art, and sanitized notes", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({ items: [episode(1, "queued")] })));
     renderHistory();

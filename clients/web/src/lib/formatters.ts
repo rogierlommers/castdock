@@ -52,6 +52,18 @@ export function formatBytes(bytes: number | undefined, locale?: string): string 
   return `${new Intl.NumberFormat(locale, { maximumFractionDigits }).format(value)} ${units[unitIndex]}`;
 }
 
+/** A long duration in words: "42 min", "5 h 12 min", "3 d 4 h". */
+export function formatSpan(seconds: number, locale?: string): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return "0 min";
+  const numberFormat = new Intl.NumberFormat(locale);
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return minutes % 60 === 0 ? `${hours} h` : `${hours} h ${minutes % 60} min`;
+  const days = Math.floor(hours / 24);
+  return hours % 24 === 0 ? `${numberFormat.format(days)} d` : `${numberFormat.format(days)} d ${hours % 24} h`;
+}
+
 export function formatPlayTimeLeft(
   durationSeconds: number | undefined,
   positionSeconds: number,

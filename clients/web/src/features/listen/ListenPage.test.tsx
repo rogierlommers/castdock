@@ -47,6 +47,18 @@ describe("ListenPage", () => {
     expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
   });
 
+  it("shows the time left in Inbox and Up Next after each count, leaving finished episodes and empty lists out", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({
+      inbox: [{ ...makeEpisode(1), durationSeconds: 3_600, positionSeconds: 600 }, { ...makeEpisode(4), durationSeconds: 1_800, positionSeconds: 0 }, { ...makeEpisode(5), durationSeconds: 900, completed: true }],
+      upNext: [],
+    })));
+    renderListen();
+    const inbox = await screen.findByRole("region", { name: "Inbox · 3" });
+    expect(within(inbox).getByRole("heading", { level: 2 })).toHaveTextContent("Inbox · 3, 1 h 20 min left");
+    const upNext = screen.getByRole("region", { name: "Up Next · 0" });
+    expect(within(upNext).getByRole("heading", { level: 2 }).textContent).toBe("Up Next · 0");
+  });
+
   it("shows each Inbox and Up Next episode's release date under its show title", async () => {
     const published = (episode: Episode, publishedAt?: string): Episode => ({ ...episode, publishedAt });
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({

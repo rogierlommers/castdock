@@ -8,6 +8,7 @@ import { coordinateAuthoritativeRefresh } from "../../api/authoritativeRefresh";
 import { apiRequest, type APIPath } from "../../api/client";
 import { Button } from "../../components/Control";
 import { EpisodeRow, type EpisodeAction } from "../../components/EpisodeRow";
+import { formatSpan } from "../../lib/formatters";
 import { type Episode, usePlayer } from "../../player/PlayerProvider";
 
 interface Home { inbox: Episode[]; upNext: Episode[]; currentPlaying?: Episode }
@@ -145,8 +146,8 @@ export function ListenPage() {
       <header><p className="eyebrow">CastDock</p><h1 id="listen-heading" tabIndex={-1}>Listen</h1></header>
       {mutationStatus && <p className={mutationStatus.includes("couldn’t") ? "form-error" : "secondary-text"} role={mutationStatus.includes("couldn’t") ? "alert" : "status"}>{mutationStatus}</p>}
       <p aria-label="Queue update" className="visually-hidden" role="status">{queueAnnouncement}</p>
-      <EpisodeSection empty="Inbox zero" episodes={home.data?.inbox ?? []} label={`Inbox · ${home.data?.inbox.length ?? 0}`} render={(episode) => <EpisodeRow actions={inboxActions(episode)} episode={episode} key={episode.id} showReleaseDate />} />
-      <EpisodeSection empty="Nothing queued" episodes={displayedQueue} label={`Up Next · ${visibleQueue.length}`} wrap={(rows) => (
+      <EpisodeSection empty="Inbox zero" episodes={home.data?.inbox ?? []} label={`Inbox · ${home.data?.inbox.length ?? 0}`} remainingSeconds={timeLeft(home.data?.inbox ?? [])} render={(episode) => <EpisodeRow actions={inboxActions(episode)} episode={episode} key={episode.id} showReleaseDate />} />
+      <EpisodeSection empty="Nothing queued" episodes={displayedQueue} label={`Up Next · ${visibleQueue.length}`} remainingSeconds={timeLeft(visibleQueue)} wrap={(rows) => (
         <DndContext
           accessibility={{
             screenReaderInstructions: { draggable: "To reorder an episode, press Space or Enter to pick it up. Use the up and down arrow keys to move it. Press Space or Enter to drop it, or Escape to cancel." },
@@ -187,9 +188,21 @@ export function ListenPage() {
   );
 }
 
-function EpisodeSection({ label, empty, episodes, render, wrap }: { label: string; empty: string; episodes: Episode[]; render: (episode: Episode, index: number) => ReactNode; wrap?: (rows: ReactNode) => ReactNode }) {
+function EpisodeSection({ label, empty, episodes, remainingSeconds, render, wrap }: { label: string; empty: string; episodes: Episode[]; remainingSeconds: number; render: (episode: Episode, index: number) => ReactNode; wrap?: (rows: ReactNode) => ReactNode }) {
   const rows = <div className="episode-list">{episodes.map(render)}</div>;
-  return <section aria-label={label} className="list-section episode-section"><div className="section-heading"><h2>{label}</h2></div>{episodes.length === 0 ? <div className="empty-state" role="status">{empty}</div> : wrap ? wrap(rows) : rows}</section>;
+  const remaining = remainingSeconds > 0 && (
+    <span className="section-time-left">
+      <span className="visually-hidden">, </span>
+      <svg aria-hidden="true" fill="none" focusable="false" height="14" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" viewBox="0 0 24 24" width="14"><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></svg>
+      {formatSpan(remainingSeconds)} left
+    </span>
+  );
+  return <section aria-label={label} className="list-section episode-section"><div className="section-heading"><h2 className="section-title">{label}{remaining}</h2></div>{episodes.length === 0 ? <div className="empty-state" role="status">{empty}</div> : wrap ? wrap(rows) : rows}</section>;
+}
+
+/** Listening time still ahead in a list: each unfinished episode's duration less its saved position. */
+function timeLeft(episodes: Episode[]) {
+  return episodes.reduce((sum, episode) => episode.completed ? sum : sum + Math.max(episode.durationSeconds - episode.positionSeconds, 0), 0);
 }
 
 /** An Up Next row that moves with dnd-kit: drag its grip handle, or focus it and use Space and the arrow keys. */
