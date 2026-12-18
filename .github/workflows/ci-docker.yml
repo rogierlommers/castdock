@@ -89,6 +89,8 @@ jobs:
           file: deploy/compose/Dockerfile
           platforms: linux/amd64,linux/arm64
           push: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+          build-args: |
+            CASTDOCK_VERSION=1.0.${{ github.run_number }}
           # 1.0.<run number>: a semver tag that only goes up, so tools like What's Up Docker can see new releases.
           tags: |
             rogierlommers/castdock:1.0.${{ github.run_number }}

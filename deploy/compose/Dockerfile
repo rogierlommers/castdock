@@ -18,7 +18,11 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 COPY --from=web-build /src/web/dist ./web/dist
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/castdock ./cmd/castdock
+# Release builds pass the image tag (CI: 1.0.<run number>); without it the app reports "development".
+ARG CASTDOCK_VERSION=
+RUN CGO_ENABLED=0 go build -trimpath \
+    -ldflags="-s -w -X github.com/rlommers/castdock/internal/version.stamped=${CASTDOCK_VERSION}" \
+    -o /out/castdock ./cmd/castdock
 
 FROM alpine:3.25
 

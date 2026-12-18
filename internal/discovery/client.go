@@ -9,9 +9,10 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"runtime/debug"
 	"sync"
 	"time"
+
+	"github.com/rlommers/castdock/internal/version"
 )
 
 const (
@@ -47,11 +48,7 @@ func wrapClientTransport(client *http.Client, wrap func(http.RoundTripper) http.
 
 // userAgent identifies the application generically, never the user.
 func userAgent() string {
-	version := "development"
-	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
-		version = info.Main.Version
-	}
-	return "CastDock/" + version
+	return "CastDock/" + version.String()
 }
 
 // getJSON performs a GET and decodes a bounded JSON response into target.

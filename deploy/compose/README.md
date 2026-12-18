@@ -11,6 +11,8 @@ The service binds to all interfaces and is available locally at `http://localhos
 
 Runtime data is bind-mounted from `./data` by default. Override the host path with `CASTDOCK_DATA_DIR`; the application database path inside the container remains controlled by `CASTDOCK_DATABASE_PATH`.
 
+The image's application version (shown on the System page and in the directory User-Agent) comes from the `CASTDOCK_VERSION` build argument; published images carry their `1.0.<run number>` tag. A local `--build` without it reports `development`; to stamp one, run `docker build --build-arg CASTDOCK_VERSION=1.0.0-local -f deploy/compose/Dockerfile .` from the repository root.
+
 Compose intentionally sets the in-container application values `CASTDOCK_LISTEN_ADDR=:8080` and `CASTDOCK_DATABASE_PATH=/data/castdock.db`; the loopback-only host port and data bind mount provide the deployment boundary. The local-development values for those variables in `.env` are therefore not passed into the container.
 
 ## Backup and restore

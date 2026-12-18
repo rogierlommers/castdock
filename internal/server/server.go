@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -652,17 +651,6 @@ func (s *Server) networkEventStreamSessionValid(r *http.Request) bool {
 
 func isStructuredAPIPath(path string) bool {
 	return isLibraryAPIPath(path) || path == "/api/discover" || strings.HasPrefix(path, "/api/discover/") || path == "/api/history" || path == "/api/system" || path == "/api/system/network-events/stream" || path == "/api/system/traffic"
-}
-
-func applicationVersion() string {
-	buildInfo, ok := debug.ReadBuildInfo()
-	if !ok || buildInfo.Main.Version == "" {
-		return "development"
-	}
-	if buildInfo.Main.Version == "(devel)" {
-		return "development"
-	}
-	return buildInfo.Main.Version
 }
 
 func formatUptime(value time.Duration) string {
