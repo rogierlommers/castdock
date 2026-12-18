@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/rlommers/castdock/internal/podcast"
+	"github.com/rlommers/castdock/internal/version"
 )
 
 type apiHistoryResponse struct {
@@ -82,7 +83,7 @@ func (s *Server) apiSystem(w http.ResponseWriter, r *http.Request) {
 	}
 	s.writeJSON(w, apiSystemResponse{
 		Runtime: apiSystemRuntime{
-			ApplicationVersion: applicationVersion(), GoVersion: runtime.Version(),
+			ApplicationVersion: version.String(), GoVersion: runtime.Version(),
 			StartedAt: s.systemConfig.StartedAt, Uptime: formatUptime(time.Since(s.systemConfig.StartedAt)),
 		},
 		Statistics:    newAPISystemStatistics(statistics),
