@@ -4,7 +4,7 @@ Thanks for your interest. CastDock is a small, [opinionated](README.md#opinionat
 
 ## Getting started
 
-You need Go 1.27 or newer and Node.js 22.22 or newer (Node.js 24 is the CI baseline). Xcode is only needed for the iOS client.
+You need Go 1.27 or newer and Node.js 22.22 or newer (Node.js 24 is the CI baseline). Xcode is only needed for the iOS and macOS clients.
 
 ```sh
 cp .env.example .env
@@ -30,7 +30,7 @@ go test ./...
 go test -race ./...
 ```
 
-For iOS changes, also build and test the `CastDock` scheme in Xcode or with the `xcodebuild` commands in [AGENTS.md](AGENTS.md#commands).
+For iOS or macOS changes, also build and test with the `xcodebuild` and `swift test` commands in [AGENTS.md](AGENTS.md#commands). Both apps share the Swift package in `clients/apple/CastDockKit`, so a change there needs its tests run and both apps built.
 
 ## Project rules
 

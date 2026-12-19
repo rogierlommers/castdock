@@ -37,7 +37,12 @@ go.work.sum
 
 # MacOS
 .DS_Store
-clients/ios/CastDock.xcodeproj/project.xcworkspace/xcuserdata/rlommers.xcuserdatad/UserInterfaceState.xcuserstate
+clients/apple/ios/CastDock.xcodeproj/project.xcworkspace/xcuserdata/rlommers.xcuserdatad/UserInterfaceState.xcuserstate
+
+# Apple clients: Swift package build output and per-user Xcode state
+/clients/apple/CastDockKit/.build/
+/clients/apple/CastDockKit/.swiftpm/
+xcuserdata/
 
 # Web client dependencies, generated bundles, and test artifacts
 /clients/web/node_modules/

@@ -34,10 +34,10 @@ own delegation path. It was not a neutral fallback.
 ## Solution
 
 The pending feature branch registers only the CarPlay scene in
-`clients/ios/CastDock/Info.plist`, under
+`clients/apple/ios/CastDock/Info.plist`, under
 `CPTemplateApplicationSceneSessionRoleApplication`. The existing phone
-`WindowGroup` in `clients/ios/CastDock/CastDockApp.swift` remains SwiftUI-managed.
-The application delegate in `clients/ios/CastDock/CarPlaySceneDelegate.swift`
+`WindowGroup` in `clients/apple/ios/CastDock/CastDockApp.swift` remains SwiftUI-managed.
+The application delegate in `clients/apple/ios/CastDock/CarPlaySceneDelegate.swift`
 provides the shared model but does not override scene configuration at all.
 
 Removing the override resolved the startup crash. The final simulator run passed

@@ -36,9 +36,9 @@ That save assigned the old position and incomplete flag a new client timestamp.
 
 ## Solution
 
-In `clients/ios/CastDock/AppModel.swift`, refresh on entry to active and only
+In `clients/apple/CastDockKit/Sources/CastDockKit/AppModel.swift`, refresh on entry to active and only
 consider a lifecycle save when leaving active. In
-`clients/ios/CastDock/PlayerController.swift`, make ordinary synchronization
+`clients/apple/CastDockKit/Sources/CastDockKit/PlayerController.swift`, make ordinary synchronization
 conditional on unsaved playback changes:
 
 ```swift
@@ -82,5 +82,5 @@ even when it precedes the interruption notification.
 
 ## Related Issues
 
-- Regression coverage: `clients/ios/CastDockTests/CastDockTests.swift`.
-- Physical-device handoff checks: `clients/ios/CastDock/README.md`.
+- Regression coverage: `clients/apple/CastDockKit/Tests/CastDockKitTests/CastDockKitTests.swift`.
+- Physical-device handoff checks: `clients/apple/ios/CastDock/README.md`.
