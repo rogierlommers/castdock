@@ -70,5 +70,5 @@ to require exact same-origin evidence.
 
 - `internal/server/server.go`
 - `internal/server/server_test.go`
-- `clients/ios/CastDock/APIClient.swift`
+- `clients/apple/CastDockKit/Sources/CastDockKit/APIClient.swift`
 - `api/openapi.yaml`

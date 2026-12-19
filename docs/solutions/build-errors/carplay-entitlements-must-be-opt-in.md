@@ -41,10 +41,10 @@ The pending branch separates signing without creating a second app target:
 - Both variants retain the same code, bundle identifier, and server contracts.
   CarPlay approval is required only when selecting the opt-in signing variant.
 
-Configuration lives in `clients/ios/CastDock.xcodeproj/project.pbxproj`; the opt-in
+Configuration lives in `clients/apple/ios/CastDock.xcodeproj/project.pbxproj`; the opt-in
 scheme is at
-`clients/ios/CastDock.xcodeproj/xcshareddata/xcschemes/CastDock CarPlay.xcscheme`.
-`clients/ios/scripts/check-signing.py` validates scheme action mappings and the
+`clients/apple/ios/CastDock.xcodeproj/xcshareddata/xcschemes/CastDock CarPlay.xcscheme`.
+`clients/apple/ios/scripts/check-signing.py` validates scheme action mappings and the
 resolved signing settings for all four device configurations without provisioning
 or installing an app.
 

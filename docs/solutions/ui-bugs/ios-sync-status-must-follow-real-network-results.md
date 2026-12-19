@@ -24,9 +24,9 @@ timestamps, so an otherwise unnecessary write can overwrite newer web state.
 ## Guidance
 
 - Observe existing network results rather than scheduling additional writes.
-  In `clients/ios/CastDock/PlayerController.swift`, the completion callback runs
+  In `clients/apple/CastDockKit/Sources/CastDockKit/PlayerController.swift`, the completion callback runs
   after a playback response or error, not at entry to `sync()`.
-- In `clients/ios/CastDock/AppModel.swift`, publish refresh success only after
+- In `clients/apple/CastDockKit/Sources/CastDockKit/AppModel.swift`, publish refresh success only after
   Home loading and any required paused-episode reconciliation finish. A Home
   response followed by a failed episode read is not a successful full refresh.
 - Tie status callbacks to the current API client. An old connection's result

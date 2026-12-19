@@ -20,6 +20,7 @@
 - **Search** across podcast names, episode titles, and show notes, archived episodes included.
 - **OPML import and export**, with background fetching and a progress bar for large imports.
 - **Native iOS app** with offline downloads for Up Next, lock-screen controls, and CarPlay.
+- **Native Mac app** with a sidebar, a Playback menu with keyboard shortcuts, and media-key control.
 - **Small and private.** One container, one SQLite file, no media storage, optional login, and a self-hosted OpenAPI/Swagger contract.
 
 | Full player with chapters | Library | Phone |
@@ -84,9 +85,13 @@ The read-only **System** page shows runtime and build information, **Statistics*
 
 ## Native iOS client
 
-The first native SwiftUI client lives in [`clients/ios`](clients/ios). It connects to the same JSON API as the web player and mirrors its **Listen**, **Library**, **Play History**, **Discover**, and **System** areas in a bottom tab bar, with a mini player outside Listen. It supports Inbox, Up Next, lifecycle actions, subscription pages, library search, a Library **Status** segment with the same per-feed refresh health, filters and search as the web Feed status page, a Library **Statistics** segment with the library counts and trivia, OPML import/export, play-time-left estimates, feed playback speed, ±15-second seeking, chapter navigation, five-second playback synchronization, background audio and lock-screen controls. It caches active episode artwork and automatically downloads Up Next audio for offline playback over any available network. Cached files have no application-level size cap, are listed with their sizes under **System**, and are deleted when their episode is archived or its podcast is unsubscribed. Completed episodes are removed from the visible Up Next list as soon as the server accepts the completion update. Open `clients/ios/CastDock.xcodeproj` in Xcode; setup and scope details are in the [iOS README](clients/ios/CastDock/README.md).
+The first native SwiftUI client lives in [`clients/apple/ios`](clients/apple/ios). It connects to the same JSON API as the web player and mirrors its **Listen**, **Library**, **Play History**, **Discover**, and **System** areas in a bottom tab bar, with a mini player outside Listen. It supports Inbox, Up Next, lifecycle actions, subscription pages, library search, a Library **Status** segment with the same per-feed refresh health, filters and search as the web Feed status page, a Library **Statistics** segment with the library counts and trivia, OPML import/export, play-time-left estimates, feed playback speed, ±15-second seeking, chapter navigation, five-second playback synchronization, background audio and lock-screen controls. It caches active episode artwork and automatically downloads Up Next audio for offline playback over any available network. Cached files have no application-level size cap, are listed with their sizes under **System**, and are deleted when their episode is archived or its podcast is unsubscribed. Completed episodes are removed from the visible Up Next list as soon as the server accepts the completion update. Open `clients/apple/ios/CastDock.xcodeproj` in Xcode; setup and scope details are in the [iOS README](clients/apple/ios/CastDock/README.md).
 
-The iOS client also includes a CarPlay audio interface with Up Next and Inbox browsing, episode selection, and the system Now Playing controls. It shares the iPhone's player and server-backed state. The default **CastDock** scheme supports ordinary iPhone signing without CarPlay entitlements; the opt-in **CastDock CarPlay** scheme requires Apple's audio-app entitlement approval and a matching manually selected provisioning profile. See the [CarPlay setup and validation instructions](clients/ios/CastDock/README.md#carplay).
+The iOS client also includes a CarPlay audio interface with Up Next and Inbox browsing, episode selection, and the system Now Playing controls. It shares the iPhone's player and server-backed state. The default **CastDock** scheme supports ordinary iPhone signing without CarPlay entitlements; the opt-in **CastDock CarPlay** scheme requires Apple's audio-app entitlement approval and a matching manually selected provisioning profile. See the [CarPlay setup and validation instructions](clients/apple/ios/CastDock/README.md#carplay).
+
+## Native macOS client
+
+A native SwiftUI Mac app lives in [`clients/apple/macos`](clients/apple/macos). It is built from the same Swift package as the iOS app ([`clients/apple/CastDockKit`](clients/apple/CastDockKit)), so it has the same **Listen**, **Library**, **Play History**, **Discover**, and **System** areas and the same playback, queue, and synchronization behavior, shown in a sidebar instead of a tab bar. A **Playback** menu adds keyboard shortcuts, the keyboard's media keys and the system Now Playing control work, and **Settings** (⌘,) shows the connected server. It identifies itself to the server as `macos`. See the [Mac app's README](clients/apple/macos/README.md).
 
 
 ## Run locally
@@ -202,7 +207,7 @@ Configure these GitHub repository secrets before the first publishing run:
 | `migrations/` | Embedded, ordered SQLite migrations |
 | `deploy/compose/` | Container image and Compose deployment |
 | `.github/` | CI, Docker Hub publishing, and Dependabot configuration |
-| `clients/` | Web, iOS, Android, and Linux/macOS clients that consume the HTTP API |
+| `clients/` | Web, iOS, macOS, Android, and command-line clients that consume the HTTP API |
 
 ## Contributing
 

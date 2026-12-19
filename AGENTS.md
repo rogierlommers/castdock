@@ -2,7 +2,7 @@
 
 ## Current State
 
-- The Go service, React web client, and native SwiftUI iOS MVP are runnable. Android and Linux/macOS CLI clients remain scaffolds under `clients/`.
+- The Go service, React web client, native SwiftUI iOS MVP, and native SwiftUI macOS app are runnable. Android and Linux/macOS CLI clients remain scaffolds under `clients/`.
 - The initial product is a single-user, self-hosted podcast library: it ingests external RSS feeds, tracks playback, serves an embedded React SPA, and exposes contracts for native and CLI clients.
 - The deployment baseline is one Go service with SQLite under Docker Compose. Treat changes to those choices as architecture decisions, not incidental implementation details.
 - `docs/solutions/` contains lessons from previous fixes, organized by category with YAML frontmatter (`module`, `tags`, `problem_type`). These are relevant when implementing or debugging related behavior.
@@ -19,8 +19,10 @@
 - Focused package/test: `go test ./internal/syndication` or `go test ./internal/syndication -run '^TestName$'`
 - Run locally with `.env`: `./run.sh`; run directly after exporting the environment with `go run ./cmd/castdock`
 - Validate Compose: `docker compose --env-file .env -f deploy/compose/compose.yaml config`
-- Build iOS: `xcodebuild -project clients/ios/CastDock.xcodeproj -scheme CastDock -sdk iphonesimulator -destination 'platform=iOS Simulator,name=iPhone 18 Pro' build`
-- Test iOS: `xcodebuild -project clients/ios/CastDock.xcodeproj -scheme CastDock -destination 'platform=iOS Simulator,name=iPhone 18 Pro' test`
+- Build iOS: `xcodebuild -project clients/apple/ios/CastDock.xcodeproj -scheme CastDock -sdk iphonesimulator -destination 'platform=iOS Simulator,name=iPhone 18 Pro' build`
+- Test iOS: `xcodebuild -project clients/apple/ios/CastDock.xcodeproj -scheme CastDock -destination 'platform=iOS Simulator,name=iPhone 18 Pro' test` (CarPlay and the app's scene setup only; shared code is tested through CastDockKit)
+- Test the shared Apple code: `swift test --package-path clients/apple/CastDockKit` (macOS); on iOS, `(cd clients/apple/CastDockKit && xcodebuild -scheme CastDockKit -destination 'platform=iOS Simulator,name=iPhone 18 Pro' test)`
+- Build macOS: `xcodebuild -project clients/apple/macos/CastDock.xcodeproj -scheme CastDock -destination 'platform=macOS' build`
 - Keep this order for final verification: web install, API freshness, web check, web tests, browser tests, web build, format, vet, tests, race tests, then Compose validation when Docker is available.
 
 ## Boundaries
@@ -34,7 +36,9 @@
 - `clients/web/` owns the React/TypeScript web client. It consumes only HTTP API contracts and builds to ignored `web/dist`.
 - `web/` is the Go embed boundary for the completed production bundle. Production remains one Go binary and has no Node runtime or separate frontend service.
 - Everything under `clients/` communicates through the service API. Clients must not depend on the SQLite schema or duplicate server-owned feed, playback, inbox, archive, or queue rules.
-- The iOS app stores server URL and optional credentials only in Keychain, uses opaque API session cookies, and sends `X-CastDock-Client: ios` on native writes that lack browser Origin metadata.
+- `clients/apple/CastDockKit/` is the Swift package both Apple apps are built from: API client, models, `AppModel`, player, media cache, and the screens. It must compile for iOS and macOS; UIKit/AppKit differences go through `Platform.swift` rather than `#if os(...)` in the views. Only what the app targets use is `public`; tests reach the rest with `@testable import`.
+- `clients/apple/ios/` holds only what is iPhone-specific (app entry, tab bar, CarPlay) and `clients/apple/macos/` only what is Mac-specific (window, sidebar, Playback menu, Settings). Neither app copies or directly compiles the other's sources.
+- The Apple apps store server URL and optional credentials only in Keychain, use opaque API session cookies, and send `X-CastDock-Client: ios` or `macos` on native writes that lack browser Origin metadata.
 - `migrations/` is the ordered history of persistent-schema changes. Never edit an applied migration; add a new one.
 - Runtime configuration is environment-only. Add new settings to `internal/config`, `.env.example`, `README.md`, and Compose together; do not introduce runtime config files or CLI flags.
 - `api/openapi.yaml` is the published HTTP contract. Update it with every documented route, request, response, or compatibility change; `/swagger/` must remain self-hosted.

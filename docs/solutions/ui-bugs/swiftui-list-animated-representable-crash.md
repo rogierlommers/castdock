@@ -58,4 +58,4 @@ animation transaction.
 
 ## Related Issues
 
-- `clients/ios/CastDock/HomeView.swift`
+- `clients/apple/CastDockKit/Sources/CastDockKit/HomeView.swift`
