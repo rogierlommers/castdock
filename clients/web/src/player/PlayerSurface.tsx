@@ -2,6 +2,7 @@ import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 
 import { formatDuration, formatPlayTimeLeft } from "../lib/formatters";
+import { ArtworkViewer } from "../components/ArtworkViewer";
 import { ActionButton } from "../components/EpisodeRow";
 import { ShowNotes } from "../components/ShowNotes";
 import { PLAYBACK_RATES } from "./playbackRates";
@@ -43,8 +44,6 @@ function ExpandedPlayer() {
   const { closeExpanded, miniPlayerRef } = player;
   const dialogRef = useRef<HTMLDivElement>(null);
   const [artworkOpen, setArtworkOpen] = useState(false);
-  const artworkOpenRef = useRef(false);
-  const artworkButtonRef = useRef<HTMLButtonElement>(null);
   const episode = player.episode;
   const chaptersQuery = useEpisodeChapters(episode?.id);
   const navigate = useNavigate();
@@ -55,12 +54,6 @@ function ExpandedPlayer() {
     const focusables = () => Array.from(dialog?.querySelectorAll<HTMLElement>('button, select, a[href], input:not([disabled])') ?? []);
     focusables()[0]?.focus();
     const keydown = (event: KeyboardEvent) => {
-      if (artworkOpenRef.current) {
-        // The artwork viewer has one control and closes on Escape, returning to the full player.
-        if (event.key === "Escape") { event.preventDefault(); artworkOpenRef.current = false; setArtworkOpen(false); queueMicrotask(() => artworkButtonRef.current?.focus()); }
-        else if (event.key === "Tab") event.preventDefault();
-        return;
-      }
       if (event.key === "Escape") { event.preventDefault(); closeExpanded(); return; }
       if (event.key !== "Tab") return;
       const items = focusables();
@@ -72,10 +65,8 @@ function ExpandedPlayer() {
     document.addEventListener("keydown", keydown);
     return () => { document.removeEventListener("keydown", keydown); queueMicrotask(() => miniPlayerRef.current?.focus()); };
   }, [closeExpanded, miniPlayerRef]);
-  useEffect(() => { setArtworkOpen(false); artworkOpenRef.current = false; setPanel(undefined); }, [episode?.id]);
+  useEffect(() => { setArtworkOpen(false); setPanel(undefined); }, [episode?.id]);
   if (!episode) return null;
-  const openArtwork = () => { artworkOpenRef.current = true; setArtworkOpen(true); };
-  const closeArtwork = () => { artworkOpenRef.current = false; setArtworkOpen(false); queueMicrotask(() => artworkButtonRef.current?.focus()); };
   const timeLeft = formatPlayTimeLeft(player.duration, player.currentTime, player.playbackRate);
   const chapters = listedChapters(chaptersQuery.data);
   const currentIndex = currentChapterIndex(chapters, player.currentTime);
@@ -98,7 +89,7 @@ function ExpandedPlayer() {
           <button aria-label="Close full player" autoFocus className="player-close" onClick={player.closeExpanded} type="button"><PlayerIcon name="close" /></button>
         </header>
         {episode.imageUrl
-          ? <button aria-haspopup="dialog" aria-label="Show artwork full screen" className="player-artwork-button" onClick={openArtwork} ref={artworkButtonRef} type="button"><img alt="" className="player-artwork" src={episode.imageUrl} /></button>
+          ? <button aria-haspopup="dialog" aria-label="Show artwork full screen" className="player-artwork-button" onClick={() => setArtworkOpen(true)} type="button"><img alt="" className="player-artwork" src={episode.imageUrl} /></button>
           : <div aria-hidden="true" className="player-artwork artwork-placeholder">⌁</div>}
         <div className="player-titles">
           <h2>{episode.title}</h2>
@@ -135,7 +126,7 @@ function ExpandedPlayer() {
         {(player.error || player.rateError) && <p className="form-error" role="alert">{player.rateError || player.error}</p>}
         {panel === "notes" && <section aria-label="Show notes" className="player-panel"><ShowNotes fallback={episode.description} html={episode.descriptionHtml} /></section>}
         {panel === "chapters" && chapters.length > 0 && <ChapterList chapters={chapters} currentIndex={currentIndex} onSelect={player.seekTo} />}
-        {artworkOpen && episode.imageUrl && <ArtworkViewer onClose={closeArtwork} src={episode.imageUrl} title={episode.title} />}
+        {artworkOpen && episode.imageUrl && <ArtworkViewer onClose={() => setArtworkOpen(false)} src={episode.imageUrl} title={episode.title} />}
       </div>
     </div>
   );
@@ -163,18 +154,6 @@ function PlayerIcon({ name }: { name: PlayerIconName }) {
     <svg aria-hidden="true" className="player-icon" fill={filled ? "currentColor" : "none"} focusable="false" stroke={filled ? "none" : "currentColor"} strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" viewBox="0 0 24 24">
       <path d={paths[name]} />
     </svg>
-  );
-}
-
-function ArtworkViewer({ onClose, src, title }: { onClose: () => void; src: string; title: string }) {
-  const closeRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => { closeRef.current?.focus(); }, []);
-  // Any click closes it, like tapping a photo viewer; the close button is there for keyboard and screen-reader users.
-  return (
-    <div aria-label={`Artwork for ${title}`} aria-modal="true" className="artwork-viewer" onClick={onClose} role="dialog">
-      <img alt={`Artwork for ${title}`} src={src} />
-      <button aria-label="Close artwork" className="control icon-control artwork-viewer-close" ref={closeRef} type="button">×</button>
-    </div>
   );
 }
 

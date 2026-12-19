@@ -307,7 +307,7 @@ private struct ActionBarLabel<Icon: View>: View {
 }
 
 /// The episode artwork as large as the screen allows; a tap anywhere or the close button dismisses it.
-private struct ArtworkViewer: View {
+struct ArtworkViewer: View {
     let url: URL?
     let title: String
     @Environment(\.dismiss) private var dismiss
