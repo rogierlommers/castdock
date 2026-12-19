@@ -688,16 +688,17 @@ describe("PlayerProvider", () => {
     await user.selectOptions(speed, "2");
     expect(await screen.findByLabelText("rate")).toHaveTextContent("2");
 
-    // Notes toggles the show notes inline.
+    // Notes opens the show notes in an overlay above the full player; Escape closes only the overlay.
     const notes = within(bar).getByRole("button", { name: "Show notes" });
     expect(notes).toHaveTextContent("Notes");
-    expect(notes).toHaveAttribute("aria-expanded", "false");
+    expect(notes).toHaveAttribute("aria-haspopup", "dialog");
     await user.click(notes);
-    expect(notes).toHaveAccessibleName("Hide show notes");
-    expect(notes).toHaveAttribute("aria-expanded", "true");
-    expect(within(screen.getByRole("region", { name: "Show notes" })).getByText("Notes")).toBeInTheDocument();
-    await user.click(notes);
-    expect(screen.queryByRole("region", { name: "Show notes" })).not.toBeInTheDocument();
+    const notesDialog = screen.getByRole("dialog", { name: /^Show notes for / });
+    expect(within(notesDialog).getByText("Notes")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: /^Show notes for / })).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: /^Now playing / })).toBeInTheDocument();
+    await waitFor(() => expect(notes).toHaveFocus());
 
     // Podcast closes the full player and opens the feed page; playback keeps going in the mini player.
     const podcast = within(bar).getByRole("button", { name: "All episodes of Syntax" });
