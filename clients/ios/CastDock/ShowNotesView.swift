@@ -10,13 +10,19 @@ struct ShowNotesSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var share: ShowNotesShareItem?
+    @State private var showsArtwork = false
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack(alignment: .top, spacing: 12) {
-                        ArtworkView(url: artworkURL, size: 64)
+                        Button { showsArtwork = true } label: {
+                            ArtworkView(url: artworkURL, size: 64)
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(artworkURL == nil)
+                        .accessibilityLabel("Show artwork full screen")
                         VStack(alignment: .leading, spacing: 4) {
                             Text(episode.title)
                                 .font(.headline)
@@ -63,6 +69,9 @@ struct ShowNotesSheet: View {
                 ActivityView(items: [item])
                     .presentationDetents([.medium, .large])
                     .ignoresSafeArea()
+            }
+            .fullScreenCover(isPresented: $showsArtwork) {
+                ArtworkViewer(url: artworkURL, title: episode.title)
             }
         }
         .presentationDetents([.medium, .large])
