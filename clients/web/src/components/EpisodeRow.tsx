@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 
 import { ActionIcon, type ActionIconName } from "./ActionIcon";
+import { ArtworkViewer } from "./ArtworkViewer";
 
 import type { Episode } from "../player/PlayerProvider";
 import { formatDate, formatPlayTimeLeft } from "../lib/formatters";
@@ -46,6 +47,7 @@ export function EpisodeRow({
 }) {
   const [expanded, setExpanded] = useState(false);
   const [notesVisible, setNotesVisible] = useState(false);
+  const [artworkOpen, setArtworkOpen] = useState(false);
   const timeLeft = formatPlayTimeLeft(episode.durationSeconds, episode.positionSeconds, episode.playbackSpeed);
   const progress = episode.durationSeconds > 0 ? Math.min(100, episode.positionSeconds / episode.durationSeconds * 100) : 0;
   return (
@@ -85,7 +87,14 @@ export function EpisodeRow({
               onAction: () => setNotesVisible((value) => !value),
             }} />
           </div>
+          {/* Like the iOS show notes sheet, the notes start with artwork that opens full screen. */}
+          {notesVisible && episode.imageUrl && (
+            <button aria-haspopup="dialog" aria-label="Show artwork full screen" className="episode-notes-artwork" onClick={() => setArtworkOpen(true)} type="button">
+              <img alt="" src={episode.imageUrl} />
+            </button>
+          )}
           {notesVisible && <ShowNotes fallback={episode.description} html={episode.descriptionHtml} />}
+          {artworkOpen && episode.imageUrl && <ArtworkViewer onClose={() => setArtworkOpen(false)} src={episode.imageUrl} title={episode.title} />}
         </div>
       )}
     </article>
