@@ -4,7 +4,7 @@ import { useNavigate } from "react-router";
 import { formatDuration, formatPlayTimeLeft } from "../lib/formatters";
 import { ArtworkViewer } from "../components/ArtworkViewer";
 import { ActionButton } from "../components/EpisodeRow";
-import { ShowNotes } from "../components/ShowNotes";
+import { ShowNotesDialog } from "../components/ShowNotesDialog";
 import { PLAYBACK_RATES } from "./playbackRates";
 import {
   type Chapter,
@@ -47,7 +47,8 @@ function ExpandedPlayer() {
   const episode = player.episode;
   const chaptersQuery = useEpisodeChapters(episode?.id);
   const navigate = useNavigate();
-  const [panel, setPanel] = useState<"notes" | "chapters">();
+  const [chaptersOpen, setChaptersOpen] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(false);
   const [markingPlayed, setMarkingPlayed] = useState(false);
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -65,7 +66,7 @@ function ExpandedPlayer() {
     document.addEventListener("keydown", keydown);
     return () => { document.removeEventListener("keydown", keydown); queueMicrotask(() => miniPlayerRef.current?.focus()); };
   }, [closeExpanded, miniPlayerRef]);
-  useEffect(() => { setArtworkOpen(false); setPanel(undefined); }, [episode?.id]);
+  useEffect(() => { setArtworkOpen(false); setChaptersOpen(false); setNotesOpen(false); }, [episode?.id]);
   if (!episode) return null;
   const timeLeft = formatPlayTimeLeft(player.duration, player.currentTime, player.playbackRate);
   const chapters = listedChapters(chaptersQuery.data);
@@ -75,7 +76,6 @@ function ExpandedPlayer() {
   const progressMax = Math.max(player.duration, 1);
   const progressValue = Math.min(player.currentTime, progressMax);
   const progressStyle = { "--progress": `${(progressValue / progressMax) * 100}%` } as CSSProperties;
-  const togglePanel = (name: "notes" | "chapters") => setPanel((open) => open === name ? undefined : name);
   const openPodcast = () => { closeExpanded(); void navigate(`/library/feeds/${episode.feedId}`); };
   const markPlayed = async () => {
     setMarkingPlayed(true);
@@ -118,15 +118,15 @@ function ExpandedPlayer() {
             <span aria-hidden="true">Speed</span>
             <select aria-label="Playback speed" value={player.playbackRate} onChange={(event) => void player.setPlaybackRate(Number(event.target.value))}>{PLAYBACK_RATES.map((rate) => <option key={rate} value={rate}>{formatRate(rate)}</option>)}</select>
           </label>
-          <ActionButton action={{ label: panel === "notes" ? "Hide show notes" : "Show notes", shortLabel: "Notes", icon: "notes", expanded: panel === "notes", onAction: () => togglePanel("notes") }} />
-          {chapters.length > 0 && <ActionButton action={{ label: `Chapters, ${chapters.length}`, shortLabel: "Chapters", icon: "chapters", expanded: panel === "chapters", onAction: () => togglePanel("chapters") }} />}
+          <ActionButton action={{ label: "Show notes", shortLabel: "Notes", icon: "notes", opensDialog: true, onAction: () => setNotesOpen(true) }} />
+          {chapters.length > 0 && <ActionButton action={{ label: `Chapters, ${chapters.length}`, shortLabel: "Chapters", icon: "chapters", expanded: chaptersOpen, onAction: () => setChaptersOpen((open) => !open) }} />}
           <ActionButton action={{ label: `All episodes of ${episode.podcastTitle}`, shortLabel: "Podcast", icon: "podcast", onAction: openPodcast }} />
           <ActionButton action={{ label: "Mark as played", shortLabel: "Played", icon: "played", disabled: markingPlayed, onAction: () => void markPlayed() }} />
         </div>
         {(player.error || player.rateError) && <p className="form-error" role="alert">{player.rateError || player.error}</p>}
-        {panel === "notes" && <section aria-label="Show notes" className="player-panel"><ShowNotes fallback={episode.description} html={episode.descriptionHtml} /></section>}
-        {panel === "chapters" && chapters.length > 0 && <ChapterList chapters={chapters} currentIndex={currentIndex} onSelect={player.seekTo} />}
+        {chaptersOpen && chapters.length > 0 && <ChapterList chapters={chapters} currentIndex={currentIndex} onSelect={player.seekTo} />}
         {artworkOpen && episode.imageUrl && <ArtworkViewer onClose={() => setArtworkOpen(false)} src={episode.imageUrl} title={episode.title} />}
+        {notesOpen && <ShowNotesDialog episode={episode} onClose={() => setNotesOpen(false)} />}
       </div>
     </div>
   );

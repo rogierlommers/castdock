@@ -1,11 +1,10 @@
 import { useState, type ReactNode } from "react";
 
 import { ActionIcon, type ActionIconName } from "./ActionIcon";
-import { ArtworkViewer } from "./ArtworkViewer";
 
 import type { Episode } from "../player/PlayerProvider";
 import { formatDate, formatPlayTimeLeft } from "../lib/formatters";
-import { ShowNotes } from "./ShowNotes";
+import { ShowNotesDialog } from "./ShowNotesDialog";
 
 export interface EpisodeAction {
   /** The accessible name; it must contain the visible shortLabel. */
@@ -19,6 +18,8 @@ export interface EpisodeAction {
   prominent?: boolean;
   /** For a tile that shows or hides a section: whether that section is open. */
   expanded?: boolean;
+  /** For a tile that opens a dialog, such as the show notes overlay. */
+  opensDialog?: boolean;
 }
 
 export function EpisodeRow({
@@ -46,8 +47,7 @@ export function EpisodeRow({
   showReleaseDate?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const [notesVisible, setNotesVisible] = useState(false);
-  const [artworkOpen, setArtworkOpen] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(false);
   const timeLeft = formatPlayTimeLeft(episode.durationSeconds, episode.positionSeconds, episode.playbackSpeed);
   const progress = episode.durationSeconds > 0 ? Math.min(100, episode.positionSeconds / episode.durationSeconds * 100) : 0;
   return (
@@ -58,7 +58,7 @@ export function EpisodeRow({
         aria-expanded={expanded}
         aria-label={`${episode.title}, ${expanded ? "hide" : "show"} actions`}
         className="episode-summary"
-        onClick={() => { setExpanded((value) => !value); if (expanded) setNotesVisible(false); }}
+        onClick={() => setExpanded((value) => !value)}
         type="button"
       >
         {episode.imageUrl
@@ -80,21 +80,9 @@ export function EpisodeRow({
         <div className="episode-details">
           <div className="episode-actions" role="group" aria-label={`Actions for ${episode.title}`}>
             {[...actions.slice(0, 1), ...(movement ?? []), ...actions.slice(1)].map((action) => <ActionButton action={action} key={action.label} />)}
-            <ActionButton action={{
-              label: notesVisible ? "Hide show notes" : "Show notes",
-              shortLabel: "Notes",
-              icon: "notes",
-              onAction: () => setNotesVisible((value) => !value),
-            }} />
+            <ActionButton action={{ label: "Show notes", shortLabel: "Notes", icon: "notes", opensDialog: true, onAction: () => setNotesOpen(true) }} />
           </div>
-          {/* Like the iOS show notes sheet, the notes start with artwork that opens full screen. */}
-          {notesVisible && episode.imageUrl && (
-            <button aria-haspopup="dialog" aria-label="Show artwork full screen" className="episode-notes-artwork" onClick={() => setArtworkOpen(true)} type="button">
-              <img alt="" src={episode.imageUrl} />
-            </button>
-          )}
-          {notesVisible && <ShowNotes fallback={episode.description} html={episode.descriptionHtml} />}
-          {artworkOpen && episode.imageUrl && <ArtworkViewer onClose={() => setArtworkOpen(false)} src={episode.imageUrl} title={episode.title} />}
+          {notesOpen && <ShowNotesDialog episode={episode} onClose={() => setNotesOpen(false)} />}
         </div>
       )}
     </article>
@@ -107,6 +95,7 @@ export function ActionButton({ action }: { action: EpisodeAction }) {
   return (
     <button
       aria-expanded={action.expanded}
+      aria-haspopup={action.opensDialog ? "dialog" : undefined}
       aria-label={caption === action.label ? undefined : action.label}
       className={`episode-action${action.prominent ? " prominent" : ""}`}
       disabled={action.disabled}

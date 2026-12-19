@@ -300,8 +300,10 @@ describe("ListenPage", () => {
     expect(buttons[0]).toHaveAccessibleName("Play now");
     expect(buttons[0]).toHaveClass("prominent");
     expect(within(group).getByRole("button", { name: "Mark as played" })).toHaveAttribute("title", "Mark as played");
-    await user.click(within(group).getByRole("button", { name: "Show notes" }));
-    expect(within(group).getByRole("button", { name: "Hide show notes" })).toHaveTextContent("Notes");
+    const notes = within(group).getByRole("button", { name: "Show notes" });
+    expect(notes).toHaveTextContent("Notes");
+    await user.click(notes);
+    expect(screen.getByRole("dialog", { name: /^Show notes for / })).toBeInTheDocument();
   });
 
   it("leaves out queue moves when Up Next holds a single episode", async () => {
