@@ -42,11 +42,53 @@ describe("EpisodeRow", () => {
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: /^Artwork for/ })).not.toBeInTheDocument();
     await waitFor(() => expect(artworkButton).toHaveFocus());
+    // Escape closed only the artwork; the show notes overlay stays open behind it.
+    expect(screen.getByRole("dialog", { name: "Show notes for Row episode" })).toBeInTheDocument();
     expect(screen.getByText("Safe notes")).toBeInTheDocument();
 
     await user.click(artworkButton);
     await user.click(screen.getByRole("img", { name: "Artwork for Row episode" }));
     expect(screen.queryByRole("dialog", { name: /^Artwork for/ })).not.toBeInTheDocument();
+  });
+
+  it("opens the show notes in an overlay that traps focus and closes with Escape, the close button or the backdrop", async () => {
+    const withLink = { ...episode("https://media.example/art.jpg"), descriptionHtml: '<p>Safe notes <a href="https://example.com/more">More</a></p>' } as Episode;
+    render(<EpisodeRow actions={[]} episode={withLink} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Row episode, show actions" }));
+    const notes = screen.getByRole("button", { name: "Show notes" });
+    expect(notes).toHaveAttribute("aria-haspopup", "dialog");
+    expect(notes).not.toHaveAttribute("aria-expanded");
+    await user.click(notes);
+
+    const dialog = screen.getByRole("dialog", { name: "Show notes for Row episode" });
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(within(dialog).getByRole("heading", { name: "Row episode" })).toBeInTheDocument();
+    expect(within(dialog).getByText("Row Show")).toBeInTheDocument();
+    const close = within(dialog).getByRole("button", { name: "Close show notes" });
+    expect(close).toHaveFocus();
+    // Tab moves through the artwork, close button and the notes' links, and wraps inside the overlay.
+    const link = within(dialog).getByRole("link", { name: "More" });
+    await user.tab();
+    expect(link).toHaveFocus();
+    await user.tab();
+    expect(within(dialog).getByRole("button", { name: "Show artwork full screen" })).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(link).toHaveFocus();
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await waitFor(() => expect(notes).toHaveFocus());
+
+    await user.click(notes);
+    await user.click(screen.getByText("Safe notes"));
+    expect(screen.getByRole("dialog", { name: "Show notes for Row episode" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Close show notes" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    await user.click(notes);
+    await user.click(document.querySelector(".notes-backdrop")!);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("shows no artwork button in the show notes when the episode has no artwork", async () => {
