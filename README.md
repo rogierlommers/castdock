@@ -59,6 +59,8 @@ services:
 
 All settings are listed under [Configuration](#configuration). See [`deploy/compose/README.md`](deploy/compose/README.md) for exposure, backup, and restore guidance.
 
+The image has a health check: every 30 seconds Docker requests `/healthz` inside the container, and `docker ps` shows the container as `healthy` while the service and its database answer. It needs no configuration and follows the port in `CASTDOCK_LISTEN_ADDR`.
+
 CastDock gzips its own responses (the API and the web client's files) for clients that accept it, so a reverse proxy in front of it does not need to compress them. There is no setting for this.
 
 > [!WARNING]
