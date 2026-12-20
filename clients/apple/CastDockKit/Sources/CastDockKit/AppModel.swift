@@ -6,6 +6,9 @@ public final class AppModel: ObservableObject {
     @Published public internal(set) var configuration: ServerConfiguration?
     @Published public internal(set) var inbox: [Episode] = []
     @Published public internal(set) var upNext: [Episode] = []
+    /// Whether a home answer has been applied since connecting. Until then Inbox and Up Next are
+    /// unknown rather than empty, and Listen shows its first-load state instead of them.
+    @Published private(set) var hasLoadedHome = false
     @Published public internal(set) var isLoading = false
     @Published public internal(set) var errorMessage: String?
     @Published public private(set) var lastSyncAt: Date?
@@ -375,6 +378,7 @@ public final class AppModel: ObservableObject {
         inbox = []
         upNext = []
         completeUpNext = []
+        hasLoadedHome = false
         cachedArtworkURLs = [:]
         cachedAudioURLs = [:]
         cachedFiles = []
@@ -400,6 +404,8 @@ public final class AppModel: ObservableObject {
         inbox = home.inbox
         completeUpNext = home.upNext
         upNext = home.upNext.filter { $0.id != player.episode?.id }
+        // In the same update as the lists: Listen creates its list of episodes when this turns true.
+        hasLoadedHome = true
         synchronizeMediaCache(for: home)
     }
 
