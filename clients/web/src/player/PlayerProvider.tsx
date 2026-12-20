@@ -11,7 +11,7 @@ import {
 } from "react";
 
 import { coordinateAuthoritativeRefresh } from "../api/authoritativeRefresh";
-import { apiRequest, type APIPath } from "../api/client";
+import { APIClientError, apiRequest, type APIPath } from "../api/client";
 import type { components } from "../api/generated";
 import { registerAuthCleanup } from "../auth/AuthProvider";
 import { PLAYBACK_RATES } from "./playbackRates";
@@ -77,6 +77,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const mounted = useRef(true);
   const confirmedRate = useRef(1);
   const suppressSync = useRef(false);
+  // Set from the moment an episode's media is assigned until its metadata has loaded and the
+  // saved position has been applied. The element reports position 0 in between, which must
+  // not be shown or saved as the listener's progress.
+  const resumePending = useRef(false);
   const currentTimeRef = useRef(0);
   const durationRef = useRef(0);
   const playbackRateRef = useRef(1);
@@ -126,6 +130,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     preparedSwitchId.current = undefined;
     preparedSwitchGeneration.current = undefined;
     episodeRef.current = undefined;
+    resumePending.current = false;
     currentTimeRef.current = 0;
     durationRef.current = 0;
     setEpisode(undefined);
@@ -159,7 +164,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     signal?: AbortSignal,
   ): Promise<PlaybackResponse> => {
     const knownDuration = finiteOr(audio.duration, durationRef.current);
-    const currentPosition = finiteOr(audio.currentTime, currentTimeRef.current);
+    const currentPosition = resumePending.current
+      ? currentTimeRef.current
+      : finiteOr(audio.currentTime, currentTimeRef.current);
     const position = completed ? Math.max(knownDuration, currentPosition) : currentPosition;
     const clientUpdatedAtMs = Math.max(Date.now(), lastClientUpdatedAtMs.current + 1);
     lastClientUpdatedAtMs.current = clientUpdatedAtMs;
@@ -222,7 +229,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       !audio.ended &&
       audio.getAttribute("src") !== null
     ) {
-      await persistPlaybackRequest(outgoingEpisode, audio, false, false);
+      try {
+        await persistPlaybackRequest(outgoingEpisode, audio, false, false);
+      } catch (saveError) {
+        // The outgoing episode is gone (its subscription was removed elsewhere): there is no
+        // position left to save, and that must not block choosing another episode.
+        if (!(saveError instanceof APIClientError && saveError.status === 404)) throw saveError;
+      }
     }
     return generation === selectionGeneration.current;
   }, [persistPlaybackRequest]);
@@ -239,6 +252,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       }
       loadedEpisodeId.current = nextEpisode.id;
       episodeRef.current = nextEpisode;
+      resumePending.current = true;
       setEpisode(nextEpisode);
       setError("");
       setRateError("");
@@ -404,9 +418,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       durationRef.current = finiteOr(audio.duration, activeEpisode.durationSeconds);
       setCurrentTime(currentTimeRef.current);
       setDuration(durationRef.current);
+      resumePending.current = false;
     };
     const time = () => {
-      currentTimeRef.current = finiteOr(audio.currentTime, 0);
+      if (!resumePending.current) currentTimeRef.current = finiteOr(audio.currentTime, 0);
       durationRef.current = finiteOr(audio.duration, durationRef.current);
       setCurrentTime(currentTimeRef.current);
       setDuration(durationRef.current);

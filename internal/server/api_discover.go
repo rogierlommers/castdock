@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -164,6 +165,10 @@ func (s *Server) discoverLimit(w http.ResponseWriter, raw string) (int, bool) {
 
 func (s *Server) writeDiscoverError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
+	case errors.Is(err, context.Canceled):
+		// The client went away (the web aborts a search on every keystroke):
+		// there is nobody to answer and nothing to report as a failure.
+		return
 	case errors.Is(err, discovery.ErrInvalidQuery):
 		s.writeAPIError(w, http.StatusBadRequest, "invalid_query", discoverQueryMessage(err))
 	case errors.Is(err, discovery.ErrDisabled):

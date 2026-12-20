@@ -60,7 +60,8 @@ func getJSON(ctx context.Context, client *http.Client, request *http.Request, ta
 	response, err := client.Do(request)
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
-			return err
+			// Not the *url.Error: it holds the request URL, and so the search terms.
+			return context.Canceled
 		}
 		var netErr net.Error
 		if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {

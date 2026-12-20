@@ -1080,6 +1080,15 @@ export interface components {
                 "application/json": components["schemas"]["APIError"];
             };
         };
+        /** @description The request's Host header names a host this server does not answer to (error code host_not_allowed, status 421) */
+        HostNotAllowedAPIError: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["APIError"];
+            };
+        };
     };
     parameters: {
         /** @description Two-letter ISO 3166-1 country code. Honored when capabilities.countryFilter is true. */
@@ -1458,6 +1467,15 @@ export interface operations {
             /** @description Invalid credentials */
             401: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Too many login attempts from this address; retry after the number of seconds in Retry-After */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before the next attempt */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content?: never;
@@ -2027,7 +2045,7 @@ export interface operations {
                     "application/json": components["schemas"]["PlaybackUpdateResponse"];
                 };
             };
-            /** @description Invalid episode ID, timestamp, position, or request body */
+            /** @description Invalid timestamp, position, or request body */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2036,6 +2054,13 @@ export interface operations {
             };
             /** @description Cross-origin write rejected */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Episode not found, for example because its subscription was removed */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

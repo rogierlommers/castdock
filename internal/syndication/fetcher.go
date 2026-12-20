@@ -133,7 +133,7 @@ func (f *Fetcher) fetch(ctx context.Context, client *http.Client, feed podcast.F
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return FetchResult{}, fmt.Errorf("fetch feed: %w", err)
+		return FetchResult{}, fmt.Errorf("fetch feed: %w", withoutRequestURL(err))
 	}
 	defer resp.Body.Close()
 	result := FetchResult{ETag: resp.Header.Get("ETag"), LastModified: resp.Header.Get("Last-Modified")}

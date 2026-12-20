@@ -87,6 +87,20 @@ describe("AuthProvider", () => {
     expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
   });
 
+  it("tells the listener to wait when sign-in attempts are being limited", async () => {
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ authenticationEnabled: true, authenticated: false }))
+      .mockResolvedValueOnce(new Response("too many login attempts; try again later", { status: 429, headers: { "Retry-After": "6" } })));
+    renderAuth();
+    const user = userEvent.setup();
+
+    await user.type(await screen.findByLabelText("Username"), "listener");
+    await user.type(screen.getByLabelText("Password"), "top-secret");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Too many sign-in attempts");
+  });
+
   it("keeps invalid credentials only in controlled inputs and clears them after submission", async () => {
     const fetchMock = vi
       .fn()

@@ -169,7 +169,7 @@ public final class AppModel: ObservableObject {
         let latestEpisode = try await client.episode(id: episode.id)
         // A foreground request must not undo playback started or sought while it was in flight.
         guard apiClient === client, player.playbackRevision == playbackRevision else { return }
-        player.reconcileEpisode(latestEpisode)
+        await player.reconcileEpisode(latestEpisode)
     }
 
     @discardableResult

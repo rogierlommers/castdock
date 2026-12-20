@@ -419,7 +419,13 @@ func (s *Store) SaveParsedFeed(ctx context.Context, feedID int64, parsed podcast
 			return fmt.Errorf("read newest episode: %w", err)
 		}
 		if newest.Valid {
-			cutoff := parseTime(newest.String).Add(-backCatalogueGrace)
+			// A publisher's wrong or scheduled future date must not move the
+			// cutoff ahead of today, or every new episode would look like back catalogue.
+			newestStored := parseTime(newest.String)
+			if current := time.Now(); newestStored.After(current) {
+				newestStored = current
+			}
+			cutoff := newestStored.Add(-backCatalogueGrace)
 			backCatalogueBefore = &cutoff
 		}
 	}
@@ -892,6 +898,15 @@ func (s *Store) SavePlayback(ctx context.Context, state playback.State) (bool, e
 	defer tx.Rollback()
 	now := formatTime(time.Now())
 	clientTime := formatTime(state.ClientUpdatedAt)
+	// The episode can be gone: its feed was unsubscribed while a client was
+	// still playing it. Report that rather than a foreign-key failure.
+	var episodeExists int
+	if err := tx.QueryRowContext(ctx, "SELECT 1 FROM episodes WHERE id = ?", state.EpisodeID).Scan(&episodeExists); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, ErrNotFound
+		}
+		return false, fmt.Errorf("find playback episode: %w", err)
+	}
 	result, err := tx.ExecContext(ctx, `
 		INSERT INTO playback(
 			episode_id, position_seconds, duration_seconds, completed, playing,

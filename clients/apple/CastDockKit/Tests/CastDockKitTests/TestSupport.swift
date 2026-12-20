@@ -55,8 +55,32 @@ func makeClient() throws -> APIClient {
     return APIClient(configuration: configuration, session: URLSession(configuration: sessionConfiguration))
 }
 
-func episodeJSON(id: Int64 = 1, completed: Bool = false, position: Double = 12, speed: Double = 1.5) -> String {
-    #"{"id":\#(id),"feedId":2,"podcastTitle":"Show","title":"Episode","description":"","durationSeconds":60,"enclosureUrl":"https://example.com/episode.mp3","enclosureType":"audio/mpeg","state":"archived","positionSeconds":\#(position),"playedDuration":60,"completed":\#(completed),"playbackSpeed":\#(speed)}"#
+func episodeJSON(
+    id: Int64 = 1,
+    completed: Bool = false,
+    position: Double = 12,
+    speed: Double = 1.5,
+    enclosureUrl: String = "https://example.com/episode.mp3",
+    playbackUpdatedAt: String? = nil
+) -> String {
+    let updated = playbackUpdatedAt.map { #","playbackUpdatedAt":"\#($0)""# } ?? ""
+    return #"{"id":\#(id),"feedId":2,"podcastTitle":"Show","title":"Episode","description":"","durationSeconds":60,"enclosureUrl":"\#(enclosureUrl)","enclosureType":"audio/mpeg","state":"archived","positionSeconds":\#(position),"playedDuration":60,"completed":\#(completed),"playbackSpeed":\#(speed)\#(updated)}"#
+}
+
+/// The body of a request as a `URLProtocol` sees it, where uploads arrive as a stream.
+func requestBody(_ request: URLRequest) -> Data {
+    if let body = request.httpBody { return body }
+    guard let stream = request.httpBodyStream else { return Data() }
+    stream.open()
+    defer { stream.close() }
+    var data = Data()
+    var buffer = [UInt8](repeating: 0, count: 4096)
+    while stream.hasBytesAvailable {
+        let count = stream.read(&buffer, maxLength: buffer.count)
+        guard count > 0 else { break }
+        data.append(buffer, count: count)
+    }
+    return data
 }
 
 func makeEpisode() throws -> Episode {
@@ -68,16 +92,22 @@ final class StubAVPlayer: AVPlayer {
         var item: AVPlayerItem?
         var playbackStatus: AVPlayer.TimeControlStatus = .paused
         var lastSeekTime: CMTime?
+        var lastResumeSeekTime: CMTime?
     }
 
     nonisolated private let state = OSAllocatedUnfairLock(initialState: State())
     nonisolated var lastSeekTime: CMTime? { state.withLock { $0.lastSeekTime } }
+    /// The exact seek a load makes to its resume position.
+    nonisolated var lastResumeSeekTime: CMTime? { state.withLock { $0.lastResumeSeekTime } }
 
     override var currentItem: AVPlayerItem? { state.withLock { $0.item } }
     override var timeControlStatus: AVPlayer.TimeControlStatus { state.withLock { $0.playbackStatus } }
 
     override func replaceCurrentItem(with item: AVPlayerItem?) { state.withLock { $0.item = item } }
-    override func seek(to time: CMTime, toleranceBefore: CMTime, toleranceAfter: CMTime) async -> Bool { true }
+    override func seek(to time: CMTime, toleranceBefore: CMTime, toleranceAfter: CMTime) async -> Bool {
+        state.withLock { $0.lastResumeSeekTime = time }
+        return true
+    }
     override func seek(to time: CMTime) { state.withLock { $0.lastSeekTime = time } }
     override func playImmediately(atRate rate: Float) { simulateStatus(.playing) }
     override func pause() { simulateStatus(.paused) }

@@ -96,3 +96,25 @@ func TestWrapTransportsSeparatesRefreshesFromPreviews(t *testing.T) {
 		t.Fatalf("transport calls = %v", calls)
 	}
 }
+
+func TestTransportErrorsOmitTheRequestURL(t *testing.T) {
+	// A listener that is already closed: the request fails in the transport,
+	// which is where net/http attaches the full URL to the error.
+	closed := httptest.NewServer(http.NotFoundHandler())
+	base := closed.URL
+	closed.Close()
+	fetcher := NewFetcher(time.Second, 1024, true)
+
+	_, feedErr := fetcher.Fetch(context.Background(), podcast.Feed{URL: base + "/private/secret-token/feed.xml"})
+	_, _, chaptersErr := fetcher.FetchChapters(context.Background(), podcast.ChapterTarget{ChaptersURL: base + "/secret-token/chapters.json"})
+	_, _, enclosureErr := fetcher.FetchChapters(context.Background(), podcast.ChapterTarget{EnclosureURL: base + "/secret-token/episode.mp3", EnclosureType: "audio/mpeg"})
+
+	for name, err := range map[string]error{"feed": feedErr, "chapters": chaptersErr, "enclosure": enclosureErr} {
+		if err == nil {
+			t.Fatalf("%s: request to a closed listener succeeded", name)
+		}
+		if strings.Contains(err.Error(), "secret-token") {
+			t.Errorf("%s error exposes the private URL: %v", name, err)
+		}
+	}
+}

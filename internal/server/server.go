@@ -87,6 +87,10 @@ type Options struct {
 	// Traffic measures client and upstream volume; nil keeps an in-memory
 	// meter that is lost on restart.
 	Traffic *traffic.Meter
+	// CheckHost refuses requests whose Host header is not an IP address, a
+	// local-only name, or one of AllowedHosts.
+	CheckHost    bool
+	AllowedHosts []string
 }
 
 type Server struct {
@@ -103,6 +107,8 @@ type Server struct {
 	discovery      *discovery.Service
 	traffic        *traffic.Meter
 	requests       requestCounters
+	logins         *loginLimiter
+	hosts          hostPolicy
 	handler        http.Handler
 	// streamsClosed ends long-lived streams on graceful shutdown, because
 	// http.Server.Shutdown waits for active handlers but never cancels them.
@@ -129,6 +135,8 @@ func New(repository Repository, service *syndication.Service, logger *slog.Logge
 		maxOPMLBytes:  options.MaxOPMLBytes, maxOPMLFeeds: options.MaxOPMLFeeds, accessLog: options.AccessLog,
 		systemConfig: systemConfig, authentication: authentication, chapters: options.Chapters,
 		discovery: options.Discovery, traffic: options.Traffic,
+		logins:        newLoginLimiter(),
+		hosts:         newHostPolicy(options.CheckHost, options.AllowedHosts),
 		streamsClosed: make(chan struct{}),
 	}
 	if server.traffic == nil {
@@ -196,12 +204,25 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 					Method: r.Method, Path: r.URL.Path, Status: response.status,
 				})
 				s.traffic.Record(traffic.Sample{
-					Direction: traffic.Client, Category: description, Client: boundedNetworkEventField(client, 64),
+					Direction: traffic.Client, Category: description, Client: trafficClientLabel(client),
 					Failed: response.status >= 400, BytesIn: requestBody.Count(), BytesOut: int64(response.bytes),
 					Duration: time.Since(started), At: started,
 				})
 			}
 		}()
+		if !s.hosts.allows(r.Host) {
+			s.logger.Debug("request for a host that is not allowed rejected",
+				"method", r.Method,
+				"path", r.URL.Path,
+				"request_host", r.Host,
+			)
+			if isStructuredAPIPath(r.URL.Path) {
+				s.writeAPIError(response, http.StatusMisdirectedRequest, "host_not_allowed", hostNotAllowedMessage)
+			} else {
+				http.Error(response, hostNotAllowedMessage, http.StatusMisdirectedRequest)
+			}
+			return
+		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
 			if !safeWriteRequest(r) {
 				s.logger.Debug("cross-origin request rejected",
@@ -276,19 +297,27 @@ func (s *Server) createAPISession(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid login payload", http.StatusBadRequest)
 		return
 	}
+	remoteAddress := remoteHost(r.RemoteAddr)
+	if wait := s.logins.admit(remoteAddress); wait > 0 {
+		s.logger.Debug("API login attempt limited", "remote_address", remoteAddress)
+		w.Header().Set("Retry-After", strconv.Itoa(int(wait/time.Second)+1))
+		http.Error(w, "too many login attempts; try again later", http.StatusTooManyRequests)
+		return
+	}
 	if !s.authentication.Authenticate(request.Username, request.Password) {
 		time.Sleep(250 * time.Millisecond)
-		s.logger.Warn("API login failed", "remote_address", remoteHost(r.RemoteAddr), "client", r.Header.Get("X-CastDock-Client"))
+		s.logger.Warn("API login failed", "remote_address", remoteAddress, "client", networkEventClient(r))
 		http.Error(w, "invalid username or password", http.StatusUnauthorized)
 		return
 	}
+	s.logins.succeeded(remoteAddress)
 	token, err := s.authentication.CreateSession(r.Context())
 	if err != nil {
 		s.internalError(w, r, fmt.Errorf("create API session: %w", err))
 		return
 	}
 	s.setSessionCookie(w, r, token)
-	s.logger.Info("API login succeeded", "remote_address", remoteHost(r.RemoteAddr), "client", r.Header.Get("X-CastDock-Client"))
+	s.logger.Info("API login succeeded", "remote_address", remoteAddress, "client", networkEventClient(r))
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -353,6 +382,10 @@ func (w *responseMetrics) Write(contents []byte) (int, error) {
 	w.bytes += written
 	return written, err
 }
+
+// Unwrap lets http.ResponseController reach the connection, which the event
+// stream needs to move its write deadline.
+func (w *responseMetrics) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (w *responseMetrics) Flush() {
 	if !w.wroteHeader {
@@ -597,12 +630,21 @@ func (s *Server) networkEventsStream(w http.ResponseWriter, r *http.Request) {
 	defer unsubscribe()
 	keepalive := time.NewTicker(networkEventKeepaliveInterval)
 	defer keepalive.Stop()
+	// http.Server.WriteTimeout is one deadline for the whole response, which
+	// would cut a stream off mid-event. Each write gets its own deadline
+	// instead, so a stalled client still cannot hold the handler forever.
+	controller := http.NewResponseController(w)
+	extendWriteDeadline := func() {
+		// Not every ResponseWriter has a deadline to move; such a writer has none to hit either.
+		_ = controller.SetWriteDeadline(time.Now().Add(networkEventWriteTimeout))
+	}
 	writeSnapshot := func() bool {
 		payload, err := json.Marshal(s.networkEvents.recent())
 		if err != nil {
 			s.logger.Error("encode network event stream", "error", err)
 			return false
 		}
+		extendWriteDeadline()
 		if _, err := fmt.Fprintf(w, "event: network-events\ndata: %s\n\n", payload); err != nil {
 			return false
 		}
@@ -629,6 +671,7 @@ func (s *Server) networkEventsStream(w http.ResponseWriter, r *http.Request) {
 			if !s.networkEventStreamSessionValid(r) {
 				return
 			}
+			extendWriteDeadline()
 			if _, err := io.WriteString(w, ": keepalive\n\n"); err != nil {
 				return
 			}
@@ -739,6 +782,11 @@ func (s *Server) savePlayback(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, playback.ErrInvalidEpisode) || errors.Is(err, playback.ErrInvalidPosition) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		// A client can still be playing an episode whose feed was unsubscribed elsewhere.
+		if errors.Is(err, storage.ErrNotFound) {
+			http.NotFound(w, r)
 			return
 		}
 		s.internalError(w, r, err)
