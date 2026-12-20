@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -92,6 +93,8 @@ func run() error {
 		Chapters:       chapterService,
 		Discovery:      discoveryService,
 		Traffic:        meter,
+		CheckHost:      cfg.HostCheckEnabled(),
+		AllowedHosts:   cfg.AllowedHosts,
 		SystemConfig: server.SystemConfiguration{
 			StartedAt:             startedAt,
 			ListenAddress:         cfg.ListenAddr,
@@ -112,6 +115,10 @@ func run() error {
 	})
 	if err != nil {
 		return err
+	}
+
+	if cfg.HostCheckEnabled() {
+		logger.Info("Host check enabled: requests must use an IP address, a local name, or a host in CASTDOCK_ALLOWED_HOSTS", "allowed_hosts", strings.Join(cfg.AllowedHosts, ","))
 	}
 
 	httpServer := &http.Server{

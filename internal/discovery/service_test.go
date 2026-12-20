@@ -310,3 +310,27 @@ func TestServiceFallsBackToStaleResultsWhenTheDirectoryFails(t *testing.T) {
 		t.Fatalf("uncached query error = %v, want ErrUnavailable", err)
 	}
 }
+
+func TestGetJSONCancellationDoesNotExposeTheQuery(t *testing.T) {
+	started := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		<-started
+		cancel()
+	}()
+	request, _ := http.NewRequest(http.MethodGet, server.URL+"/search?term=secret-term", nil)
+	var target map[string]any
+	err := getJSON(ctx, newHTTPClient(), request, &target)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v, want context.Canceled", err)
+	}
+	if strings.Contains(err.Error(), "secret-term") {
+		t.Fatalf("error leaks query: %v", err)
+	}
+}

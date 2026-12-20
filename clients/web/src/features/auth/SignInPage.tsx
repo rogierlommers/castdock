@@ -27,6 +27,8 @@ export function SignInPage() {
     } catch (requestError) {
       if (requestError instanceof APIClientError && requestError.status === 401) {
         setError("Invalid username or password. Check both fields and try again.");
+      } else if (requestError instanceof APIClientError && requestError.status === 429) {
+        setError("Too many sign-in attempts. Wait a moment and try again.");
       } else {
         setError("We couldn’t sign you in. Check the connection and try again.");
       }

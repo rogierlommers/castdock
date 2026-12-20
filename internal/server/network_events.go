@@ -11,6 +11,10 @@ const networkEventLimit = 50
 
 var networkEventKeepaliveInterval = 15 * time.Second
 
+// networkEventWriteTimeout is how long one write to an event stream may take
+// before the client is considered stalled.
+const networkEventWriteTimeout = 30 * time.Second
+
 type networkEvent struct {
 	OccurredAt  time.Time `json:"occurredAt"`
 	Client      string    `json:"client"`
@@ -94,6 +98,18 @@ func networkEventClient(r *http.Request) string {
 		client = client[:maxClientLength]
 	}
 	return client
+}
+
+// trafficClientLabel maps a client name onto the fixed labels traffic
+// statistics are keyed by. The name comes from a caller-supplied header, also
+// on requests that fail authentication, so it must not create rows of its own.
+func trafficClientLabel(client string) string {
+	switch label := strings.ToLower(client); label {
+	case "web", "ios", "macos", "android", "cli", "unknown":
+		return label
+	default:
+		return "other"
+	}
 }
 
 func networkEventDescription(method, path string) string {

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"slices"
 	"testing"
 	"time"
 )
@@ -119,6 +120,76 @@ func TestLoadResolvesDiscoveryProvider(t *testing.T) {
 			}
 			if cfg.DiscoveryProvider != tc.want {
 				t.Fatalf("DiscoveryProvider = %q, want %q", cfg.DiscoveryProvider, tc.want)
+			}
+		})
+	}
+}
+
+func TestLoadReadsAllowedHosts(t *testing.T) {
+	cases := []struct {
+		name, raw string
+		want      []string
+		wantErr   bool
+	}{
+		{name: "unset", raw: "", want: nil},
+		{name: "names are trimmed, lower-cased and deduplicated", raw: " Podcasts.Example.com , nas.lan., podcasts.example.com,", want: []string{"podcasts.example.com", "nas.lan"}},
+		{name: "every host", raw: "*", want: []string{"*"}},
+		{name: "scheme", raw: "https://podcasts.example.com", wantErr: true},
+		{name: "port", raw: "podcasts.example.com:8080", wantErr: true},
+		{name: "wildcard pattern", raw: "*.example.com", wantErr: true},
+		{name: "empty label", raw: "podcasts..example.com", wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("CASTDOCK_ALLOWED_HOSTS", tc.raw)
+			cfg, err := Load()
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("Load() error = nil, want error (hosts %q)", cfg.AllowedHosts)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Load() error = %v", err)
+			}
+			if !slices.Equal(cfg.AllowedHosts, tc.want) {
+				t.Fatalf("AllowedHosts = %q, want %q", cfg.AllowedHosts, tc.want)
+			}
+		})
+	}
+}
+
+func TestHostCheckIsOnWithoutAuthenticationOrWithListedHosts(t *testing.T) {
+	cases := []struct {
+		name          string
+		authenticated bool
+		hosts         string
+		want          bool
+	}{
+		{name: "no authentication, no hosts", want: true},
+		{name: "no authentication, listed hosts", hosts: "podcasts.example.com", want: true},
+		{name: "no authentication, every host", hosts: "*", want: false},
+		{name: "authentication, no hosts", authenticated: true, want: false},
+		{name: "authentication, listed hosts", authenticated: true, hosts: "podcasts.example.com", want: true},
+		{name: "authentication, every host", authenticated: true, hosts: "podcasts.example.com,*", want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("CASTDOCK_AUTH_USERNAME", "")
+			t.Setenv("CASTDOCK_AUTH_PASSWORD", "")
+			t.Setenv("CASTDOCK_SESSION_SECRET", "")
+			if tc.authenticated {
+				t.Setenv("CASTDOCK_AUTH_USERNAME", "listener")
+				t.Setenv("CASTDOCK_AUTH_PASSWORD", "password")
+				t.Setenv("CASTDOCK_SESSION_SECRET", "0123456789abcdef0123456789abcdef")
+			}
+			t.Setenv("CASTDOCK_ALLOWED_HOSTS", tc.hosts)
+			cfg, err := Load()
+			if err != nil {
+				t.Fatalf("Load() error = %v", err)
+			}
+			if got := cfg.HostCheckEnabled(); got != tc.want {
+				t.Fatalf("HostCheckEnabled() = %t, want %t", got, tc.want)
 			}
 		})
 	}

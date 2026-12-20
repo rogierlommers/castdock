@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -41,7 +42,10 @@ type Config struct {
 	AuthPassword       string
 	SessionSecret      string
 	SessionTTL         time.Duration
-	LogLevel           slog.Level
+	// AllowedHosts are the host names from CASTDOCK_ALLOWED_HOSTS, lower-cased
+	// and without a trailing dot; "*" accepts every name.
+	AllowedHosts []string
+	LogLevel     slog.Level
 	// DiscoveryProvider is the resolved directory: podcastindex, apple, or off.
 	DiscoveryProvider  string
 	PodcastIndexKey    string
@@ -121,6 +125,12 @@ func Load() (Config, error) {
 		errs = append(errs, errors.New("CASTDOCK_SESSION_SECRET is required when authentication is enabled"))
 	}
 
+	allowedHosts, err := parseAllowedHosts(os.Getenv("CASTDOCK_ALLOWED_HOSTS"))
+	if err != nil {
+		errs = append(errs, err)
+	}
+	cfg.AllowedHosts = allowedHosts
+
 	cfg.PodcastIndexKey = strings.TrimSpace(os.Getenv("CASTDOCK_PODCASTINDEX_KEY"))
 	cfg.PodcastIndexSecret = strings.TrimSpace(os.Getenv("CASTDOCK_PODCASTINDEX_SECRET"))
 	podcastIndexConfigured := cfg.PodcastIndexKey != "" && cfg.PodcastIndexSecret != ""
@@ -164,6 +174,55 @@ func Load() (Config, error) {
 
 func (c Config) AuthenticationEnabled() bool {
 	return c.AuthUsername != "" && c.AuthPassword != ""
+}
+
+// HostCheckEnabled reports whether the server must refuse requests whose Host
+// header is neither an IP address, a local-only name, nor in AllowedHosts.
+// Without authentication the check is what stops a DNS-rebinding page from
+// reading the library, so it is on unless "*" turns it off. With
+// authentication the session cookie already binds a browser to the real
+// host, so the check applies only when hosts were listed.
+func (c Config) HostCheckEnabled() bool {
+	if slices.Contains(c.AllowedHosts, "*") {
+		return false
+	}
+	return len(c.AllowedHosts) > 0 || !c.AuthenticationEnabled()
+}
+
+// parseAllowedHosts reads a comma-separated list of host names. IP addresses
+// need no entry, so anything that is not a plain name (a scheme, a port, a
+// wildcard pattern) is a mistake worth stopping startup for.
+func parseAllowedHosts(raw string) ([]string, error) {
+	var hosts []string
+	for _, item := range strings.Split(raw, ",") {
+		host := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(item)), ".")
+		if host == "" {
+			continue
+		}
+		if host != "*" && !validHostName(host) {
+			return nil, errors.New("CASTDOCK_ALLOWED_HOSTS must be a comma-separated list of host names without scheme, port, or wildcards, or * to accept every host")
+		}
+		if !slices.Contains(hosts, host) {
+			hosts = append(hosts, host)
+		}
+	}
+	return hosts, nil
+}
+
+func validHostName(host string) bool {
+	for _, label := range strings.Split(host, ".") {
+		if label == "" {
+			return false
+		}
+		for _, character := range label {
+			switch {
+			case character >= 'a' && character <= 'z', character >= '0' && character <= '9', character == '-', character == '_':
+			default:
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func envOrDefault(name, fallback string) string {

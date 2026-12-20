@@ -26,6 +26,18 @@ func NormalizeURL(raw string) (string, error) {
 	return parsed.String(), nil
 }
 
+// withoutRequestURL drops the URL that net/http attaches to a failed request.
+// Feed, chapter and enclosure URLs can carry private subscription tokens, and
+// these errors are logged and stored as a feed's last error. The cause is
+// kept, so callers can still test for cancellation, timeouts or ErrUnsafeURL.
+func withoutRequestURL(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return urlErr.Err
+	}
+	return err
+}
+
 func safeIP(ip net.IP) bool {
 	if ip == nil || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() {
 		return false

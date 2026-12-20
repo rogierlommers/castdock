@@ -185,7 +185,7 @@ func (f *Fetcher) fetchChapterDocument(ctx context.Context, rawURL string) ([]po
 	req.Header.Set("Accept", "application/json+chapters, application/json;q=0.9, */*;q=0.1")
 	resp, err := f.mediaClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("fetch chapters: %w", err)
+		return nil, fmt.Errorf("fetch chapters: %w", withoutRequestURL(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -289,7 +289,7 @@ func (f *Fetcher) rangeRequest(ctx context.Context, rawURL string, length int) (
 	req.Header.Set("Accept-Encoding", "identity")
 	resp, err := f.mediaClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("fetch enclosure: %w", err)
+		return nil, fmt.Errorf("fetch enclosure: %w", withoutRequestURL(err))
 	}
 	switch resp.StatusCode {
 	case http.StatusOK:

@@ -200,6 +200,52 @@ describe("PlayerProvider", () => {
     }
   });
 
+  it("saves the stored position, not the element's zero, until the resume position is applied", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(json(episode)).mockResolvedValue(json({}));
+    vi.stubGlobal("fetch", fetchMock);
+    renderPlayer();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    expect(await screen.findByText(episode.title)).toBeInTheDocument();
+    const audio = screen.getByTestId("castdock-audio") as HTMLAudioElement;
+    const savedPositions = () => fetchMock.mock.calls.slice(1)
+      .map(([, options]) => (JSON.parse(String((options as RequestInit).body)) as { position: number }).position);
+
+    // Browsers fire `play` before `loadedmetadata`, while the element still reports position 0.
+    await user.click(screen.getByRole("button", { name: "Toggle" }));
+    act(() => audio.dispatchEvent(new Event("timeupdate")));
+    act(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    expect(savedPositions()).toEqual([35, 35]);
+
+    act(() => audio.dispatchEvent(new Event("loadedmetadata")));
+    audio.currentTime = 50;
+    act(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
+    expect(savedPositions()).toEqual([35, 35, 50]);
+  });
+
+  it("saves an outgoing episode at its stored position when it is replaced before its media loaded", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === "POST") return json({});
+      return json(url.endsWith(`/${nextEpisode.id}`) ? nextEpisode : episode);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderPlayer();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    expect(await screen.findByText(episode.title)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Play next" }));
+    expect(await screen.findByText(nextEpisode.title)).toBeInTheDocument();
+
+    const outgoingSave = fetchMock.mock.calls.find(([input, init]) =>
+      init?.method === "POST" && String(input).endsWith(`/api/episodes/${episode.id}/playback`));
+    expect(outgoingSave).toBeDefined();
+    expect(JSON.parse(String(outgoingSave?.[1]?.body))).toMatchObject({ position: 35, playing: false });
+  });
+
   it("keeps the five-second save cadence while frequent time updates rerender playback state", async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(json(episode)).mockResolvedValue(json({}));
     vi.stubGlobal("fetch", fetchMock);
@@ -231,6 +277,7 @@ describe("PlayerProvider", () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     await user.click(screen.getByRole("button", { name: "Load" }));
     const audio = screen.getByTestId("castdock-audio") as HTMLAudioElement;
+    act(() => audio.dispatchEvent(new Event("loadedmetadata")));
     audio.currentTime = 44;
     Object.defineProperty(audio, "paused", { configurable: true, value: false });
 
@@ -256,6 +303,7 @@ describe("PlayerProvider", () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     await user.click(screen.getByRole("button", { name: "Load" }));
     const audio = screen.getByTestId("castdock-audio") as HTMLAudioElement;
+    act(() => audio.dispatchEvent(new Event("loadedmetadata")));
     audio.currentTime = 47;
     Object.defineProperty(audio, "paused", { configurable: true, value: false });
     vi.mocked(audio.pause).mockClear();
@@ -398,6 +446,27 @@ describe("PlayerProvider", () => {
     expect(await screen.findAllByText(nextEpisode.title)).not.toHaveLength(0);
     expect(audio.src).toBe(nextEpisode.enclosureUrl);
     expect(fetchMock.mock.calls.filter(([path]) => path === "/api/episodes/7/playback")).toHaveLength(2);
+  });
+
+  it("switches episodes when the outgoing episode no longer exists on the server", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      // The outgoing episode's subscription was removed on another client.
+      if (init?.method === "POST") return new Response("404 page not found", { status: 404 });
+      return json(String(input).endsWith(`/${nextEpisode.id}`) ? nextEpisode : episode);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderPlayer();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    expect(await screen.findByText(episode.title)).toBeInTheDocument();
+    const audio = screen.getByTestId("castdock-audio") as HTMLAudioElement;
+    act(() => audio.dispatchEvent(new Event("loadedmetadata")));
+
+    await user.click(screen.getByRole("button", { name: "Load next" }));
+
+    expect(await screen.findByText(nextEpisode.title)).toBeInTheDocument();
+    expect(audio.src).toBe(nextEpisode.enclosureUrl);
+    expect(screen.getByLabelText("player error")).toHaveTextContent("");
   });
 
   it("ignores a stale autoplay rejection after a newer selection is active", async () => {
@@ -737,6 +806,7 @@ describe("PlayerProvider", () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     await user.click(screen.getByRole("button", { name: "Load" }));
     const audio = screen.getByTestId("castdock-audio") as HTMLAudioElement;
+    act(() => audio.dispatchEvent(new Event("loadedmetadata")));
     audio.currentTime = 52;
     Object.defineProperty(audio, "paused", { configurable: true, value: false });
     vi.mocked(audio.pause).mockClear();

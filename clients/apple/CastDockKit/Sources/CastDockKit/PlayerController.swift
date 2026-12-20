@@ -100,6 +100,9 @@ public final class PlayerController: ObservableObject {
     private(set) var playbackRevision = 0
     private var playbackSyncRevision = 0
     private var savedPlaybackSyncRevision = 0
+    /// When playback last changed on this device; decides whether unsaved progress or the server's copy is newer.
+    private var lastPlaybackChangeAt = Date.distantPast
+    private var hasUnsavedPlayback: Bool { playbackSyncRevision != savedPlaybackSyncRevision }
     private var mediaLoadGeneration = 0
     private var nowPlayingArtwork: MPMediaItemArtwork?
     private var artworkTask: Task<Void, Never>?
@@ -125,7 +128,8 @@ public final class PlayerController: ObservableObject {
         #endif
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1, preferredTimescale: 2), queue: .main) { [weak self] time in
             DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
+                // A tick delivered after the item was unloaded carries no position for the shown episode.
+                guard let self, self.player.currentItem != nil else { return }
                 let position = max(time.seconds, 0)
                 if self.isPlaying, self.currentTime != position { self.recordPlaybackChange() }
                 self.currentTime = position
@@ -158,13 +162,18 @@ public final class PlayerController: ObservableObject {
         self.client = client
         errors = PlayerErrorState()
         playbackRateError = nil
-        currentTime = episode.positionSeconds
+        // A finished episode is stored at its end; playing it again starts from the beginning.
+        let resumePosition = episode.completed ? 0 : episode.positionSeconds
+        currentTime = resumePosition
         duration = Double(episode.durationSeconds)
         playbackRate = min(max(episode.playbackSpeed, 0.5), 3)
         confirmedPlaybackRate = playbackRate
         lastPeriodicSync = .distantPast
         suppressPlaybackSync = false
         guard let url = localMediaURL ?? episode.enclosureURL else {
+            // The previous episode's audio must not keep playing under this episode's name:
+            // its position, and later its completion, would be saved against this episode.
+            unloadMedia()
             errors.media = "This episode does not contain a playable audio URL."
             return
         }
@@ -174,11 +183,20 @@ public final class PlayerController: ObservableObject {
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
             Task { @MainActor in await self?.playbackDidReachEnd() }
         }
-        let resumeAt = CMTime(seconds: episode.positionSeconds, preferredTimescale: 600)
+        let resumeAt = CMTime(seconds: resumePosition, preferredTimescale: 600)
         await player.seek(to: resumeAt, toleranceBefore: .zero, toleranceAfter: .zero)
         guard !Task.isCancelled, mediaLoadGeneration == loadGeneration else { return }
         updateNowPlaying()
         if autoplay { await playForSelection() }
+    }
+
+    private func unloadMedia() {
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        endObserver = nil
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        isPlaying = false
+        updateNowPlaying()
     }
 
     public func togglePlayback() {
@@ -260,8 +278,22 @@ public final class PlayerController: ObservableObject {
         updateNowPlaying()
     }
 
-    func reconcileEpisode(_ latest: Episode) {
+    /// Adopts the server's copy of the loaded, paused episode, unless this device holds newer
+    /// progress that never reached the server (offline listening, a failed save): that is sent
+    /// instead, so a refresh cannot rewind it.
+    func reconcileEpisode(_ latest: Episode) async {
         guard episode?.id == latest.id, !isPlaying, startPlaybackTask == nil, !suppressPlaybackSync else { return }
+        if hasUnsavedPlayback {
+            let serverIsNewer = latest.playbackUpdatedDate.map { $0 > lastPlaybackChangeAt } ?? false
+            if !serverIsNewer {
+                await sync()
+                return
+            }
+        }
+        adopt(latest)
+    }
+
+    private func adopt(_ latest: Episode) {
         if latest.completed {
             stop()
             return
@@ -383,6 +415,7 @@ public final class PlayerController: ObservableObject {
     private func recordPlaybackChange() {
         playbackRevision += 1
         playbackSyncRevision += 1
+        lastPlaybackChangeAt = Date()
     }
 
     func pauseForPlayedTransition() {

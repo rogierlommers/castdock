@@ -59,7 +59,7 @@ services:
 All settings are listed under [Configuration](#configuration). See [`deploy/compose/README.md`](deploy/compose/README.md) for exposure, backup, and restore guidance.
 
 > [!WARNING]
-> Authentication is optional and disabled when credentials are empty. Keep unauthenticated deployments on a trusted private network. Even with login enabled, prefer HTTPS through a trusted reverse proxy or private overlay network so credentials and session cookies are not sent over plaintext HTTP.
+> Authentication is optional and disabled when credentials are empty. Keep unauthenticated deployments on a trusted private network. Even with login enabled, prefer HTTPS through a trusted reverse proxy or private overlay network so credentials and session cookies are not sent over plaintext HTTP. Login attempts are limited per remote address (ten at once, then one every six seconds); behind a reverse proxy all clients share that allowance.
 
 ## Opinionated by design
 
@@ -163,6 +163,7 @@ go test ./internal/syndication -run '^TestParseOPMLNestedAndDeduplicated$'
 | `CASTDOCK_AUTH_PASSWORD` | empty | Single-user password; keep it secret and never commit a populated `.env` |
 | `CASTDOCK_SESSION_SECRET` | empty | Required with authentication; at least 32 random bytes used to hash and bind persistent sessions |
 | `CASTDOCK_SESSION_TTL` | `720h` | Login session lifetime across CastDock restarts |
+| `CASTDOCK_ALLOWED_HOSTS` | empty | Comma-separated host names CastDock answers to, besides IP addresses and local names; `*` accepts every host |
 | `CASTDOCK_DISCOVERY_PROVIDER` | `auto` | Podcast directory for search and browse: `auto`, `podcastindex`, `apple`, or `off` |
 | `CASTDOCK_PODCASTINDEX_KEY` | empty | Podcast Index API key; set together with the secret |
 | `CASTDOCK_PODCASTINDEX_SECRET` | empty | Podcast Index API secret; never logged or displayed |
@@ -170,6 +171,8 @@ go test ./internal/syndication -run '^TestParseOPMLNestedAndDeduplicated$'
 Every runtime setting is read from the environment and validated during startup. There are no application config files or runtime CLI flags.
 
 When authentication is enabled, the SPA shell remains public so it can render Sign In, while protected APIs and Swagger require an opaque session. `/api/session` and `/healthz` remain public. Session tokens are random, only keyed hashes are stored in SQLite, and unexpired sessions survive backend restarts. Signing out through `DELETE /api/session` revokes the stored session immediately. Changing the username, password, or `CASTDOCK_SESSION_SECRET` invalidates existing sessions; disabling authentication clears them. Keep the secret stable and outside source control, and rotate it when a global logout is required. Generate a suitable value with `openssl rand -base64 48`. The System area reports only whether authentication is enabled and the session lifetime; it never displays credentials or the session secret.
+
+CastDock checks the `Host` header of every request, so that a web page whose domain is re-pointed at your server (DNS rebinding) cannot read or change your library through your browser. IP addresses, `localhost`, single-label names such as `castdock`, and names under `.local`, `.localhost`, `.home.arpa` and `.internal` are always accepted, because the public DNS cannot answer for them. Any other name, such as `podcasts.example.com` or `nas.lan`, must be listed in `CASTDOCK_ALLOWED_HOSTS` (comma-separated, without scheme or port) when authentication is disabled; otherwise CastDock answers `421` with a message naming this setting. With authentication enabled the session cookie already ties a browser to the real host, so the check applies only when you list hosts. `*` turns the check off. Behind a reverse proxy, list the name the proxy forwards in `Host`; `X-Forwarded-Host` is not trusted.
 
 Authenticated deployments must set `CASTDOCK_SESSION_SECRET` before upgrading to the persistent-session release. The migration creates an empty session table, so the upgrade itself requires one final login; sessions created afterward survive normal restarts. Restore the database and the matching session secret together when preserving sessions across disaster recovery, or use a new secret to invalidate restored sessions.
 

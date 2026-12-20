@@ -514,6 +514,122 @@ final class CastDockKitTests: XCTestCase {
         XCTAssertFalse(player.isPlaying)
     }
 
+    /// Loads the test episode (position 12), seeks to 30 while every request fails, and waits for
+    /// the failed save, leaving progress that exists only on this device.
+    @MainActor
+    private func loadEpisodeWithUnsavedSeek(player: PlayerController, client: APIClient) async throws {
+        player.cachedMediaURL = nil
+        await player.load(try makeEpisode(), client: client)
+        TestURLProtocol.requestHandler = { _ in throw URLError(.notConnectedToInternet) }
+        player.seek(to: 30)
+        try await waitUntil { player.errorMessage != nil }
+    }
+
+    @MainActor
+    func testForegroundRefreshSendsUnsavedProgressInsteadOfRewindingIt() async throws {
+        let client = try makeClient()
+        let engine = StubAVPlayer()
+        let player = PlayerController(player: engine)
+        let model = AppModel.isolated(configuration: nil, client: client, player: player)
+        try await loadEpisodeWithUnsavedSeek(player: player, client: client)
+        defer { TestURLProtocol.requestHandler = nil; player.stop() }
+        // The server never received the seek, so it still reports the old position.
+        let staleEpisode = episodeJSON(position: 12, playbackUpdatedAt: "2000-01-01T00:00:00Z")
+        let savedPositions = OSAllocatedUnfairLock(initialState: [Double]())
+        TestURLProtocol.requestHandler = { request in
+            var body = request.url!.path == "/api/home" ? #"{"inbox":[],"upNext":[]}"# : staleEpisode
+            if request.httpMethod == "POST" {
+                let update = try JSONSerialization.jsonObject(with: requestBody(request)) as? [String: Any]
+                let position = update?["position"] as? Double ?? -1
+                savedPositions.withLock { $0.append(position) }
+                body = "{}"
+            }
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+        }
+
+        await model.handleScenePhaseChange(from: .inactive, to: .active)
+
+        XCTAssertEqual(player.currentTime, 30, "A refresh must not rewind progress the server never received.")
+        XCTAssertEqual(engine.lastSeekTime?.seconds, 30)
+        XCTAssertEqual(savedPositions.withLock { $0 }, [30])
+
+        // Once saved, the server's copy is authoritative again.
+        let webEpisode = episodeJSON(position: 45)
+        TestURLProtocol.requestHandler = { request in
+            let body = request.url!.path == "/api/home" ? #"{"inbox":[],"upNext":[]}"# : webEpisode
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+        }
+        await model.handleScenePhaseChange(from: .inactive, to: .active)
+        XCTAssertEqual(player.currentTime, 45)
+    }
+
+    @MainActor
+    func testForegroundRefreshPrefersNewerServerProgressOverUnsavedProgress() async throws {
+        let client = try makeClient()
+        let player = PlayerController(player: StubAVPlayer())
+        let model = AppModel.isolated(configuration: nil, client: client, player: player)
+        try await loadEpisodeWithUnsavedSeek(player: player, client: client)
+        defer { TestURLProtocol.requestHandler = nil; player.stop() }
+        // Another client saved after the unsaved seek here: the last write wins.
+        let newerEpisode = episodeJSON(position: 50, playbackUpdatedAt: "2999-01-01T00:00:00Z")
+        let requests = OSAllocatedUnfairLock(initialState: [String]())
+        TestURLProtocol.requestHandler = { request in
+            requests.withLock { $0.append("\(request.httpMethod ?? "GET") \(request.url!.path)") }
+            let body = request.url!.path == "/api/home" ? #"{"inbox":[],"upNext":[]}"# : newerEpisode
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+        }
+
+        await model.handleScenePhaseChange(from: .inactive, to: .active)
+
+        XCTAssertEqual(player.currentTime, 50)
+        XCTAssertEqual(requests.withLock { $0 }, ["GET /api/home", "GET /api/episodes/1"])
+    }
+
+    @MainActor
+    func testLoadingAnEpisodeWithoutAudioStopsThePreviousEpisode() async throws {
+        let client = try makeClient()
+        let engine = StubAVPlayer()
+        let player = PlayerController(player: engine)
+        player.cachedMediaURL = nil
+        TestURLProtocol.requestHandler = { request in
+            (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(#"{}"#.utf8))
+        }
+        defer { TestURLProtocol.requestHandler = nil; player.stop() }
+        await player.load(try makeEpisode(), client: client, autoplay: true)
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertNotNil(engine.currentItem)
+        let withoutAudio = try JSONDecoder().decode(Episode.self, from: Data(episodeJSON(id: 5, enclosureUrl: "").utf8))
+
+        await player.load(withoutAudio, client: client, autoplay: true)
+
+        XCTAssertEqual(player.episode?.id, 5)
+        XCTAssertNotNil(player.errorMessage)
+        XCTAssertNil(engine.currentItem, "The previous episode's audio must not stay loaded under the new episode.")
+        XCTAssertEqual(engine.timeControlStatus, .paused)
+        XCTAssertFalse(player.isPlaying)
+        player.togglePlayback()
+        XCTAssertFalse(player.isPlaying)
+    }
+
+    @MainActor
+    func testPlayingAFinishedEpisodeStartsFromTheBeginning() async throws {
+        let client = try makeClient()
+        let engine = StubAVPlayer()
+        let player = PlayerController(player: engine)
+        player.cachedMediaURL = nil
+        defer { player.stop() }
+        let finished = try JSONDecoder().decode(Episode.self, from: Data(episodeJSON(completed: true, position: 60).utf8))
+
+        await player.load(finished, client: client)
+
+        XCTAssertEqual(player.currentTime, 0)
+        XCTAssertEqual(engine.lastResumeSeekTime?.seconds, 0)
+
+        await player.load(try makeEpisode(), client: client)
+        XCTAssertEqual(player.currentTime, 12, "An unfinished episode still resumes where it was left.")
+        XCTAssertEqual(engine.lastResumeSeekTime?.seconds, 12)
+    }
+
     @MainActor
     func testForegroundRefreshDoesNotRepositionOrStopActivePlayback() async throws {
         let client = try makeClient()

@@ -8,6 +8,10 @@ info:
     cookie-based authentication. Keep unauthenticated deployments on a trusted network.
     All /api/ responses use Cache-Control: no-store, including errors and event
     streams. Clients and reverse proxies must not cache these responses.
+    When the host check is on (always without authentication, otherwise when
+    CASTDOCK_ALLOWED_HOSTS is set), every route answers 421 to a request whose
+    Host header is not an IP address, a local-only name, or a listed host; JSON
+    routes answer with the HostNotAllowedAPIError response.
 servers:
   - url: /
 security:
@@ -318,6 +322,14 @@ paths:
           description: Invalid request body
         "401":
           description: Invalid credentials
+        "429":
+          description: Too many login attempts from this address; retry after the number of seconds in Retry-After
+          headers:
+            Retry-After:
+              description: Seconds to wait before the next attempt
+              schema:
+                type: integer
+                minimum: 1
     delete:
       security: []
       tags: [System]
@@ -735,9 +747,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/PlaybackUpdateResponse"
         "400":
-          description: Invalid episode ID, timestamp, position, or request body
+          description: Invalid timestamp, position, or request body
         "403":
           description: Cross-origin write rejected
+        "404":
+          description: Episode not found, for example because its subscription was removed
         "500":
           description: Internal server error
   /api/feeds/{id}/playback-options:
@@ -984,6 +998,12 @@ components:
             $ref: "#/components/schemas/APIError"
     CrossOriginAPIError:
       description: Cross-origin write rejected
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/APIError"
+    HostNotAllowedAPIError:
+      description: The request's Host header names a host this server does not answer to (error code host_not_allowed, status 421)
       content:
         application/json:
           schema:

@@ -1007,3 +1007,72 @@ func TestFixedWidthTimestampMigrationNormalizesExistingRows(t *testing.T) {
 		t.Fatalf("newer write after migration was rejected: %+v, %v", episode, err)
 	}
 }
+
+func TestFutureDatedEpisodeDoesNotSendNewEpisodesToTheArchive(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "castdock.db"), discardLogger())
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+	feed, _, err := store.AddFeed(ctx, "https://example.com/feed.xml")
+	if err != nil {
+		t.Fatalf("AddFeed() error = %v", err)
+	}
+	now := time.Now().UTC()
+	at := func(value time.Time) *time.Time { return &value }
+	first := podcast.ParsedEpisode{GUID: "first", Title: "First", PublishedAt: at(now.AddDate(0, 0, -30))}
+	// A publisher's typo or a scheduled release: dated a year ahead.
+	future := podcast.ParsedEpisode{GUID: "future", Title: "Dated next year", PublishedAt: at(now.AddDate(1, 0, 0))}
+	saves := []struct {
+		initial  bool
+		episodes []podcast.ParsedEpisode
+	}{
+		{true, []podcast.ParsedEpisode{first}},
+		{false, []podcast.ParsedEpisode{first, future}},
+		{false, []podcast.ParsedEpisode{
+			first, future,
+			{GUID: "fresh", Title: "Published an hour ago", PublishedAt: at(now.Add(-time.Hour))},
+			{GUID: "old", Title: "Two months old", PublishedAt: at(now.AddDate(0, 0, -60))},
+		}},
+	}
+	for index, save := range saves {
+		if err := store.SaveParsedFeed(ctx, feed.ID, podcast.ParsedFeed{Title: "Example", Episodes: save.episodes}, save.initial); err != nil {
+			t.Fatalf("SaveParsedFeed() %d error = %v", index, err)
+		}
+	}
+	episodes, err := store.EpisodesForFeed(ctx, feed.ID, 10, 0)
+	if err != nil {
+		t.Fatalf("EpisodesForFeed() error = %v", err)
+	}
+	got := map[string]podcast.EpisodeState{}
+	for _, episode := range episodes {
+		got[episode.GUID] = episode.State
+	}
+	want := map[string]podcast.EpisodeState{
+		"first":  podcast.EpisodeStateArchived,
+		"future": podcast.EpisodeStateInbox,
+		"fresh":  podcast.EpisodeStateInbox,
+		"old":    podcast.EpisodeStateArchived,
+	}
+	for guid, state := range want {
+		if got[guid] != state {
+			t.Errorf("episode %q state = %q, want %q", guid, got[guid], state)
+		}
+	}
+}
+
+func TestSavePlaybackForAMissingEpisodeReportsNotFound(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "castdock.db"), discardLogger())
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+
+	_, err = store.SavePlayback(ctx, playback.State{EpisodeID: 4242, Position: 12, Duration: 60, Playing: true, ClientUpdatedAt: time.Now()})
+
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("SavePlayback() error = %v, want ErrNotFound", err)
+	}
+}

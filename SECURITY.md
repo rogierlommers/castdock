@@ -20,6 +20,7 @@ Examples of issues that are in scope:
 - Script execution through feed content, show notes, chapter titles, or links
 - Authentication or session bypass when credentials are configured
 - Cross-site write requests accepted by the API
+- Requests answered for a host name that is neither local nor listed in `CASTDOCK_ALLOWED_HOSTS` while the host check is on
 - Credentials or session secrets appearing in logs, the System page, or API responses
 
 Running CastDock without credentials on an untrusted network is documented as unsafe and is not a vulnerability by itself.

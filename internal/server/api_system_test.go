@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -558,5 +559,84 @@ func TestAPISystemReportsServerInternals(t *testing.T) {
 	}
 	if payload.Server.Goroutines <= 0 || payload.Server.RequestsServed != 1 || payload.Server.ClientErrors != 1 || payload.Server.CPUs <= 0 {
 		t.Fatalf("server internals = %+v", payload.Server)
+	}
+}
+
+func TestAPINetworkEventStreamOutlivesTheServerWriteTimeout(t *testing.T) {
+	previous := networkEventKeepaliveInterval
+	networkEventKeepaliveInterval = 20 * time.Millisecond
+	t.Cleanup(func() { networkEventKeepaliveInterval = previous })
+	server := newTestServer(t, &fakeRepository{})
+	// A real listener with the kind of write timeout production sets:
+	// a recorder has no connection deadline to hit.
+	httpServer := httptest.NewUnstartedServer(server.Handler())
+	httpServer.Config.WriteTimeout = 150 * time.Millisecond
+	httpServer.Start()
+	t.Cleanup(httpServer.Close)
+	t.Cleanup(server.CloseStreams)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, httpServer.URL+"/api/system/network-events/stream", nil)
+	if err != nil {
+		t.Fatalf("NewRequest() error = %v", err)
+	}
+	response, err := httpServer.Client().Do(request)
+	if err != nil {
+		t.Fatalf("open stream: %v", err)
+	}
+	t.Cleanup(func() { response.Body.Close() })
+	snapshots := make(chan struct{}, 16)
+	go func() {
+		defer close(snapshots)
+		scanner := bufio.NewScanner(response.Body)
+		scanner.Buffer(make([]byte, 0, 64<<10), 1<<20)
+		for scanner.Scan() {
+			if strings.HasPrefix(scanner.Text(), "event: network-events") {
+				snapshots <- struct{}{}
+			}
+		}
+	}()
+	waitForSnapshot := func(what string) {
+		t.Helper()
+		select {
+		case _, open := <-snapshots:
+			if !open {
+				t.Fatalf("stream ended before %s", what)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("timed out waiting for %s", what)
+		}
+	}
+	waitForSnapshot("the first snapshot")
+
+	time.Sleep(3 * httpServer.Config.WriteTimeout)
+	server.networkEvents.record(networkEvent{OccurredAt: time.Now(), Client: "web", Description: "Later", Method: http.MethodGet, Path: "/api/home", Status: http.StatusOK})
+	waitForSnapshot("a snapshot after the server write timeout had passed")
+}
+
+func TestAPISystemTrafficGroupsUnrecognizedClientNames(t *testing.T) {
+	server := newSystemAPITestServer(t, &fakeRepository{}, Options{})
+	for _, name := range []string{"scanner-1", "scanner-2", "IOS"} {
+		request := httptest.NewRequest(http.MethodGet, "http://castdock.test/api/home", nil)
+		request.Header.Set("X-CastDock-Client", name)
+		server.Handler().ServeHTTP(httptest.NewRecorder(), request)
+	}
+
+	response := httptest.NewRecorder()
+	server.Handler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "http://castdock.test/api/system/traffic?range=7d", nil))
+	var payload apiTrafficResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode traffic: %v", err)
+	}
+	requests := map[string]int64{}
+	for _, client := range payload.Clients {
+		requests[client.Client] = int64(client.Requests)
+	}
+	if len(requests) != 2 || requests["other"] != 2 || requests["ios"] != 1 {
+		t.Fatalf("clients = %+v", payload.Clients)
+	}
+	if strings.Contains(response.Body.String(), "scanner") {
+		t.Fatalf("a caller-chosen client name became a traffic label: %s", response.Body.String())
 	}
 }

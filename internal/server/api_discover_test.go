@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -210,5 +211,23 @@ func TestAPIDiscoverPreview(t *testing.T) {
 	events := server.networkEvents.recent()
 	if events[0].Description != "Podcast previewed" || strings.Contains(events[0].Path, "example") {
 		t.Fatalf("event = %+v", events[0])
+	}
+}
+
+func TestAPIDiscoverCancelledSearchIsNotReportedAsAFailure(t *testing.T) {
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	directory := &stubDirectory{capabilities: discovery.Capabilities{Search: true}, err: context.Canceled}
+	repository := &fakeRepository{}
+	service := discovery.NewService(directory, repository, discovery.Options{Logger: logger})
+	server, err := New(repository, nil, logger, Options{MaxOPMLBytes: 1024, MaxOPMLFeeds: 10, Discovery: service})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+
+	response := getDiscover(t, server, "/api/discover/search?q=secret-term")
+
+	if response.Code == http.StatusInternalServerError || logs.Len() != 0 {
+		t.Fatalf("status=%d logs=%s", response.Code, logs.String())
 	}
 }

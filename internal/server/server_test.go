@@ -20,6 +20,7 @@ import (
 
 type fakeRepository struct {
 	saved         playback.State
+	saveErr       error
 	advanceQueue  bool
 	next          podcast.Episode
 	stateID       int64
@@ -120,7 +121,7 @@ func (f *fakeRepository) MarkEpisodePlayed(_ context.Context, id int64) error {
 }
 func (f *fakeRepository) SavePlayback(_ context.Context, state playback.State) (bool, error) {
 	f.saved = state
-	return f.advanceQueue, nil
+	return f.advanceQueue, f.saveErr
 }
 func (f *fakeRepository) LibraryStatistics(context.Context) (podcast.LibraryStatistics, error) {
 	return f.statistics, nil
@@ -589,5 +590,26 @@ func TestSwaggerUIAndOpenAPIDocumentAreServed(t *testing.T) {
 	}
 	if !strings.Contains(uiResponse.Header().Get("Content-Security-Policy"), "'unsafe-inline'") {
 		t.Fatalf("Swagger UI CSP = %q", uiResponse.Header().Get("Content-Security-Policy"))
+	}
+}
+
+func TestSavePlaybackReportsAMissingEpisodeAsNotFound(t *testing.T) {
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	server, err := New(&fakeRepository{saveErr: storage.ErrNotFound}, nil, logger, Options{MaxOPMLBytes: 1024, MaxOPMLFeeds: 10})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	body := `{"position":12.5,"duration":60,"completed":false,"playing":true,"clientUpdatedAt":"` + time.Now().UTC().Format(time.RFC3339Nano) + `"}`
+	request := httptest.NewRequest(http.MethodPost, "http://castdock.test/api/episodes/42/playback", strings.NewReader(body))
+	request.Header.Set("Origin", "http://castdock.test")
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	server.Handler().ServeHTTP(response, request)
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+	if logs.Len() != 0 {
+		t.Fatalf("an unsubscribed episode is not a server error, logged: %s", logs.String())
 	}
 }
