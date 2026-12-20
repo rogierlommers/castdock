@@ -219,6 +219,16 @@ struct PlaybackUpdate: Encodable {
     let clientUpdatedAt: String
 }
 
+struct PlayedUpdate: Encodable {
+    let clientUpdatedAt: String
+
+    /// Milliseconds are kept, as in the player's saves: within one second, the order of a save and
+    /// "mark as played" would otherwise be lost.
+    init(_ date: Date) {
+        clientUpdatedAt = date.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+    }
+}
+
 struct PlaybackUpdateResponse: Decodable {
     let nextEpisodeUrl: String?
 }

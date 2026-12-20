@@ -11,7 +11,7 @@ import {
 } from "react";
 
 import { coordinateAuthoritativeRefresh } from "../api/authoritativeRefresh";
-import { APIClientError, apiRequest, type APIPath } from "../api/client";
+import { APIClientError, apiRequest, markEpisodePlayed, type APIPath } from "../api/client";
 import type { components } from "../api/generated";
 import { registerAuthCleanup } from "../auth/AuthProvider";
 import { PLAYBACK_RATES } from "./playbackRates";
@@ -753,7 +753,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     let canonical: Episode | undefined;
     let reconciliationFailed = false;
     try {
-      await apiRequest<void>(pathForEpisode(initiatingEpisode.id, "/played"), { method: "POST" });
+      // Stamped after this player's last save, so none of them can be newer than the action.
+      const clientUpdatedAtMs = Math.max(Date.now(), lastClientUpdatedAtMs.current + 1);
+      lastClientUpdatedAtMs.current = clientUpdatedAtMs;
+      await markEpisodePlayed(initiatingEpisode.id, new Date(clientUpdatedAtMs));
       succeeded = true;
     } catch {
       try {

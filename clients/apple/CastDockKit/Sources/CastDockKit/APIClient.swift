@@ -257,7 +257,15 @@ actor APIClient {
 
     func queue(id: Int64) async throws { try await emptyAction(path: "/api/episodes/\(id)/queue") }
     func archive(id: Int64) async throws { try await emptyAction(path: "/api/episodes/\(id)/archive") }
-    func markPlayed(id: Int64) async throws { try await emptyAction(path: "/api/episodes/\(id)/played") }
+    /// Marks the episode played and archived. The request carries this device's clock, which the
+    /// server compares later playback saves with: a save sent just before this one can then no
+    /// longer undo it, and a device whose clock runs behind can listen again at once. Servers from
+    /// before the timestamp existed ignore the body.
+    func markPlayed(id: Int64, at date: Date = Date()) async throws {
+        let body = try encoder.encode(PlayedUpdate(date))
+        let (_, response) = try await authenticatedRequest(path: "/api/episodes/\(id)/played", method: "POST", body: body)
+        guard response.statusCode == 204 else { throw APIError.server(response.statusCode) }
+    }
 
     func reorder(id: Int64, position: Int) async throws {
         let body = try encoder.encode(QueueReorder(episodeId: id, targetPosition: position))

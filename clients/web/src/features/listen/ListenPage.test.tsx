@@ -427,4 +427,31 @@ describe("ListenPage", () => {
     expect(playbackUpdates.every((update) => update.completed === false)).toBe(true);
     expect((screen.getByTestId("castdock-audio") as HTMLAudioElement).getAttribute("src")).toBeNull();
   });
+
+  it("sends this device's clock when marking Inbox and Up Next episodes played", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path === "/api/home") return json(home);
+      if (path.endsWith("/played")) return new Response(null, { status: 204 });
+      throw new Error(`Unexpected request ${path}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderListen();
+    const user = userEvent.setup();
+
+    for (const id of [1, 2]) {
+      const summary = await screen.findByRole("button", { name: `Episode ${id}, show actions` });
+      await user.click(summary);
+      const before = Date.now();
+      await user.click(within(summary.closest("article")!).getByRole("button", { name: "Mark as played" }));
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(`/api/episodes/${id}/played`, expect.objectContaining({ method: "POST" })));
+      const [, options] = fetchMock.mock.calls.find(([called]) => called === `/api/episodes/${id}/played`) as unknown as [string, RequestInit];
+      const sent = JSON.parse(String(options.body)) as Record<string, string>;
+      expect(Object.keys(sent)).toEqual(["clientUpdatedAt"]);
+      expect(Date.parse(sent.clientUpdatedAt)).toBeGreaterThanOrEqual(before);
+      expect(Date.parse(sent.clientUpdatedAt)).toBeLessThanOrEqual(Date.now());
+      // Each row unlocks again once its refresh has been applied.
+      await waitFor(() => expect(within(summary.closest("article")!).getByRole("button", { name: "Mark as played" })).toBeEnabled());
+    }
+  });
 });

@@ -5,7 +5,7 @@ import { CSS } from "@dnd-kit/utilities";
 import { useRef, useState, type ReactNode } from "react";
 
 import { coordinateAuthoritativeRefresh } from "../../api/authoritativeRefresh";
-import { apiRequest, type APIPath } from "../../api/client";
+import { apiRequest, markEpisodePlayed, type APIPath } from "../../api/client";
 import { Button } from "../../components/Control";
 import { EpisodeRow, type EpisodeAction } from "../../components/EpisodeRow";
 import { formatSpan } from "../../lib/formatters";
@@ -127,7 +127,7 @@ export function ListenPage() {
           if (player.episode?.id === episode.id) {
             void mutate("Mark as played", markLoadedEpisodePlayed, episode.id, false);
           } else {
-            void mutate("Mark as played", () => apiRequest<void>(episodePath(episode.id, "played"), { method: "POST" }), episode.id);
+            void mutate("Mark as played", () => markEpisodePlayed(episode.id), episode.id);
           }
         },
       },
@@ -139,7 +139,7 @@ export function ListenPage() {
     return [
       { label: "Play now", shortLabel: "Play", icon: "play", prominent: true, onAction: () => void player.loadEpisode(episode.id, true) },
       { label: "Archive", icon: "archive", disabled: pending, onAction: () => void mutate("Archive", () => apiRequest<void>(episodePath(episode.id, "archive"), { method: "POST" }), episode.id) },
-      { label: "Mark as played", shortLabel: "Played", icon: "played", disabled: pending, onAction: () => void mutate("Mark as played", () => apiRequest<void>(episodePath(episode.id, "played"), { method: "POST" }), episode.id) },
+      { label: "Mark as played", shortLabel: "Played", icon: "played", disabled: pending, onAction: () => void mutate("Mark as played", () => markEpisodePlayed(episode.id), episode.id) },
     ];
   }
 

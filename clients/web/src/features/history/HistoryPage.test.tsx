@@ -139,7 +139,11 @@ describe("HistoryPage", () => {
     await user.click(second);
     const secondRow = second.closest("article")!;
     await user.click(within(secondRow).getByRole("button", { name: "Mark as played" }));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/episodes/2/played", expect.objectContaining({ method: "POST" })));
+    // The request carries this device's clock for the server to order later saves against.
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/episodes/2/played", expect.objectContaining({
+      method: "POST",
+      body: expect.stringMatching(/^\{"clientUpdatedAt":"\d{4}-\d{2}-\d{2}T[\d:.]+Z"\}$/),
+    })));
     await user.click(within(secondRow).getByRole("button", { name: "Archive" }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/episodes/2/archive", expect.objectContaining({ method: "POST" })));
     expect(historyReads).toBeGreaterThan(1);
