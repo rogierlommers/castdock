@@ -74,32 +74,32 @@ struct FeedDetail: Decodable {
 
 public struct Episode: Decodable, Identifiable, Equatable, Sendable {
     public let id: Int64
-    public let feedId: Int64
+    let feedId: Int64
     public let podcastTitle: String
     public let title: String
-    public let description: String
-    public let descriptionHtml: String?
-    public let publishedAt: String?
-    public let durationSeconds: Int
-    public let enclosureUrl: String
-    public let enclosureType: String
-    public let imageUrl: String?
-    public let state: EpisodeState
-    public let queuePosition: Int?
-    public let positionSeconds: Double
-    public let playedDuration: Double
-    public let completed: Bool
-    public let playbackUpdatedAt: String?
-    public let playbackSpeed: Double
+    let description: String
+    let descriptionHtml: String?
+    let publishedAt: String?
+    let durationSeconds: Int
+    let enclosureUrl: String
+    let enclosureType: String
+    let imageUrl: String?
+    let state: EpisodeState
+    let queuePosition: Int?
+    let positionSeconds: Double
+    let playedDuration: Double
+    let completed: Bool
+    let playbackUpdatedAt: String?
+    let playbackSpeed: Double
 
-    public var enclosureURL: URL? { URL(string: enclosureUrl) }
-    public var publishedDate: Date? {
+    var enclosureURL: URL? { URL(string: enclosureUrl) }
+    var publishedDate: Date? {
         APIDate.parse(publishedAt)
     }
-    public var playbackUpdatedDate: Date? { APIDate.parse(playbackUpdatedAt) }
-    public var imageURL: URL? { imageUrl.flatMap(URL.init(string:)) }
+    var playbackUpdatedDate: Date? { APIDate.parse(playbackUpdatedAt) }
+    var imageURL: URL? { imageUrl.flatMap(URL.init(string:)) }
     /// "12 Dec 2026 · 48 min", omitting whichever part is unknown.
-    public var metadataText: String? {
+    var metadataText: String? {
         var parts: [String] = []
         if let publishedDate { parts.append(publishedDate.formatted(date: .abbreviated, time: .omitted)) }
         if durationSeconds > 0 {

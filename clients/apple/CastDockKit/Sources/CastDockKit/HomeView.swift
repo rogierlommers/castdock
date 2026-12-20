@@ -75,14 +75,7 @@ public struct HomeView: View {
             }
             .navigationTitle("Listen")
             .refreshable { await model.refresh() }
-            .toolbar {
-                #if os(iOS)
-                // macOS lists reorder by dragging, without an edit mode.
-                if !model.upNext.isEmpty {
-                    ToolbarItem(placement: .trailingAction) { EditButton() }
-                }
-                #endif
-            }
+            .reorderEditButton(isShown: !model.upNext.isEmpty)
             .overlay { if model.isLoading && model.inbox.isEmpty && model.upNext.isEmpty { ProgressView() } }
             .navigationDestination(item: $subscriptionRoute) { route in
                 SubscriptionView(route: route)

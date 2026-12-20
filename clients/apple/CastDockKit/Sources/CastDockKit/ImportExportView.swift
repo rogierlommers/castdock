@@ -1,8 +1,5 @@
 import SwiftUI
 import UniformTypeIdentifiers
-#if os(macOS)
-import AppKit
-#endif
 
 /// OPML import and export, mirroring the web client's Import/export section. Imports run as
 /// server-owned background work; this view only uploads the file and polls the shared progress.
@@ -138,18 +135,7 @@ struct ImportExportView: View {
             let contents = try await model.withClient { try await $0.exportOPML() }
             let date = Date().formatted(.iso8601.year().month().day())
             let filename = "castdock-subscriptions-\(date).opml"
-            #if os(macOS)
-            // A Mac saves a file where the user chooses; the share menu is for sending it elsewhere.
-            let panel = NSSavePanel()
-            panel.nameFieldStringValue = filename
-            panel.allowedContentTypes = [Self.opmlType]
-            guard await panel.begin() == .OK, let url = panel.url else { return }
-            try contents.write(to: url, options: .atomic)
-            #else
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
-            try contents.write(to: url, options: .atomic)
-            exportedFile = ShareRequest(items: [url])
-            #endif
+            exportedFile = try await FileExport.deliver(contents, filename: filename, type: Self.opmlType)
         } catch {
             message = error.localizedDescription
         }

@@ -34,6 +34,9 @@ actor APIClient {
         #endif
     }()
 
+    /// The platform as shown to the user, such as in the System screen's app version.
+    static let platformName = clientName == "macos" ? "macOS" : "iOS"
+
     private let configuration: ServerConfiguration
     private let session: URLSession
     private let encoder = JSONEncoder()
@@ -71,6 +74,16 @@ actor APIClient {
         let (_, response) = try await request(path: "/api/session", method: "POST", body: body)
         if response.statusCode == 401 { throw APIError.invalidCredentials }
         guard response.statusCode == 204 else { throw APIError.server(response.statusCode) }
+    }
+
+    /// Ends this device's session on the server. Waits a few seconds at most and reports nothing:
+    /// the caller forgets the server either way.
+    func logout() async {
+        guard let url = URL(string: "/api/session", relativeTo: configuration.serverURL) else { return }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
+        request.httpMethod = "DELETE"
+        request.setValue(Self.clientName, forHTTPHeaderField: "X-CastDock-Client")
+        _ = try? await session.data(for: request)
     }
 
     func home() async throws -> HomeResponse {

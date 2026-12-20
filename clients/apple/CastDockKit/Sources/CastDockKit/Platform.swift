@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 #if canImport(UIKit)
 import UIKit
@@ -135,6 +136,19 @@ extension View {
         #endif
     }
 
+    /// iOS lists reorder in edit mode, entered with this button. macOS lists reorder by dragging.
+    func reorderEditButton(isShown: Bool) -> some View {
+        #if os(iOS)
+        toolbar {
+            if isShown {
+                ToolbarItem(placement: .topBarTrailing) { EditButton() }
+            }
+        }
+        #else
+        self
+        #endif
+    }
+
     /// The system share sheet on iOS, the sharing-service menu on macOS.
     func shareSheet(_ request: Binding<ShareRequest?>) -> some View {
         #if os(iOS)
@@ -153,6 +167,26 @@ extension View {
 struct ShareRequest: Identifiable {
     let id = UUID()
     let items: [Any]
+}
+
+@MainActor
+enum FileExport {
+    /// Hands a file the app produced to the user. A Mac saves it where the user chooses, and nil
+    /// comes back (also when they cancel); iOS gets a temporary file to pass to the share sheet.
+    static func deliver(_ contents: Data, filename: String, type: UTType) async throws -> ShareRequest? {
+        #if os(macOS)
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = filename
+        panel.allowedContentTypes = [type]
+        guard await panel.begin() == .OK, let url = panel.url else { return nil }
+        try contents.write(to: url, options: .atomic)
+        return nil
+        #else
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
+        try contents.write(to: url, options: .atomic)
+        return ShareRequest(items: [url])
+        #endif
+    }
 }
 
 @MainActor
@@ -208,6 +242,142 @@ private struct SharingServicePicker: NSViewRepresentable {
 
     final class Coordinator {
         var shownRequestID: UUID?
+    }
+}
+#endif
+
+extension ShowNotesShareItem {
+    /// What to hand to the share UI: iOS asks this object per target, macOS services take rich text.
+    var shareItems: [Any] {
+        #if os(iOS)
+        [self]
+        #else
+        [rich]
+        #endif
+    }
+}
+
+#if os(iOS)
+extension ShowNotesShareItem: UIActivityItemSource {
+    private static let richTextActivities: Set<UIActivity.ActivityType> = [
+        .mail, .copyToPasteboard, UIActivity.ActivityType("com.apple.mobilenotes.SharingExtension"),
+    ]
+
+    func activityViewControllerPlaceholderItem(_ controller: UIActivityViewController) -> Any { plain }
+
+    func activityViewController(_ controller: UIActivityViewController, itemForActivityType activityType: UIActivity.ActivityType?) -> Any? {
+        if let activityType, Self.richTextActivities.contains(activityType) { return rich }
+        return plain
+    }
+
+    func activityViewController(_ controller: UIActivityViewController, subjectForActivityType activityType: UIActivity.ActivityType?) -> String {
+        subject
+    }
+}
+#endif
+
+/// Shows attributed text with selectable text and web links that open in the browser.
+#if canImport(UIKit)
+struct RichTextView: UIViewRepresentable {
+    let text: NSAttributedString
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UITextView {
+        let textView = UITextView()
+        textView.backgroundColor = .clear
+        textView.isEditable = false
+        textView.isSelectable = true
+        textView.isScrollEnabled = false
+        textView.textContainerInset = .zero
+        textView.textContainer.lineFragmentPadding = 0
+        // Colour alone marks links: an underline also spans a list item's leading tab indent.
+        textView.linkTextAttributes = [.foregroundColor: UIColor.link]
+        textView.delegate = context.coordinator
+        textView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return textView
+    }
+
+    func updateUIView(_ textView: UITextView, context: Context) {
+        guard context.coordinator.text !== text else { return }
+        context.coordinator.text = text
+        textView.attributedText = text
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
+        // Always answer with a concrete size: SwiftUI also asks with no width (ideal size).
+        let width = proposal.width.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? 320
+        let size = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        return CGSize(width: width, height: ceil(size.height))
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var text: NSAttributedString?
+
+        func textView(
+            _ textView: UITextView,
+            primaryActionFor textItem: UITextItem,
+            defaultAction: UIAction
+        ) -> UIAction? {
+            guard case .link(let url) = textItem.content else { return defaultAction }
+            guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return nil }
+            return UIAction { _ in UIApplication.shared.open(url) }
+        }
+    }
+}
+#else
+struct RichTextView: NSViewRepresentable {
+    let text: NSAttributedString
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSTextView {
+        // TextKit 1, so the layout manager below can measure the text for a given width.
+        let textView = NSTextView(usingTextLayoutManager: false)
+        textView.drawsBackground = false
+        textView.isEditable = false
+        textView.isSelectable = true
+        textView.textContainerInset = .zero
+        textView.textContainer?.lineFragmentPadding = 0
+        textView.textContainer?.widthTracksTextView = true
+        textView.isVerticallyResizable = false
+        // Colour alone marks links: an underline also spans a list item's leading tab indent.
+        textView.linkTextAttributes = [.foregroundColor: PlatformColor.linkText, .cursor: NSCursor.pointingHand]
+        textView.delegate = context.coordinator
+        textView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return textView
+    }
+
+    func updateNSView(_ textView: NSTextView, context: Context) {
+        guard context.coordinator.text !== text else { return }
+        context.coordinator.text = text
+        textView.textStorage?.setAttributedString(text)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSTextView, context: Context) -> CGSize? {
+        // Always answer with a concrete size: SwiftUI also asks with no width (ideal size).
+        let width = proposal.width.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? 320
+        guard let container = nsView.textContainer, let layoutManager = nsView.layoutManager else { return nil }
+        // Measure at the proposed width, then hand the container back: it tracks the view's own
+        // width, and a later ideal-size question (no width) must not leave it narrower than the view.
+        let laidOutSize = container.containerSize
+        container.containerSize = CGSize(width: width, height: .greatestFiniteMagnitude)
+        layoutManager.ensureLayout(for: container)
+        let height = ceil(layoutManager.usedRect(for: container).height)
+        container.containerSize = laidOutSize
+        return CGSize(width: width, height: height)
+    }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var text: NSAttributedString?
+
+        func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+            let url = (link as? URL) ?? (link as? String).flatMap(URL.init(string:))
+            // Returning true marks the click handled, so anything but a web link does nothing.
+            guard let url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return true }
+            NSWorkspace.shared.open(url)
+            return true
+        }
     }
 }
 #endif
