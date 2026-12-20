@@ -33,10 +33,12 @@ The first launch asks for a server URL and optional CastDock credentials. Connec
 - Last sync shows the last successful library refresh or playback sync. A failed sync replaces it with the latest error until a subsequent sync succeeds. Status is kept for the current connection in memory and resets on disconnect or app restart; media downloads and playback-speed changes do not update it.
 - Automatic server refresh whenever the app becomes active. Inbox and Up Next reload, and a paused Now Playing episode adopts the server's position and playback speed or clears if it was completed on another client. Active local playback is not restarted or repositioned by the refresh.
 - Cached artwork for active episodes and automatic Up Next audio downloads over Wi-Fi or cellular
-- Offline playback from cached audio, with cached artwork and audio deleted when an episode is archived
+- Offline playback from cached audio, with cached artwork and audio deleted when an episode is archived. A cached file that will not play is deleted and the episode continues from the publisher's audio; a download keeps running across refreshes and stops only when its episode leaves the inbox and Up Next
 - A System offline-cache overview listing every cached file, its episode, and its size
 - Background audio, Now Playing metadata and lock-screen controls
 - CarPlay audio templates for Up Next and Inbox, with shared playback and system Now Playing controls (requires Apple's CarPlay audio entitlement)
+- Play on an episode that has been paused for more than a few seconds (in the app, on the Lock Screen, or from a headset) first asks the server where it is, so it continues where another device stopped, or leaves Now Playing if it was finished there; without an answer within three seconds it plays from the position the phone has
+- An episode that ends while the phone is offline is marked played as soon as the server is reachable again (on the next refresh, or when you tap Play), as long as the app has not been quit in between
 - Play/pause controls follow AVPlayer state and audio interruptions. If another app takes audio control, CastDock stays paused until you explicitly resume; returning to the app does not take audio back.
 
 Library management, Archive, Recent Published, Play History and OPML remain web-only in this milestone.
@@ -168,3 +170,6 @@ After changing lifecycle or audio-session handling, also check on a physical iPh
 2. With CastDock paused in the background, change the episode position or feed speed in the web client. Return to CastDock: paused Now Playing should adopt the server values.
 3. Play an episode, start audio in another app, then return to CastDock. The control should offer Play, remain paused, and resume only when tapped. Repeat after manually pausing CastDock before starting the other app.
 4. Background and foreground CastDock while it continues playing: playback should continue without a restart or seek.
+5. Pause an episode, lock the phone, play it further in the web client and pause there. Press Play on the Lock Screen: playback should continue from the web position. Repeat in airplane mode: it should start from the phone's position after a short wait.
+6. Unplug headphones while an episode plays: the web client should show the episode paused at that position after its next refresh.
+7. Let an episode end in airplane mode, then turn the network back on and open CastDock: the episode should leave Up Next and the next one should be loaded, paused.

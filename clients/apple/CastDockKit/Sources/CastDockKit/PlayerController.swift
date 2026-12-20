@@ -77,6 +77,8 @@ public final class PlayerController: ObservableObject {
     var onEpisodeLoaded: ((Int64) -> Void)?
     var onSyncCompleted: ((APIClient, String?) -> Void)?
     var cachedMediaURL: ((Episode) async -> URL?)?
+    /// Called when the cached copy of an episode would not play, so the file can be deleted.
+    var onCachedMediaFailed: ((Episode) async -> Void)?
     /// Where the Now Playing artwork comes from: the cached file when there is one, else the episode image.
     var artworkURL: ((Episode) -> URL?)?
     var artworkSession: URLSession = .shared
@@ -85,6 +87,25 @@ public final class PlayerController: ObservableObject {
     private var client: APIClient?
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
+    private var failureObserver: NSObjectProtocol?
+    private var itemStatusObservation: NSKeyValueObservation?
+    /// Whether the loaded item plays this device's cached file rather than the publisher's URL.
+    private var loadedFromCache = false
+    /// The loaded item failed. AVPlayer never plays a failed item again, so Play builds a new one.
+    private var mediaFailed = false
+    /// Set from the moment a new item is attached until its seek to the resume position lands.
+    /// AVPlayer reports position 0 (or the previous item's position) in that window.
+    private var resumeSeekPending = false
+    /// The episode that played to its end while its completion could not be saved.
+    private var unsavedCompletionEpisodeID: Int64?
+    private var completionRetry: (id: UUID, task: Task<Void, Never>)?
+    private var resumeTask: Task<Void, Never>?
+    /// When the loaded episode's playback state last came from, or was accepted by, the server.
+    private var lastServerExchangeAt = Date.distantPast
+    /// A paused episode is compared with the server before it resumes once this much time has passed.
+    var reconcileBeforeResumeAfter: TimeInterval = 10
+    /// How long resuming waits for that comparison; tests shorten it.
+    var resumeReconcileTimeout: Duration = .seconds(3)
     private var playbackStateObservation: NSKeyValueObservation?
     private var interruptionObserver: AnyCancellable?
     private var startPlaybackTask: Task<Void, Never>?
@@ -103,6 +124,8 @@ public final class PlayerController: ObservableObject {
     /// When playback last changed on this device; decides whether unsaved progress or the server's copy is newer.
     private var lastPlaybackChangeAt = Date.distantPast
     private var hasUnsavedPlayback: Bool { playbackSyncRevision != savedPlaybackSyncRevision }
+    /// The change a save in flight is sending; a second request for the same change is not sent.
+    private var savingPlaybackSyncRevision: Int?
     private var mediaLoadGeneration = 0
     private var nowPlayingArtwork: MPMediaItemArtwork?
     private var artworkTask: Task<Void, Never>?
@@ -127,19 +150,24 @@ public final class PlayerController: ObservableObject {
             }
         #endif
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1, preferredTimescale: 2), queue: .main) { [weak self] time in
-            DispatchQueue.main.async { [weak self] in
-                // A tick delivered after the item was unloaded carries no position for the shown episode.
-                guard let self, self.player.currentItem != nil else { return }
-                let position = max(time.seconds, 0)
-                if self.isPlaying, self.currentTime != position { self.recordPlaybackChange() }
-                self.currentTime = position
-                self.duration = self.player.currentItem?.duration.seconds.isFinite == true ? self.player.currentItem!.duration.seconds : 0
-                self.updateNowPlaying()
-                if self.isPlaying && Date().timeIntervalSince(self.lastPeriodicSync) >= 5 {
-                    self.lastPeriodicSync = Date()
-                    Task { await self.sync() }
-                }
-            }
+            DispatchQueue.main.async { [weak self] in self?.playbackTimeDidChange(to: time.seconds) }
+        }
+    }
+
+    /// One tick of the player's clock. A tick for an item that was unloaded, or that arrives before
+    /// a newly loaded item has reached its resume position, carries no position for the shown
+    /// episode: recording it would save 0, or the previous episode's position, against this one.
+    func playbackTimeDidChange(to seconds: Double) {
+        guard let item = player.currentItem, !resumeSeekPending, seconds.isFinite else { return }
+        let position = max(seconds, 0)
+        if isPlaying, currentTime != position { recordPlaybackChange() }
+        currentTime = position
+        let itemDuration = item.duration.seconds
+        duration = itemDuration.isFinite ? itemDuration : 0
+        updateNowPlaying()
+        if isPlaying && Date().timeIntervalSince(lastPeriodicSync) >= 5 {
+            lastPeriodicSync = Date()
+            Task { await self.sync() }
         }
     }
 
@@ -150,8 +178,19 @@ public final class PlayerController: ObservableObject {
         let loadGeneration = mediaLoadGeneration
         let localMediaURL = await cachedMediaURL?(episode)
         guard !Task.isCancelled, mediaLoadGeneration == loadGeneration else { return }
+        cancelResume()
+        // Not cancelled: a completion loads the next episode from inside its own task, and one
+        // for another episode ends at its next check of what is loaded.
+        completionRetry = nil
+        unsavedCompletionEpisodeID = nil
+        // The previous episode must stop before this one is shown: while it kept playing, its
+        // clock was recorded, and then saved, as this episode's position.
+        resumeSeekPending = true
+        player.pause()
+        isPlaying = false
         playbackRevision += 1
         savedPlaybackSyncRevision = playbackSyncRevision
+        lastServerExchangeAt = Date()
         speedUpdateGeneration += 1
         speedUpdateTask?.cancel()
         speedUpdateTask = nil
@@ -177,22 +216,93 @@ public final class PlayerController: ObservableObject {
             errors.media = "This episode does not contain a playable audio URL."
             return
         }
-        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
-        let item = AVPlayerItem(url: url)
-        player.replaceCurrentItem(with: item)
-        endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
-            Task { @MainActor in await self?.playbackDidReachEnd() }
-        }
-        let resumeAt = CMTime(seconds: resumePosition, preferredTimescale: 600)
-        await player.seek(to: resumeAt, toleranceBefore: .zero, toleranceAfter: .zero)
-        guard !Task.isCancelled, mediaLoadGeneration == loadGeneration else { return }
+        loadedFromCache = localMediaURL != nil
+        guard await attachMedia(at: url, resumeAt: resumePosition, generation: loadGeneration) else { return }
         updateNowPlaying()
         if autoplay { await playForSelection() }
     }
 
-    private func unloadMedia() {
+    /// Replaces the player's item and moves it to `resumeAt`. False when another load, or a stop,
+    /// took over while the seek ran.
+    private func attachMedia(at url: URL, resumeAt position: Double, generation: Int) async -> Bool {
+        removeItemObservers()
+        resumeSeekPending = true
+        mediaFailed = false
+        let item = AVPlayerItem(url: url)
+        player.replaceCurrentItem(with: item)
+        // The notifications hop to the main actor, where another episode may be loaded by the time
+        // they run; they carry their item so a late one cannot be taken for the loaded episode's.
+        endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self, weak item] _ in
+            Task { @MainActor in
+                guard let self, let item, self.player.currentItem === item else { return }
+                await self.playbackDidReachEnd()
+            }
+        }
+        failureObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: .main) { [weak self, weak item] notification in
+            let reason = (notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)?.localizedDescription
+            Task { @MainActor in
+                guard let self, let item else { return }
+                await self.playbackFailed(for: item, reason: reason)
+            }
+        }
+        itemStatusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+            guard item.status == .failed else { return }
+            let reason = item.error?.localizedDescription
+            Task { @MainActor [weak self, weak item] in
+                guard let self, let item else { return }
+                await self.playbackFailed(for: item, reason: reason)
+            }
+        }
+        let resumeAt = CMTime(seconds: position, preferredTimescale: 600)
+        await player.seek(to: resumeAt, toleranceBefore: .zero, toleranceAfter: .zero)
+        guard !Task.isCancelled, mediaLoadGeneration == generation else { return false }
+        // Not the current item when a failed cached file was replaced while this seek ran; the
+        // replacement clears the flag once its own seek lands, and the load goes on with it.
+        if player.currentItem === item { resumeSeekPending = false }
+        return true
+    }
+
+    private func removeItemObservers() {
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        if let failureObserver { NotificationCenter.default.removeObserver(failureObserver) }
         endObserver = nil
+        failureObserver = nil
+        itemStatusObservation?.invalidate()
+        itemStatusObservation = nil
+    }
+
+    /// The loaded item could not be played. A cached file that fails (a truncated download, an
+    /// error page saved as audio) is deleted and the episode continues from the publisher's URL
+    /// at the same position; anything else is reported, because AVPlayer fails silently.
+    func playbackFailed(for item: AVPlayerItem, reason: String?) async {
+        guard player.currentItem === item, let episode else { return }
+        let wantedPlayback = isPlaying || startPlaybackTask != nil
+        if loadedFromCache, let remoteURL = episode.enclosureURL {
+            loadedFromCache = false
+            cancelPlaybackStart()
+            let generation = mediaLoadGeneration
+            let position = currentTime
+            await onCachedMediaFailed?(episode)
+            guard mediaLoadGeneration == generation, self.episode?.id == episode.id else { return }
+            guard await attachMedia(at: remoteURL, resumeAt: position, generation: generation) else { return }
+            updateNowPlaying()
+            if wantedPlayback { play() }
+            return
+        }
+        cancelPlaybackStart()
+        player.pause()
+        isPlaying = false
+        mediaFailed = true
+        errors.media = reason.map { "This episode could not be played: \($0)" } ?? "This episode could not be played."
+        updateNowPlaying()
+        await sync()
+    }
+
+    private func unloadMedia() {
+        removeItemObservers()
+        resumeSeekPending = false
+        mediaFailed = false
+        loadedFromCache = false
         player.pause()
         player.replaceCurrentItem(with: nil)
         isPlaying = false
@@ -200,10 +310,54 @@ public final class PlayerController: ObservableObject {
     }
 
     public func togglePlayback() {
-        if isPlaying || startPlaybackTask != nil {
+        if isPlaying || startPlaybackTask != nil || resumeTask != nil {
             pause()
         } else {
+            resume()
+        }
+    }
+
+    /// Play as the listener asks for it on a loaded episode (the play button, the Lock Screen, a
+    /// headset). An episode that has been paused for a while may have been played further, or
+    /// finished, on another device, so it is compared with the server first; the comparison is
+    /// skipped when the server cannot be reached in time.
+    func resume() {
+        guard player.currentItem != nil, !isPlaying, startPlaybackTask == nil, resumeTask == nil else { return }
+        guard let episode, let client, unsavedCompletionEpisodeID == nil,
+              Date().timeIntervalSince(lastServerExchangeAt) >= reconcileBeforeResumeAfter else {
             play()
+            return
+        }
+        let revision = playbackRevision
+        let timeout = resumeReconcileTimeout
+        resumeTask = Task { [weak self] in
+            let latest = await Self.latestEpisode(id: episode.id, client: client, timeout: timeout)
+            guard let self, !Task.isCancelled else { return }
+            self.resumeTask = nil
+            guard self.episode?.id == episode.id else { return }
+            // A seek made while the request ran is newer than the answer.
+            if let latest, self.playbackRevision == revision { await self.reconcileEpisode(latest) }
+            // Finished elsewhere: reconciling stopped the player, and there is nothing to resume.
+            guard !Task.isCancelled, self.episode?.id == episode.id else { return }
+            self.play()
+        }
+    }
+
+    private func cancelResume() {
+        resumeTask?.cancel()
+        resumeTask = nil
+    }
+
+    nonisolated private static func latestEpisode(id: Int64, client: APIClient, timeout: Duration) async -> Episode? {
+        await withTaskGroup(of: Episode?.self) { group in
+            group.addTask { try? await client.episode(id: id) }
+            group.addTask {
+                try? await Task.sleep(for: timeout)
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
         }
     }
 
@@ -211,6 +365,11 @@ public final class PlayerController: ObservableObject {
     func play() -> Task<Void, Never>? {
         guard player.currentItem != nil else { return nil }
         if let startPlaybackTask { return startPlaybackTask }
+        if unsavedCompletionEpisodeID != nil, unsavedCompletionEpisodeID == episode?.id {
+            // The episode is at its end and only its completion is missing: Play saves that and moves on.
+            retryUnsavedCompletion(autoplayNext: true)
+            return nil
+        }
         recordPlaybackChange()
         let requestID = UUID()
         let audioSession = audioSession
@@ -222,6 +381,11 @@ public final class PlayerController: ObservableObject {
                 guard !Task.isCancelled, let self else {
                     await audioSession.deactivate(for: requestID)
                     return
+                }
+                if self.mediaFailed, let url = self.episode?.enclosureURL {
+                    // For example a stream that failed while offline: try it again from where it stopped.
+                    self.errors.media = nil
+                    guard await self.attachMedia(at: url, resumeAt: self.currentTime, generation: self.mediaLoadGeneration) else { return }
                 }
                 self.startPlaybackTask = nil
                 self.pendingAudioRequestID = nil
@@ -273,9 +437,13 @@ public final class PlayerController: ObservableObject {
     func reconcilePlaybackState() {
         // Waiting for buffered media still has playback intent and should offer Pause.
         let playing = player.currentItem != nil && player.timeControlStatus != .paused
-        if isPlaying && !playing { recordPlaybackChange() }
+        let pausedBySystem = isPlaying && !playing
+        if pausedBySystem { recordPlaybackChange() }
         if isPlaying != playing { isPlaying = playing }
         updateNowPlaying()
+        // A pause the system made (headphones unplugged, another app took the audio route) is
+        // saved like one the listener made; otherwise the server keeps reporting the episode as playing.
+        if pausedBySystem { Task { await self.sync() } }
     }
 
     /// Adopts the server's copy of the loaded, paused episode, unless this device holds newer
@@ -283,6 +451,16 @@ public final class PlayerController: ObservableObject {
     /// instead, so a refresh cannot rewind it.
     func reconcileEpisode(_ latest: Episode) async {
         guard episode?.id == latest.id, !isPlaying, startPlaybackTask == nil, !suppressPlaybackSync else { return }
+        if unsavedCompletionEpisodeID == latest.id {
+            if latest.completed {
+                // An attempt that looked failed reached the server after all.
+                adopt(latest)
+            } else {
+                // The server is reachable again: finish what the end of the episode could not save.
+                await retryUnsavedCompletion(autoplayNext: false)?.value
+            }
+            return
+        }
         if hasUnsavedPlayback {
             let serverIsNewer = latest.playbackUpdatedDate.map { $0 > lastPlaybackChangeAt } ?? false
             if !serverIsNewer {
@@ -300,6 +478,7 @@ public final class PlayerController: ObservableObject {
         }
         playbackRevision += 1
         savedPlaybackSyncRevision = playbackSyncRevision
+        lastServerExchangeAt = Date()
         episode = latest
         currentTime = latest.positionSeconds
         duration = Double(latest.durationSeconds)
@@ -313,6 +492,7 @@ public final class PlayerController: ObservableObject {
 
     func pause() {
         if isPlaying || startPlaybackTask != nil { recordPlaybackChange() }
+        cancelResume()
         cancelPlaybackStart()
         player.pause()
         isPlaying = false
@@ -324,6 +504,8 @@ public final class PlayerController: ObservableObject {
         recordPlaybackChange()
         let maximum = duration > 0 ? duration : currentTime + max(seconds, 0)
         let target = min(max(currentTime + seconds, 0), maximum)
+        // Moving back from the end means listening again; reaching the end again completes it.
+        if target < maximum { unsavedCompletionEpisodeID = nil }
         player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
         currentTime = target
         Task { await sync() }
@@ -358,6 +540,13 @@ public final class PlayerController: ObservableObject {
 
     func stop() {
         cancelPlaybackStart()
+        cancelResume()
+        completionRetry = nil
+        unsavedCompletionEpisodeID = nil
+        removeItemObservers()
+        resumeSeekPending = false
+        mediaFailed = false
+        loadedFromCache = false
         mediaLoadGeneration += 1
         playbackRevision += 1
         savedPlaybackSyncRevision = playbackSyncRevision
@@ -408,7 +597,10 @@ public final class PlayerController: ObservableObject {
     }
 
     func sync() async {
-        guard !suppressPlaybackSync, playbackSyncRevision != savedPlaybackSyncRevision else { return }
+        // A system pause is reported twice (AVPlayer's state, then the interruption): one save is enough.
+        guard !suppressPlaybackSync, unsavedCompletionEpisodeID == nil,
+              playbackSyncRevision != savedPlaybackSyncRevision,
+              playbackSyncRevision != savingPlaybackSyncRevision else { return }
         await save(completed: false)
     }
 
@@ -419,6 +611,7 @@ public final class PlayerController: ObservableObject {
     }
 
     func pauseForPlayedTransition() {
+        cancelResume()
         cancelPlaybackStart()
         playbackRevision += 1
         suppressPlaybackSync = true
@@ -438,7 +631,29 @@ public final class PlayerController: ObservableObject {
     /// `suppressPlaybackSync` stays set until the next episode loads: it keeps a refresh that is in flight
     /// at the same moment from calling `reconcileEpisode`, which would see the finished episode as
     /// completed and `stop()` the player, cancelling the load of the next episode.
+    ///
+    /// When every attempt fails (the episode ended offline) the completion stays owed: the next
+    /// refresh that reaches the server, or the next Play, saves it through `retryUnsavedCompletion`.
     func playbackDidReachEnd() async {
+        await completeLoadedEpisode(retryDelays: completionRetryDelays, autoplayNext: true)
+    }
+
+    /// Tries once more to save a completion that the end of the episode could not save.
+    @discardableResult
+    private func retryUnsavedCompletion(autoplayNext: Bool) -> Task<Void, Never>? {
+        if let completionRetry { return completionRetry.task }
+        guard unsavedCompletionEpisodeID != nil, unsavedCompletionEpisodeID == episode?.id else { return nil }
+        let id = UUID()
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await self.completeLoadedEpisode(retryDelays: [], autoplayNext: autoplayNext)
+            if self.completionRetry?.id == id { self.completionRetry = nil }
+        }
+        completionRetry = (id, task)
+        return task
+    }
+
+    private func completeLoadedEpisode(retryDelays: [Duration], autoplayNext: Bool) async {
         guard let episode, let client else { return }
         let generation = mediaLoadGeneration
         let backgroundTask = BackgroundTask(name: "Advance Up Next")
@@ -461,22 +676,29 @@ public final class PlayerController: ObservableObject {
                 guard isCurrent() else { return }
                 errors.connectivity = error.localizedDescription
                 onSyncCompleted?(client, error.localizedDescription)
-                guard retries < completionRetryDelays.count else { return }
-                try? await Task.sleep(for: completionRetryDelays[retries])
+                guard retries < retryDelays.count else {
+                    unsavedCompletionEpisodeID = episode.id
+                    return
+                }
+                try? await Task.sleep(for: retryDelays[retries])
                 retries += 1
                 guard isCurrent() else { return }
             }
         }
+        // Earlier attempts, now or when the episode ended, may have reached the server after all.
+        let attemptedBefore = retries > 0 || unsavedCompletionEpisodeID == episode.id
         onSyncCompleted?(client, nil)
         errors.clearConnectivity()
         // Runs after the next episode loads, so the refresh it starts sees the new episode.
         defer { onPlaybackCompleted?(episode.id) }
         guard isCurrent() else { return }
+        unsavedCompletionEpisodeID = nil
         savedPlaybackSyncRevision = playbackSyncRevision
+        lastServerExchangeAt = Date()
 
         do {
             var nextID = response?.nextEpisodeUrl.flatMap { Int64($0.split(separator: "/").last ?? "") }
-            if nextID == nil, retries > 0 {
+            if nextID == nil, attemptedBefore {
                 // A failed attempt may have reached the server and advanced the queue already, so a
                 // retry no longer reports the next episode; Up Next's head is the same episode.
                 nextID = try await client.home().upNext.first?.id
@@ -484,7 +706,7 @@ public final class PlayerController: ObservableObject {
             guard let nextID, isCurrent() else { return }
             let next = try await client.episode(id: nextID)
             guard isCurrent() else { return }
-            await load(next, client: client, autoplay: true)
+            await load(next, client: client, autoplay: autoplayNext)
         } catch {
             guard isCurrent() else { return }
             errors.connectivity = error.localizedDescription
@@ -512,10 +734,13 @@ public final class PlayerController: ObservableObject {
     private func save(completed: Bool) async {
         guard let episode, let client else { return }
         let revision = playbackSyncRevision
+        savingPlaybackSyncRevision = revision
+        defer { if savingPlaybackSyncRevision == revision { savingPlaybackSyncRevision = nil } }
         do {
             _ = try await client.savePlayback(episodeID: episode.id, update: playbackUpdate(completed: completed))
             onSyncCompleted?(client, nil)
             savedPlaybackSyncRevision = max(savedPlaybackSyncRevision, revision)
+            lastServerExchangeAt = Date()
             errors.clearConnectivity()
         } catch {
             errors.connectivity = error.localizedDescription
@@ -529,7 +754,7 @@ public final class PlayerController: ObservableObject {
 
     private func configureRemoteCommands() {
         let commands = MPRemoteCommandCenter.shared()
-        commands.playCommand.addTarget { [weak self] _ in Task { @MainActor in self?.play() }; return .success }
+        commands.playCommand.addTarget { [weak self] _ in Task { @MainActor in self?.resume() }; return .success }
         commands.pauseCommand.addTarget { [weak self] _ in Task { @MainActor in self?.pause() }; return .success }
         commands.skipForwardCommand.preferredIntervals = [15]
         commands.skipForwardCommand.addTarget { [weak self] _ in Task { @MainActor in self?.seek(by: 15) }; return .success }
@@ -579,9 +804,21 @@ public final class PlayerController: ObservableObject {
         } else {
             guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return nil }
             let request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 20)
-            guard let (body, response) = try? await session.data(for: request),
+            guard let (bytes, response) = try? await session.bytes(for: request),
                   let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                   http.expectedContentLength <= Int64(maxArtworkBytes) else { return nil }
+            // Read as it arrives, so a body without a declared length stops at the limit too
+            // instead of being held in memory whole before it is measured.
+            var body = Data()
+            if http.expectedContentLength > 0 { body.reserveCapacity(Int(http.expectedContentLength)) }
+            do {
+                for try await byte in bytes {
+                    guard body.count < maxArtworkBytes else { return nil }
+                    body.append(byte)
+                }
+            } catch {
+                return nil
+            }
             data = body
         }
         guard data.count <= maxArtworkBytes, let image = PlatformImage(data: data) else { return nil }

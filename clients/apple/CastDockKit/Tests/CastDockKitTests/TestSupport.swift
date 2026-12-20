@@ -57,6 +57,7 @@ func makeClient() throws -> APIClient {
 
 func episodeJSON(
     id: Int64 = 1,
+    feedId: Int64 = 2,
     completed: Bool = false,
     position: Double = 12,
     speed: Double = 1.5,
@@ -64,7 +65,7 @@ func episodeJSON(
     playbackUpdatedAt: String? = nil
 ) -> String {
     let updated = playbackUpdatedAt.map { #","playbackUpdatedAt":"\#($0)""# } ?? ""
-    return #"{"id":\#(id),"feedId":2,"podcastTitle":"Show","title":"Episode","description":"","durationSeconds":60,"enclosureUrl":"\#(enclosureUrl)","enclosureType":"audio/mpeg","state":"archived","positionSeconds":\#(position),"playedDuration":60,"completed":\#(completed),"playbackSpeed":\#(speed)\#(updated)}"#
+    return #"{"id":\#(id),"feedId":\#(feedId),"podcastTitle":"Show","title":"Episode","description":"","durationSeconds":60,"enclosureUrl":"\#(enclosureUrl)","enclosureType":"audio/mpeg","state":"archived","positionSeconds":\#(position),"playedDuration":60,"completed":\#(completed),"playbackSpeed":\#(speed)\#(updated)}"#
 }
 
 /// The body of a request as a `URLProtocol` sees it, where uploads arrive as a stream.
@@ -93,6 +94,7 @@ final class StubAVPlayer: AVPlayer {
         var playbackStatus: AVPlayer.TimeControlStatus = .paused
         var lastSeekTime: CMTime?
         var lastResumeSeekTime: CMTime?
+        var resumeSeekGate: (@Sendable () async -> Void)?
     }
 
     nonisolated private let state = OSAllocatedUnfairLock(initialState: State())
@@ -105,8 +107,17 @@ final class StubAVPlayer: AVPlayer {
 
     override func replaceCurrentItem(with item: AVPlayerItem?) { state.withLock { $0.item = item } }
     override func seek(to time: CMTime, toleranceBefore: CMTime, toleranceAfter: CMTime) async -> Bool {
-        state.withLock { $0.lastResumeSeekTime = time }
+        let gate = state.withLock { state in
+            state.lastResumeSeekTime = time
+            return state.resumeSeekGate
+        }
+        await gate?()
         return true
+    }
+
+    /// Makes every later resume seek wait for `gate`, as a real player does while media loads.
+    nonisolated func holdResumeSeeks(until gate: (@Sendable () async -> Void)?) {
+        state.withLock { $0.resumeSeekGate = gate }
     }
     override func seek(to time: CMTime) { state.withLock { $0.lastSeekTime = time } }
     override func playImmediately(atRate rate: Float) { simulateStatus(.playing) }

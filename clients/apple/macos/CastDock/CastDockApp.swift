@@ -30,6 +30,10 @@ final class CastDockAppDelegate: NSObject, NSApplicationDelegate {
     /// An app whose only scene is a single `Window` quits with it by default. A podcast should keep
     /// playing with the window closed; the Dock icon and the Window menu bring it back.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        TextEntryShortcutGuard.install()
+    }
 }
 
 private struct MainWindow: View {

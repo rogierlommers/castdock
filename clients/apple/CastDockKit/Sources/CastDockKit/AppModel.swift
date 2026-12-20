@@ -22,6 +22,9 @@ public final class AppModel: ObservableObject {
     private var mediaCacheTask: Task<Void, Never>?
     private var completeUpNext: [Episode] = []
     private var playRequestGeneration = 0
+    private var activeRefreshes = 0
+    private var homeRequestsStarted = 0
+    private var latestAppliedHomeRequest = 0
 
     /// The app's model: connects with the configuration saved in the Keychain, if there is one.
     public convenience init() {
@@ -50,6 +53,12 @@ public final class AppModel: ObservableObject {
             let cachedURL = await self.mediaCache.cachedAudioURL(for: episode)
             self.cachedAudioURLs[episode.id] = cachedURL
             return cachedURL
+        }
+        player.onCachedMediaFailed = { [weak self] episode in
+            guard let self else { return }
+            self.cachedAudioURLs[episode.id] = nil
+            await self.mediaCache.discardAudio(for: episode)
+            self.cachedFiles = await self.mediaCache.files()
         }
         player.artworkURL = { [weak self] episode in
             self?.artworkURL(for: episode)
@@ -120,8 +129,14 @@ public final class AppModel: ObservableObject {
 
     private func refreshFromServer() async -> Bool {
         guard let apiClient else { return false }
+        // Refreshes overlap (a pull, an action's follow-up, a scene change); the indicator
+        // stays until the last one ends.
+        activeRefreshes += 1
         isLoading = true
-        defer { isLoading = false }
+        defer {
+            activeRefreshes -= 1
+            if activeRefreshes == 0 { isLoading = false }
+        }
         do {
             try await fetchLatestState(using: apiClient)
             guard !Task.isCancelled, self.apiClient === apiClient else { return false }
@@ -160,8 +175,13 @@ public final class AppModel: ObservableObject {
 
     private func fetchLatestState(using client: APIClient) async throws {
         let playbackRevision = player.playbackRevision
+        homeRequestsStarted += 1
+        let request = homeRequestsStarted
         let home = try await client.home()
         guard apiClient === client else { return }
+        // Answers can arrive out of order; one requested before the state now shown is older than it.
+        guard request > latestAppliedHomeRequest else { return }
+        latestAppliedHomeRequest = request
         apply(home)
 
         guard let episode = player.episode, !player.isPlaying,
@@ -225,6 +245,8 @@ public final class AppModel: ObservableObject {
         guard let episode = player.episode else { return false }
         player.pauseForPlayedTransition()
         let succeeded = await mutate(removingCachedMediaFor: episode.id) { try await $0.markPlayed(id: episode.id) }
+        // Another episode may have been started while the request ran; that one keeps playing.
+        guard player.episode?.id == episode.id else { return succeeded }
         if succeeded {
             player.stop()
         } else {
@@ -238,20 +260,25 @@ public final class AppModel: ObservableObject {
     @discardableResult
     func unsubscribe(feedID: Int64) async -> Bool {
         guard let apiClient else { return false }
-        let playingFeedEpisode = player.episode?.feedId == feedID
         var episodeIDs = Set((inbox + completeUpNext).filter { $0.feedId == feedID }.map(\.id))
-        if playingFeedEpisode, let episode = player.episode {
-            episodeIDs.insert(episode.id)
+        let pausedEpisodeID = player.episode.flatMap { $0.feedId == feedID ? $0.id : nil }
+        if let pausedEpisodeID {
+            episodeIDs.insert(pausedEpisodeID)
             player.pauseForPlayedTransition()
         }
         do {
             try await apiClient.unsubscribe(feedID: feedID)
         } catch {
-            if playingFeedEpisode { player.resumePlaybackSyncAfterFailedTransition() }
+            if let pausedEpisodeID, player.episode?.id == pausedEpisodeID { player.resumePlaybackSyncAfterFailedTransition() }
             errorMessage = error.localizedDescription
             return false
         }
-        if playingFeedEpisode { player.stop() }
+        // Whatever is loaded now decides: an episode of another podcast started while the request
+        // ran keeps playing, and one of this feed started meanwhile is stopped as well.
+        if let loaded = player.episode, loaded.feedId == feedID {
+            episodeIDs.insert(loaded.id)
+            player.stop()
+        }
         completeUpNext.removeAll { $0.feedId == feedID }
         upNext.removeAll { $0.feedId == feedID }
         inbox.removeAll { $0.feedId == feedID }
@@ -335,6 +362,9 @@ public final class AppModel: ObservableObject {
         player.stop()
         mediaCacheTask?.cancel()
         mediaCacheTask = nil
+        // Ends the session on the server too, so the cookie this device held stops being valid.
+        // Best effort: disconnecting must also work when the server is gone.
+        await apiClient?.logout()
         await mediaCache.clear()
         keychain.clear()
         HTTPCookieStorage.shared.cookies?.forEach(HTTPCookieStorage.shared.deleteCookie)

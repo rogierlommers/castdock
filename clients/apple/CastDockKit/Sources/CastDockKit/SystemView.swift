@@ -238,7 +238,7 @@ public struct SystemView: View {
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? "?"
         let build = info?["CFBundleVersion"] as? String ?? "?"
-        return "CastDock for iOS \(version) (\(build))"
+        return "CastDock for \(APIClient.platformName) \(version) (\(build))"
     }
 
     private func formatBytes(_ byteCount: Int64) -> String {

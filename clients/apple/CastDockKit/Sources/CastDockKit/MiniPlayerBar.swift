@@ -9,18 +9,12 @@ public extension View {
     }
 }
 
-public struct MiniPlayerBar: View {
+struct MiniPlayerBar: View {
     @ObservedObject var player: PlayerController
     let artworkURL: (Episode) -> URL?
     let open: () -> Void
 
-    public init(player: PlayerController, artworkURL: @escaping (Episode) -> URL?, open: @escaping () -> Void) {
-        self.player = player
-        self.artworkURL = artworkURL
-        self.open = open
-    }
-
-    public var body: some View {
+    var body: some View {
         if let episode = player.episode {
             HStack(spacing: 4) {
                 Button(action: open) {

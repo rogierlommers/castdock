@@ -21,6 +21,9 @@ final class PagedEpisodes: ObservableObject {
     private var fetch: ((Int) async throws -> EpisodeBatch)?
     private var loadedPages = 0
     private var generation = 0
+    /// A reload asked for while another request ran; it runs when that request ends, so the list
+    /// shows the state after the action that asked for it.
+    private var reloadRequested = false
 
     func reset(_ fetch: @escaping (Int) async throws -> EpisodeBatch) {
         generation += 1
@@ -31,6 +34,7 @@ final class PagedEpisodes: ObservableObject {
         loadedPages = 0
         errorMessage = nil
         isLoading = false
+        reloadRequested = false
     }
 
     func clear() {
@@ -42,10 +46,23 @@ final class PagedEpisodes: ObservableObject {
         loadedPages = 0
         errorMessage = nil
         isLoading = false
+        reloadRequested = false
     }
 
     func reload() async {
-        guard let fetch, !isLoading else { return }
+        guard fetch != nil else { return }
+        guard !isLoading else {
+            reloadRequested = true
+            return
+        }
+        repeat {
+            reloadRequested = false
+            await reloadOnce()
+        } while reloadRequested && !isLoading
+    }
+
+    private func reloadOnce() async {
+        guard let fetch else { return }
         let generation = generation
         isLoading = true
         defer { if generation == self.generation { isLoading = false } }
@@ -90,6 +107,10 @@ final class PagedEpisodes: ObservableObject {
         } catch {
             guard generation == self.generation else { return }
             errorMessage = error.localizedDescription
+        }
+        if reloadRequested, generation == self.generation {
+            isLoading = false
+            await reload()
         }
     }
 

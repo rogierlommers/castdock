@@ -37,6 +37,8 @@ The sidebar holds **Listen**, **Library**, **Play History**, **Discover**, and *
 | Faster / Slower | ⇧⌘↑ / ⇧⌘↓ |
 | Sync Now | ⌘R |
 
+While you type in a text field, Space and the ⇧⌘ arrow keys edit the text instead of controlling playback.
+
 The keyboard's media keys and the Now Playing control in Control Center also control playback. **Settings** (⌘,) shows the connected server and its last sync, and disconnects.
 
 The app sends `X-CastDock-Client: macos`, so the server's System page lists its requests and traffic separately from the iPhone and the web player.

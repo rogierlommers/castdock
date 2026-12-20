@@ -28,8 +28,22 @@ actor EpisodeMediaCache {
         let mimeType: String?
     }
 
+    private struct Download {
+        let episodeID: Int64
+        let task: Task<URL?, Never>
+    }
+
     private let rootDirectory: URL
     private let session: URLSession
+    /// Downloads in progress, by destination. They belong to the cache, not to the pass that
+    /// asked for them: every refresh starts a new pass, and a pass that restarted them would
+    /// fetch a long episode from its first byte again each time.
+    private var downloads: [URL: Download] = [:]
+    /// Sources whose answer was not usable media. Not asked again until the app restarts, because
+    /// the whole body is downloaded before the answer can be judged.
+    private var rejectedSources: Set<URL> = []
+    /// Artwork larger than this is not kept; publisher images are untrusted.
+    static let maxArtworkBytes: Int64 = 10 * 1024 * 1024
 
     init(directory: URL? = nil, session: URLSession = .shared) {
         if let directory {
@@ -111,6 +125,7 @@ actor EpisodeMediaCache {
     }
 
     func removeEpisode(_ episodeID: Int64) {
+        cancelDownloads { $0 == episodeID }
         for kind in CachedMediaKind.allCases {
             removeFiles(in: directory(for: kind)) { cachedEpisodeID(for: $0) == episodeID }
         }
@@ -127,7 +142,17 @@ actor EpisodeMediaCache {
         return FileManager.default.fileExists(atPath: destination.path) ? destination : nil
     }
 
+    /// Deletes an episode's cached audio that would not play, and does not download that source again.
+    func discardAudio(for episode: Episode) {
+        guard let sourceURL = episode.enclosureURL else { return }
+        rejectedSources.insert(sourceURL)
+        let destination = destinationURL(for: episode.id, kind: .audio, sourceURL: sourceURL, mimeType: episode.enclosureType)
+        downloads.removeValue(forKey: destination)?.task.cancel()
+        try? FileManager.default.removeItem(at: destination)
+    }
+
     func removeInactive(keeping activeEpisodeIDs: Set<Int64>) {
+        cancelDownloads { !activeEpisodeIDs.contains($0) }
         for kind in CachedMediaKind.allCases {
             removeFiles(in: directory(for: kind)) { url in
                 guard let episodeID = cachedEpisodeID(for: url) else { return true }
@@ -137,7 +162,16 @@ actor EpisodeMediaCache {
     }
 
     func clear() {
+        cancelDownloads { _ in true }
+        rejectedSources = []
         try? FileManager.default.removeItem(at: rootDirectory)
+    }
+
+    private func cancelDownloads(where matches: (Int64) -> Bool) {
+        for (destination, download) in downloads where matches(download.episodeID) {
+            download.task.cancel()
+            downloads[destination] = nil
+        }
     }
 
     func files() -> [CachedMediaFile] {
@@ -167,22 +201,32 @@ actor EpisodeMediaCache {
     }
 
     private func cacheFile(from sourceURL: URL, episodeID: Int64, kind: CachedMediaKind, mimeType: String?) async -> URL? {
-        guard !Task.isCancelled,
+        guard !Task.isCancelled, !rejectedSources.contains(sourceURL),
               let scheme = sourceURL.scheme?.lowercased(),
               scheme == "http" || scheme == "https" else { return nil }
 
         let destination = destinationURL(for: episodeID, kind: kind, sourceURL: sourceURL, mimeType: mimeType)
         if FileManager.default.fileExists(atPath: destination.path) { return destination }
+        // A new pass joins the download an earlier pass started instead of starting it again.
+        if let running = downloads[destination] { return await running.task.value }
 
+        let task = Task { await download(from: sourceURL, to: destination, kind: kind) }
+        downloads[destination] = Download(episodeID: episodeID, task: task)
+        let localURL = await task.value
+        if downloads[destination]?.task == task { downloads[destination] = nil }
+        return localURL
+    }
+
+    private func download(from sourceURL: URL, to destination: URL, kind: CachedMediaKind) async -> URL? {
         do {
             try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
             let (temporaryURL, response) = try await session.download(from: sourceURL)
+            defer { try? FileManager.default.removeItem(at: temporaryURL) }
             guard !Task.isCancelled,
                   let response = response as? HTTPURLResponse,
                   (200...299).contains(response.statusCode) else { return nil }
-            if kind == .artwork,
-               let contentType = response.value(forHTTPHeaderField: "Content-Type")?.lowercased(),
-               !contentType.hasPrefix("image/") {
+            guard Self.isUsable(response, at: temporaryURL, as: kind) else {
+                rejectedSources.insert(sourceURL)
                 return nil
             }
 
@@ -193,6 +237,26 @@ actor EpisodeMediaCache {
             return nil
         } catch {
             return FileManager.default.fileExists(atPath: destination.path) ? destination : nil
+        }
+    }
+
+    /// Whether a downloaded body is what was asked for. A captive portal or an expired link answers
+    /// 200 with a web page; saved as audio it would be played, and fail, instead of the real episode.
+    private static func isUsable(_ response: HTTPURLResponse, at file: URL, as kind: CachedMediaKind) -> Bool {
+        let contentType = response.value(forHTTPHeaderField: "Content-Type")?
+            .split(separator: ";").first?
+            .trimmingCharacters(in: .whitespaces).lowercased()
+        switch kind {
+        case .artwork:
+            if let contentType, !contentType.hasPrefix("image/") { return false }
+            let byteCount = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
+            return byteCount <= maxArtworkBytes
+        case .audio:
+            // Publishers label audio loosely (`application/octet-stream` is common), so only
+            // types that cannot be audio are refused.
+            guard let contentType else { return true }
+            let notMedia = ["application/json", "application/xml", "application/xhtml+xml"]
+            return !contentType.hasPrefix("text/") && !contentType.hasPrefix("image/") && !notMedia.contains(contentType)
         }
     }
 
