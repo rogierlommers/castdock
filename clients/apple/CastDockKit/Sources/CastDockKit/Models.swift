@@ -399,6 +399,9 @@ struct SystemInfo: Decodable {
         let accessLogEnabled: Bool
         let authenticationEnabled: Bool
         let sessionTTL: String
+        /// Absent on servers from before the Host check was reported.
+        let hostCheckEnabled: Bool?
+        let allowedHosts: [String]?
     }
 
     let runtime: Runtime

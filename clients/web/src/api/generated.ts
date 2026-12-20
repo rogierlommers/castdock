@@ -838,6 +838,10 @@ export interface components {
             sessionTTL: string;
             /** @description Podcast directory name (Podcast Index, Apple) or Off */
             discoveryProvider: string;
+            /** @description Whether requests are refused when their Host header is not an IP address */
+            hostCheckEnabled: boolean;
+            /** @description Host names from CASTDOCK_ALLOWED_HOSTS; a single * turns the Host check off */
+            allowedHosts: string[];
         };
         DiscoveryInfo: {
             enabled: boolean;

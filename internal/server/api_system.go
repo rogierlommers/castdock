@@ -59,6 +59,9 @@ type apiSystemConfiguration struct {
 	AuthenticationEnabled bool   `json:"authenticationEnabled"`
 	SessionTTL            string `json:"sessionTTL"`
 	DiscoveryProvider     string `json:"discoveryProvider"`
+	HostCheckEnabled      bool   `json:"hostCheckEnabled"`
+	// AllowedHosts is never null, so clients can always list it.
+	AllowedHosts []string `json:"allowedHosts"`
 }
 
 func (s *Server) apiHistory(w http.ResponseWriter, r *http.Request) {
@@ -118,6 +121,7 @@ func newAPISystemConfiguration(configuration SystemConfiguration) apiSystemConfi
 		AllowPrivateFeeds: configuration.AllowPrivateFeeds, LogLevel: configuration.LogLevel,
 		AccessLogEnabled: configuration.AccessLogEnabled, AuthenticationEnabled: configuration.AuthenticationEnabled,
 		SessionTTL: configuration.SessionTTL.String(), DiscoveryProvider: discoveryProviderLabel(configuration.DiscoveryProvider),
+		HostCheckEnabled: configuration.HostCheckEnabled, AllowedHosts: append([]string{}, configuration.AllowedHosts...),
 	}
 }
 
