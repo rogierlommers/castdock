@@ -8,6 +8,10 @@ info:
     cookie-based authentication. Keep unauthenticated deployments on a trusted network.
     All /api/ responses use Cache-Control: no-store, including errors and event
     streams. Clients and reverse proxies must not cache these responses.
+    Responses of 1 KiB or more in a text format (JSON, YAML, OPML, the web
+    client's files) are sent with Content-Encoding: gzip when the request's
+    Accept-Encoding allows gzip; event streams, HEAD and range requests never are.
+    Every response carries Vary: Accept-Encoding.
     When the host check is on (always without authentication, otherwise when
     CASTDOCK_ALLOWED_HOSTS is set), every route answers 421 to a request whose
     Host header is not an IP address, a local-only name, or a listed host; JSON
@@ -228,7 +232,8 @@ paths:
         CastDock's own requests to the internet (feed refreshes, podcast previews, chapters and ID3
         reads, directory lookups). Samples are kept in hourly buckets for 31 days; the series is
         zero-filled and aligned to UTC boundaries of its bucket size. Byte counts are message bodies:
-        `bytesIn` entered CastDock and `bytesOut` left it. No URLs, hosts or search terms are recorded.
+        `bytesIn` entered CastDock and `bytesOut` left it. A compressed response to a client counts
+        at its compressed size. No URLs, hosts or search terms are recorded.
       operationId: getSystemTraffic
       parameters:
         - name: range

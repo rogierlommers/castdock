@@ -167,7 +167,7 @@ export interface paths {
         };
         /**
          * Get network traffic volume over time
-         * @description Totals of client requests to the API (by network event description and client) and of CastDock's own requests to the internet (feed refreshes, podcast previews, chapters and ID3 reads, directory lookups). Samples are kept in hourly buckets for 31 days; the series is zero-filled and aligned to UTC boundaries of its bucket size. Byte counts are message bodies: `bytesIn` entered CastDock and `bytesOut` left it. No URLs, hosts or search terms are recorded.
+         * @description Totals of client requests to the API (by network event description and client) and of CastDock's own requests to the internet (feed refreshes, podcast previews, chapters and ID3 reads, directory lookups). Samples are kept in hourly buckets for 31 days; the series is zero-filled and aligned to UTC boundaries of its bucket size. Byte counts are message bodies: `bytesIn` entered CastDock and `bytesOut` left it. A compressed response to a client counts at its compressed size. No URLs, hosts or search terms are recorded.
          */
         get: operations["getSystemTraffic"];
         put?: never;
