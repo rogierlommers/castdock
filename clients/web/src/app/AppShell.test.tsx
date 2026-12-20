@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useNavigate, MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -36,6 +36,8 @@ describe("adaptive application shell", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    // jsdom keeps the title between tests; a stale one must not satisfy a title assertion.
+    document.title = "";
   });
 
   it("exposes equivalent desktop and mobile primary navigation", async () => {
@@ -105,7 +107,9 @@ describe("adaptive application shell", () => {
 
     expect(await screen.findByRole("heading", { level: 1, name: "Page not found" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Return to Listen" })).toHaveAttribute("href", "/");
-    expect(document.title).toBe("Page not found — CastDock");
+    // The shell sets the title in an effect, which React may run a task after the
+    // heading is in the document: unlike a click, this first render is not flushed.
+    await waitFor(() => expect(document.title).toBe("Page not found — CastDock"));
   });
 
   it("keeps refresh status across routes without a loaded episode and removes it on sign-out", async () => {
