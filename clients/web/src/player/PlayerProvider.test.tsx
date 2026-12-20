@@ -800,6 +800,35 @@ describe("PlayerProvider", () => {
     expect(screen.getByLabelText("player error")).toBeEmptyDOMElement();
   });
 
+  it("stamps mark-played after this player's saves, even when the clock steps back", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+      const path = String(input);
+      if (path === "/api/episodes/7" && options?.method !== "POST") return json(episode);
+      if (path === "/api/episodes/7/played") return new Response(null, { status: 204 });
+      if (path === "/api/home") return json({ inbox: [], upNext: [] });
+      return json({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    // The server orders saves and "mark as played" by these timestamps.
+    const stamps = (suffix: string) => (fetchMock.mock.calls as [RequestInfo | URL, RequestInit?][])
+      .filter(([input]) => String(input) === `/api/episodes/7${suffix}`)
+      .map(([, options]) => Date.parse((JSON.parse(String(options?.body)) as { clientUpdatedAt: string }).clientUpdatedAt));
+    renderPlayer();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    const audio = screen.getByTestId("castdock-audio") as HTMLAudioElement;
+    act(() => audio.dispatchEvent(new Event("loadedmetadata")));
+    await user.click(screen.getByRole("button", { name: "Toggle" }));
+    await waitFor(() => expect(stamps("/playback").length).toBeGreaterThan(0));
+
+    // The device's clock is corrected backwards between the last save and the action.
+    vi.setSystemTime(Date.now() - 60_000);
+    await user.click(screen.getByRole("button", { name: "Mark current played" }));
+
+    await waitFor(() => expect(stamps("/played")).toHaveLength(1));
+    expect(stamps("/played")[0]).toBeGreaterThan(Math.max(...stamps("/playback")));
+  });
+
   it("lists chapters in the full player and seeks to them", async () => {
     const chapterResponse = {
       status: "fetched",

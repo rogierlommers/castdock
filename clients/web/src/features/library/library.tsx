@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type Dispatch, type ReactNode, type SetSta
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 
 import { coordinateAuthoritativeRefresh } from "../../api/authoritativeRefresh";
-import { APIClientError, apiRequest, type APIPath } from "../../api/client";
+import { APIClientError, apiRequest, markEpisodePlayed, type APIPath } from "../../api/client";
 import type { components } from "../../api/generated";
 import { EpisodeRow, type EpisodeAction } from "../../components/EpisodeRow";
 import { type Episode, usePlayer } from "../../player/PlayerProvider";
@@ -177,7 +177,7 @@ export function LibraryEpisodeList({
           if (player.episode?.id === episode.id) {
             void mutate("Mark as played", episode, markLoadedEpisodePlayed, false);
           } else {
-            void mutate("Mark as played", episode, () => apiRequest<void>(episodePath(episode.id, "played"), { method: "POST" }));
+            void mutate("Mark as played", episode, () => markEpisodePlayed(episode.id));
           }
         },
       });

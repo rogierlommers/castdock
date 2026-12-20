@@ -1,4 +1,4 @@
-import type { paths } from "./generated";
+import type { components, paths } from "./generated";
 
 export type APIPath = Extract<keyof paths, `/api/${string}`>;
 
@@ -107,4 +107,19 @@ function readStructuredError(value: unknown): { code: string; message: string } 
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
+}
+
+/**
+ * Marks an episode played and archived. The request carries this device's clock, which the server
+ * compares later playback saves with: a save sent just before this one can then no longer undo it,
+ * and a device whose clock runs behind can listen again at once. The player passes the timestamp
+ * that follows its own last save; everything else uses the current time.
+ */
+export function markEpisodePlayed(id: number, clientUpdatedAt: Date = new Date()): Promise<void> {
+  const update: components["schemas"]["PlayedUpdate"] = { clientUpdatedAt: clientUpdatedAt.toISOString() };
+  return apiRequest<void>(`/api/episodes/${id}/played` as APIPath, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(update),
+  });
 }
