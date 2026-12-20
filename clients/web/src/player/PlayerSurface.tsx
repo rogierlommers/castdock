@@ -1,6 +1,7 @@
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 
+import { trapTabKey } from "../lib/focusTrap";
 import { formatDuration, formatPlayTimeLeft } from "../lib/formatters";
 import { ArtworkViewer } from "../components/ArtworkViewer";
 import { ActionButton } from "../components/EpisodeRow";
@@ -52,16 +53,10 @@ function ExpandedPlayer() {
   const [markingPlayed, setMarkingPlayed] = useState(false);
   useEffect(() => {
     const dialog = dialogRef.current;
-    const focusables = () => Array.from(dialog?.querySelectorAll<HTMLElement>('button, select, a[href], input:not([disabled])') ?? []);
-    focusables()[0]?.focus();
+    dialog?.querySelector<HTMLElement>("button:not([disabled])")?.focus();
     const keydown = (event: KeyboardEvent) => {
       if (event.key === "Escape") { event.preventDefault(); closeExpanded(); return; }
-      if (event.key !== "Tab") return;
-      const items = focusables();
-      if (items.length === 0) return;
-      const first = items[0]; const last = items.at(-1)!;
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+      if (event.key === "Tab") trapTabKey(event, dialog);
     };
     document.addEventListener("keydown", keydown);
     return () => { document.removeEventListener("keydown", keydown); queueMicrotask(() => miniPlayerRef.current?.focus()); };
@@ -120,7 +115,7 @@ function ExpandedPlayer() {
           </label>
           <ActionButton action={{ label: "Show notes", shortLabel: "Notes", icon: "notes", opensDialog: true, onAction: () => setNotesOpen(true) }} />
           {chapters.length > 0 && <ActionButton action={{ label: `Chapters, ${chapters.length}`, shortLabel: "Chapters", icon: "chapters", expanded: chaptersOpen, onAction: () => setChaptersOpen((open) => !open) }} />}
-          <ActionButton action={{ label: `All episodes of ${episode.podcastTitle}`, shortLabel: "Podcast", icon: "podcast", onAction: openPodcast }} />
+          <ActionButton action={{ label: `Podcast: all episodes of ${episode.podcastTitle}`, shortLabel: "Podcast", icon: "podcast", onAction: openPodcast }} />
           <ActionButton action={{ label: "Mark as played", shortLabel: "Played", icon: "played", disabled: markingPlayed, onAction: () => void markPlayed() }} />
         </div>
         {(player.error || player.rateError) && <p className="form-error" role="alert">{player.rateError || player.error}</p>}

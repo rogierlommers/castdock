@@ -265,7 +265,7 @@ describe("SystemPage", () => {
     expect(FakeEventSource.instances).toHaveLength(2);
   });
 
-  it("caps rejected session-validation retries", async () => {
+  it("slows rejected session-validation retries to a steady pace without opening a stream", async () => {
     vi.useFakeTimers();
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(json(system()))
@@ -278,9 +278,14 @@ describe("SystemPage", () => {
     for (const delay of [1_000, 2_000, 4_000, 8_000, 16_000]) {
       await act(async () => { vi.advanceTimersByTime(delay); await Promise.resolve(); await Promise.resolve(); });
     }
-    await act(async () => { vi.runAllTimers(); await Promise.resolve(); });
-
     expect(fetchMock).toHaveBeenCalledTimes(7);
+    await act(async () => { vi.advanceTimersByTime(29_999); await Promise.resolve(); await Promise.resolve(); });
+    expect(fetchMock).toHaveBeenCalledTimes(7);
+    await act(async () => { vi.advanceTimersByTime(1); await Promise.resolve(); await Promise.resolve(); });
+    expect(fetchMock).toHaveBeenCalledTimes(8);
+    await act(async () => { vi.advanceTimersByTime(30_000); await Promise.resolve(); await Promise.resolve(); });
+
+    expect(fetchMock).toHaveBeenCalledTimes(9);
     expect(FakeEventSource.instances).toHaveLength(1);
     expect(screen.getByRole("status")).toHaveTextContent("Disconnected");
   });
@@ -302,7 +307,7 @@ describe("SystemPage", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it("stops reconnecting after the consecutive retry budget is exhausted", async () => {
+  it("keeps reconnecting at a steady pace after the backoff, until the stream is live again", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("fetch", vi.fn(withTraffic(vi.fn(async (input: RequestInfo | URL) => String(input) === "/api/system"
       ? json(system())
@@ -320,15 +325,22 @@ describe("SystemPage", () => {
       await act(async () => { vi.advanceTimersByTime(delay); });
       expect(FakeEventSource.instances).toHaveLength(index + 2);
     }
-    await act(async () => {
-      FakeEventSource.instances[5].onerror?.();
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
-      vi.runAllTimers();
-    });
-    expect(FakeEventSource.instances).toHaveLength(6);
-    expect(screen.getByRole("status")).toHaveTextContent("Disconnected");
+    // A restart that outlasts the backoff: the page keeps trying every 30 seconds.
+    for (const index of [5, 6]) {
+      await act(async () => {
+        FakeEventSource.instances[index].onerror?.();
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(screen.getByRole("status")).toHaveTextContent("Disconnected");
+      await act(async () => { vi.advanceTimersByTime(29_999); });
+      expect(FakeEventSource.instances).toHaveLength(index + 1);
+      await act(async () => { vi.advanceTimersByTime(1); });
+      expect(FakeEventSource.instances).toHaveLength(index + 2);
+    }
+    act(() => FakeEventSource.instances[7].onopen?.());
+    expect(screen.getByRole("status")).toHaveTextContent("Live");
   });
 
   it("closes on route exit and never reconnects afterward", async () => {

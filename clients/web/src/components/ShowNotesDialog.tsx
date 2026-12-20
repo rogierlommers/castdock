@@ -1,6 +1,7 @@
 import { type MouseEvent, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { trapTabKey } from "../lib/focusTrap";
 import type { Episode } from "../player/PlayerProvider";
 import { ArtworkViewer } from "./ArtworkViewer";
 import { ShowNotes } from "./ShowNotes";
@@ -30,13 +31,7 @@ export function ShowNotesDialog({ episode, onClose }: { episode: NotesEpisode; o
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onCloseRef.current(); return; }
       if (event.key !== "Tab") return;
       event.stopPropagation();
-      const items = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>("button, a[href]") ?? []);
-      if (items.length === 0) { event.preventDefault(); return; }
-      const first = items[0]; const last = items.at(-1)!;
-      const active = document.activeElement;
-      if (!dialogRef.current?.contains(active)) { event.preventDefault(); (event.shiftKey ? last : first).focus(); }
-      else if (event.shiftKey && active === first) { event.preventDefault(); last.focus(); }
-      else if (!event.shiftKey && active === last) { event.preventDefault(); first.focus(); }
+      trapTabKey(event, dialogRef.current);
     };
     document.addEventListener("keydown", keydown, true);
     return () => { document.removeEventListener("keydown", keydown, true); queueMicrotask(() => opener?.focus()); };

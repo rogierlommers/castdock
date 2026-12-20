@@ -45,6 +45,12 @@ Separate three questions before widening a freshness fix:
    broadening cache invalidation. Do not write old local playback back merely to
    refresh it: playback writes are timestamp-based last-write-wins.
 
+   Update, 2026-12-20: the player now does that reconciliation for a paused
+   episode (`reconcileLoadedEpisode`), on focus, on becoming visible and before
+   Play, by asking the server for the episode itself rather than reading Home. A
+   playing episode is still never moved, and Home still only fills an empty
+   player.
+
 ## Validation and applicability
 
 The focused regressions cover the fetch cache policy, refetching observed queries

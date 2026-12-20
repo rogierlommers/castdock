@@ -17,6 +17,10 @@ const episodePath = (id: number, suffix: string) => `/api/episodes/${id}/${suffi
 export function ListenPage() {
   const queryClient = useQueryClient();
   const player = usePlayer();
+  // The player reports its own outcome and shows the reason; a rejection makes the banner honest too.
+  const markLoadedEpisodePlayed = async () => {
+    if (!(await player.markPlayed())) throw new Error("The loaded episode was not marked as played.");
+  };
   const [mutationStatus, setMutationStatus] = useState("");
   const [queueAnnouncement, setQueueAnnouncement] = useState("");
   // The order shown while a dropped move is saved, so the row stays where it was dropped.
@@ -121,7 +125,7 @@ export function ListenPage() {
         disabled: pending,
         onAction: () => {
           if (player.episode?.id === episode.id) {
-            void mutate("Mark as played", player.markPlayed, episode.id, false);
+            void mutate("Mark as played", markLoadedEpisodePlayed, episode.id, false);
           } else {
             void mutate("Mark as played", () => apiRequest<void>(episodePath(episode.id, "played"), { method: "POST" }), episode.id);
           }

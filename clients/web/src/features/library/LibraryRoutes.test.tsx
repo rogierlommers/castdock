@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { components } from "../../api/generated";
 import { LibraryRoutes } from "./LibraryRoutes";
 
-const markPlayed = vi.fn(async () => undefined);
+const markPlayed = vi.fn(async () => true);
 const loadEpisode = vi.fn(async () => undefined);
 const applyConfirmedFeedRate = vi.fn();
 const stop = vi.fn();
@@ -445,6 +445,12 @@ describe("LibraryRoutes", () => {
     expect(document.querySelector("script")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Mark as played" }));
     expect(markPlayed).toHaveBeenCalledOnce();
+    expect(await screen.findByRole("status")).toHaveTextContent("Mark as played completed.");
+
+    // The banner follows what the player reports, not merely that the player returned.
+    markPlayed.mockResolvedValueOnce(false);
+    await user.click(screen.getByRole("button", { name: "Mark as played" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Mark as played couldn’t be completed.");
   });
 
   it("offers lifecycle actions by state and archives an active episode without completing the player", async () => {

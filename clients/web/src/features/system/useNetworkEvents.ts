@@ -9,6 +9,9 @@ type SessionStatus = components["schemas"]["SessionStatus"];
 export type NetworkEventConnection = "connecting" | "live" | "disconnected";
 
 const RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 16_000] as const;
+// A server restart can outlast the backoff, so after it the stream keeps trying at this pace
+// for as long as the page is open, instead of staying on "Disconnected" with stale events.
+const STEADY_RETRY_DELAY_MS = 30_000;
 
 export function useNetworkEvents(initialEvents: NetworkEvent[] | undefined) {
   const { loseAuthorization } = useAuth();
@@ -43,8 +46,10 @@ export function useNetworkEvents(initialEvents: NetworkEvent[] | undefined) {
     const unregisterCleanup = registerAuthCleanup(close);
 
     const scheduleRetry = (retry: () => void) => {
-      if (!active || retryIndex >= RETRY_DELAYS_MS.length) return;
-      const delay = RETRY_DELAYS_MS[retryIndex++];
+      if (!active) return;
+      const delay = RETRY_DELAYS_MS[retryIndex] ?? STEADY_RETRY_DELAY_MS;
+      retryIndex = Math.min(retryIndex + 1, RETRY_DELAYS_MS.length);
+      if (retryTimer !== undefined) clearTimeout(retryTimer);
       retryTimer = setTimeout(retry, delay);
     };
 

@@ -6,6 +6,7 @@ import { Link } from "react-router";
 import { APIClientError, apiRequest } from "../../api/client";
 import type { components } from "../../api/generated";
 import { Button } from "../../components/Control";
+import { trapTabKey } from "../../lib/focusTrap";
 import { formatDate, formatDuration, formatRelativeTime } from "../../lib/formatters";
 import { plural } from "../library/ImportExportPage";
 import { errorMessage, MutationStatus, safeHTTPURL, subscribeToFeed } from "../library/library";
@@ -248,6 +249,7 @@ function factsLine(episodeCount: number | undefined, lastUpdated: string | undef
 /** Show details in a modal: the directory's summary at once, then the show's own feed. */
 function DirectoryDialog({ podcast, title, subscribeControl, onClose }: { podcast: DirectoryPodcast; title: string; subscribeControl: ReactNode; onClose: () => void }) {
   const dialogRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
   const headingId = useId();
   const preview = useQuery({
     queryKey: ["discover-preview", podcast.feedUrl],
@@ -255,17 +257,17 @@ function DirectoryDialog({ podcast, title, subscribeControl, onClose }: { podcas
     staleTime: 60 * 60_000,
   });
 
+  // Subscribing replaces the focused Subscribe button with a label. Focus would fall to the page
+  // behind the dialog, so it moves to the close button, which is always there.
+  useEffect(() => {
+    if (!dialogRef.current?.contains(document.activeElement)) closeRef.current?.focus();
+  }, [subscribeControl]);
+
   useEffect(() => {
     const dialog = dialogRef.current;
-    const focusables = () => Array.from(dialog?.querySelectorAll<HTMLElement>("button:not([disabled]), a[href]") ?? []);
     const keydown = (event: KeyboardEvent) => {
       if (event.key === "Escape") { event.preventDefault(); onClose(); return; }
-      if (event.key !== "Tab") return;
-      const items = focusables();
-      if (items.length === 0) return;
-      const first = items[0]; const last = items.at(-1)!;
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+      if (event.key === "Tab") trapTabKey(event, dialog);
     };
     document.addEventListener("keydown", keydown);
     const overflow = document.body.style.overflow;
@@ -280,7 +282,7 @@ function DirectoryDialog({ podcast, title, subscribeControl, onClose }: { podcas
   return (
     <div className="discover-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <div aria-labelledby={headingId} aria-modal="true" className="discover-dialog" ref={dialogRef} role="dialog">
-        <button aria-label="Close details" autoFocus className="discover-dialog-close" onClick={onClose} type="button">
+        <button aria-label="Close details" autoFocus className="discover-dialog-close" onClick={onClose} ref={closeRef} type="button">
           <svg aria-hidden="true" fill="none" focusable="false" height="18" stroke="currentColor" strokeLinecap="round" strokeWidth="2" viewBox="0 0 24 24" width="18"><path d="M6 6l12 12M18 6 6 18" /></svg>
         </button>
         <header className="discover-dialog-header">

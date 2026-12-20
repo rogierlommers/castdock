@@ -52,7 +52,8 @@ interface PlayerContextValue {
   seekTo: (seconds: number) => void;
   setPlaybackRate: (rate: number) => Promise<void>;
   applyConfirmedFeedRate: (feedId: number, rate: number) => void;
-  markPlayed: () => Promise<void>;
+  /** Resolves true when the loaded episode is now marked as played, false when it is not or that is unknown. */
+  markPlayed: () => Promise<boolean>;
   openExpanded: () => void;
   closeExpanded: () => void;
   stop: () => void;
@@ -63,6 +64,17 @@ const PlayerContext = createContext<PlayerContextValue | null>(null);
 const pathForEpisode = (id: number, suffix = "") => `/api/episodes/${id}${suffix}` as APIPath;
 const pathForFeed = (id: number) => `/api/feeds/${id}/playback-options` as APIPath;
 const COMPLETION_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 16_000] as const;
+// A paused episode is compared with the server again once its last save or fetch is this old.
+const RECONCILE_AFTER_MS = 10_000;
+// Saves wait at most this long for that comparison before the local state is sent as it is.
+const RECONCILE_TIMEOUT_MS = 3_000;
+// A position within this many seconds of another is the same position.
+const SAME_POSITION_SECONDS = 1;
+
+interface Reconciliation {
+  /** A save was held back while the comparison ran and is owed once it ends. */
+  saveOwed: boolean;
+}
 
 export function PlayerProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
@@ -92,6 +104,20 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const latestRateVersion = useRef(0);
   const confirmedRateVersion = useRef(0);
   const lastClientUpdatedAtMs = useRef(0);
+  // The position of a seek that needs no save when its `seeked` event arrives: the resume seek
+  // after loading, a position adopted from the server, or a seek that was saved when it was made.
+  const handledSeekPosition = useRef<number | undefined>(undefined);
+  // Every save attempt gets a revision; the state is unsaved while the newest has not succeeded.
+  const saveRevision = useRef(0);
+  const savedRevision = useRef(0);
+  const lastLocalChangeAtMs = useRef(0);
+  const lastSyncedAtMs = useRef(0);
+  const userSeekCount = useRef(0);
+  // Whether the server holds the loaded episode as completed, as far as this player knows.
+  const knownCompleted = useRef(false);
+  const reconciliation = useRef<Reconciliation | undefined>(undefined);
+  // The generation of a selection that is still being saved for, fetched or applied.
+  const pendingSelection = useRef<number | undefined>(undefined);
   const [episode, setEpisode] = useState<Episode>();
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -131,6 +157,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     preparedSwitchGeneration.current = undefined;
     episodeRef.current = undefined;
     resumePending.current = false;
+    handledSeekPosition.current = undefined;
+    reconciliation.current = undefined;
+    pendingSelection.current = undefined;
     currentTimeRef.current = 0;
     durationRef.current = 0;
     setEpisode(undefined);
@@ -192,9 +221,21 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (!activeEpisode || !audio || suppressSync.current || preparedSwitchId.current !== undefined) {
       return {};
     }
+    if (reconciliation.current) {
+      // The server may hold newer progress from another client; the comparison saves afterwards.
+      reconciliation.current.saveOwed = true;
+      return {};
+    }
+    const revision = ++saveRevision.current;
+    lastLocalChangeAtMs.current = Date.now();
     try {
       const response = await persistPlaybackRequest(activeEpisode, audio, completed, playing ?? !audio.paused);
-      if (selectionGeneration.current === generation && episodeRef.current?.id === activeEpisode.id) setError("");
+      if (selectionGeneration.current === generation && episodeRef.current?.id === activeEpisode.id) {
+        savedRevision.current = Math.max(savedRevision.current, revision);
+        lastSyncedAtMs.current = Date.now();
+        if (!completed) knownCompleted.current = false;
+        setError("");
+      }
       return response;
     } catch {
       if (selectionGeneration.current === generation && episodeRef.current?.id === activeEpisode.id) {
@@ -253,6 +294,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       loadedEpisodeId.current = nextEpisode.id;
       episodeRef.current = nextEpisode;
       resumePending.current = true;
+      handledSeekPosition.current = undefined;
+      reconciliation.current = undefined;
+      savedRevision.current = saveRevision.current;
+      lastSyncedAtMs.current = Date.now();
+      knownCompleted.current = nextEpisode.completed;
       setEpisode(nextEpisode);
       setError("");
       setRateError("");
@@ -294,6 +340,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     selectionGeneration.current = generation;
     selectionAbortController.current?.abort();
     selectionAbortController.current = undefined;
+    pendingSelection.current = generation;
     try {
       const prepared = await prepareEpisodeSwitch(nextEpisode.id, generation);
       if (prepared) await applyCanonicalEpisode(nextEpisode, autoplay, generation);
@@ -301,6 +348,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       if (generation !== selectionGeneration.current) return;
       clearPreparedSwitch(generation);
       setError("Couldn’t switch episodes because the current playback position could not be saved. Check the connection and try again.");
+    } finally {
+      if (pendingSelection.current === generation) pendingSelection.current = undefined;
     }
   }, [applyCanonicalEpisode, cancelCompletion, clearPreparedSwitch, prepareEpisodeSwitch]);
 
@@ -311,33 +360,114 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     selectionAbortController.current?.abort();
     const controller = new AbortController();
     selectionAbortController.current = controller;
+    pendingSelection.current = generation;
     try {
-      await prepareEpisodeSwitch(id, generation);
-    } catch {
+      try {
+        await prepareEpisodeSwitch(id, generation);
+      } catch {
+        if (generation !== selectionGeneration.current) return;
+        clearPreparedSwitch(generation);
+        setError("Couldn’t switch episodes because the current playback position could not be saved. Check the connection and try again.");
+        return;
+      }
       if (generation !== selectionGeneration.current) return;
-      clearPreparedSwitch(generation);
-      setError("Couldn’t switch episodes because the current playback position could not be saved. Check the connection and try again.");
-      return;
-    }
-    if (generation !== selectionGeneration.current) return;
-    try {
-      const canonical = await apiRequest<Episode>(pathForEpisode(id), { signal: controller.signal });
-      if (generation !== selectionGeneration.current) return;
-      queryClient.setQueryData(["episode", id], canonical);
-      await applyCanonicalEpisode(canonical, autoplay, generation);
-    } catch (requestError) {
-      if (generation !== selectionGeneration.current || isAbortError(requestError)) return;
-      clearPreparedSwitch(generation);
-      setError("This episode couldn’t be loaded. Check the connection and try again.");
+      try {
+        const canonical = await apiRequest<Episode>(pathForEpisode(id), { signal: controller.signal });
+        if (generation !== selectionGeneration.current) return;
+        queryClient.setQueryData(["episode", id], canonical);
+        await applyCanonicalEpisode(canonical, autoplay, generation);
+      } catch (requestError) {
+        if (generation !== selectionGeneration.current || isAbortError(requestError)) return;
+        clearPreparedSwitch(generation);
+        setError("This episode couldn’t be loaded. Check the connection and try again.");
+      }
+    } finally {
+      if (pendingSelection.current === generation) pendingSelection.current = undefined;
     }
   }, [applyCanonicalEpisode, cancelCompletion, clearPreparedSwitch, prepareEpisodeSwitch, queryClient]);
 
   useEffect(() => {
     const current = homeQuery.data?.currentPlaying;
-    if (current && loadedEpisodeId.current === undefined) {
+    // Restore only into an empty player, and never over a selection that is still loading.
+    if (current && loadedEpisodeId.current === undefined && pendingSelection.current === undefined) {
       void loadEpisode(current.id, false);
     }
   }, [homeQuery.data?.currentPlaying, loadEpisode]);
+
+  // Compares a paused, loaded episode with the server before its local position is saved again.
+  // Another client may have continued or finished it while this tab sat paused, and a save from
+  // here would overwrite that progress with a newer timestamp. Saves are held back while the
+  // comparison runs; it ends by adopting the server's progress, stopping an episode that was
+  // finished or removed elsewhere, or sending the local state.
+  const reconcileLoadedEpisode = useCallback(() => {
+    const audio = audioRef.current;
+    const activeEpisode = episodeRef.current;
+    if (
+      !audio || !activeEpisode || !audio.paused || reconciliation.current ||
+      suppressSync.current || preparedSwitchId.current !== undefined || completionOperation.current ||
+      Date.now() - lastSyncedAtMs.current < RECONCILE_AFTER_MS
+    ) return;
+    const operation: Reconciliation = { saveOwed: false };
+    reconciliation.current = operation;
+    const generation = selectionGeneration.current;
+    const seeks = userSeekCount.current;
+    const unsaved = savedRevision.current !== saveRevision.current;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), RECONCILE_TIMEOUT_MS);
+    const isCurrent = () => reconciliation.current === operation && mounted.current &&
+      selectionGeneration.current === generation && episodeRef.current?.id === activeEpisode.id;
+    void (async () => {
+      let canonical: Episode | undefined;
+      let gone = false;
+      try {
+        canonical = await apiRequest<Episode>(pathForEpisode(activeEpisode.id), { signal: controller.signal });
+      } catch (requestError) {
+        gone = requestError instanceof APIClientError && requestError.status === 404;
+      } finally {
+        window.clearTimeout(timeout);
+      }
+      if (!isCurrent()) return;
+      reconciliation.current = undefined;
+      if (gone) { stop(); return; }
+      let saveLocal = operation.saveOwed;
+      if (canonical) {
+        lastSyncedAtMs.current = Date.now();
+        queryClient.setQueryData(["episode", activeEpisode.id], canonical);
+        const serverUpdatedAtMs = Date.parse(canonical.playbackUpdatedAt ?? "");
+        const localIsNewer = userSeekCount.current !== seeks ||
+          (unsaved && !(serverUpdatedAtMs > lastLocalChangeAtMs.current));
+        if (localIsNewer) {
+          saveLocal = true;
+        } else if (canonical.completed) {
+          // Finished on another client. An episode that was already finished when it was loaded
+          // here is being replayed, and keeps its local position.
+          if (!knownCompleted.current) { stop(); return; }
+        } else {
+          knownCompleted.current = false;
+          episodeRef.current = canonical;
+          setEpisode(canonical);
+          const position = Math.max(0, canonical.positionSeconds);
+          const localPosition = resumePending.current ? currentTimeRef.current : finiteOr(audio.currentTime, currentTimeRef.current);
+          if (Math.abs(position - localPosition) > SAME_POSITION_SECONDS) {
+            currentTimeRef.current = position;
+            setCurrentTime(position);
+            if (!resumePending.current && (!Number.isFinite(audio.duration) || position < Math.max(0, audio.duration - 1))) {
+              handledSeekPosition.current = position;
+              audio.currentTime = position;
+            }
+          }
+        }
+      }
+      if (saveLocal) void savePlayback(false);
+    })();
+  }, [queryClient, savePlayback, stop]);
+
+  useEffect(() => {
+    const returned = () => { if (document.visibilityState === "visible") reconcileLoadedEpisode(); };
+    window.addEventListener("focus", returned);
+    document.addEventListener("visibilitychange", returned);
+    return () => { window.removeEventListener("focus", returned); document.removeEventListener("visibilitychange", returned); };
+  }, [reconcileLoadedEpisode]);
 
   const completePlayback = useCallback(async () => {
     const initiatingEpisode = episodeRef.current;
@@ -362,6 +492,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         if (!isCurrent() || isAbortError(requestError)) return;
         const delay = COMPLETION_RETRY_DELAYS_MS[retryIndex];
         if (delay === undefined) {
+          // Give the player back: playing it again saves progress, and its next end retries completion.
+          completionOperation.current = undefined;
+          suppressSync.current = false;
           setError("Playback completion could not be saved. Automatic retries stopped; use Mark as played to try again.");
           return;
         }
@@ -412,7 +545,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       const activeEpisode = episodeRef.current;
       if (!activeEpisode) return;
       const resume = Math.max(0, activeEpisode.positionSeconds);
-      if (!Number.isFinite(audio.duration) || resume < Math.max(0, audio.duration - 1)) audio.currentTime = resume;
+      if (!Number.isFinite(audio.duration) || resume < Math.max(0, audio.duration - 1)) {
+        // Restoring a position is not a change by the listener, so its `seeked` event saves nothing.
+        handledSeekPosition.current = resume;
+        audio.currentTime = resume;
+      }
       audio.playbackRate = playbackRateRef.current;
       currentTimeRef.current = finiteOr(audio.currentTime, resume);
       durationRef.current = finiteOr(audio.duration, activeEpisode.durationSeconds);
@@ -428,7 +565,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     };
     const play = () => { setIsPlaying(true); void savePlayback(false); };
     const pause = () => { setIsPlaying(false); void savePlayback(false); };
-    const seeked = () => { time(); void savePlayback(false); };
+    const seeked = () => {
+      time();
+      const handled = handledSeekPosition.current;
+      handledSeekPosition.current = undefined;
+      if (handled !== undefined && Math.abs(finiteOr(audio.currentTime, handled) - handled) <= SAME_POSITION_SECONDS) return;
+      void savePlayback(false);
+    };
     const ended = () => completePlaybackRef.current();
     const mediaError = () => setError("This browser couldn’t play the episode audio.");
     audio.addEventListener("loadedmetadata", loaded);
@@ -465,8 +608,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const audio = audioRef.current;
     const activeEpisode = episodeRef.current;
     if (!audio || !activeEpisode?.enclosureUrl?.trim() || !audio.paused) return;
+    // Started before play() so the save from the `play` event waits for the comparison, while
+    // play() itself still runs inside the listener's gesture.
+    reconcileLoadedEpisode();
     try { await audio.play(); } catch { setError("Playback was blocked. Use Play to try again."); }
-  }, []);
+  }, [reconcileLoadedEpisode]);
 
   const pausePlayback = useCallback(() => {
     const audio = audioRef.current;
@@ -486,6 +632,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     audio.currentTime = Math.max(0, Math.min(maximum, finiteOr(audio.currentTime, 0) + seconds));
     currentTimeRef.current = audio.currentTime;
     setCurrentTime(audio.currentTime);
+    userSeekCount.current += 1;
+    // Saved here, so the `seeked` event this seek fires does not send the same position again.
+    handledSeekPosition.current = audio.currentTime;
     void savePlayback(false);
   }, [savePlayback]);
 
@@ -496,6 +645,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     audio.currentTime = Math.max(0, Math.min(maximum, seconds));
     currentTimeRef.current = audio.currentTime;
     setCurrentTime(audio.currentTime);
+    userSeekCount.current += 1;
+    handledSeekPosition.current = audio.currentTime;
     void savePlayback(false);
   }, [savePlayback]);
 
@@ -593,7 +744,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const markPlayed = useCallback(async () => {
     const initiatingEpisode = episodeRef.current;
-    if (!initiatingEpisode) return;
+    if (!initiatingEpisode) return false;
     const initiatingGeneration = selectionGeneration.current;
     cancelCompletion();
     suppressSync.current = true;
@@ -620,7 +771,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
     const stillActive = selectionGeneration.current === initiatingGeneration &&
       episodeRef.current?.id === initiatingEpisode.id;
-    if (!stillActive) return;
+    if (!stillActive) return succeeded;
     if (succeeded) {
       stop();
     } else if (reconciliationFailed) {
@@ -629,6 +780,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       suppressSync.current = false;
       setError("Mark as played couldn’t be completed. Your player was kept available.");
     }
+    return succeeded;
   }, [cancelCompletion, queryClient, stop]);
 
   const openExpanded = useCallback(() => setExpanded(true), []);
