@@ -11,72 +11,11 @@ public struct HomeView: View {
 
     public var body: some View {
         NavigationStack {
-            List {
-                if let error = model.errorMessage {
-                    Section { Text(error).foregroundStyle(.red) }
-                }
-                NowPlayingSection(
-                    player: model.player,
-                    artworkURL: model.player.episode.flatMap { model.artworkURL(for: $0) },
-                    showNotes: { notesEpisode = $0 },
-                    openSubscription: { openSubscription(for: $0) },
-                    markAsPlayed: { await model.markNowPlayingAsPlayed() },
-                    loadChapters: { try await model.chapters(for: $0) }
-                )
-                Section {
-                    if model.inbox.isEmpty { CompactEmptyRow(systemImage: "checkmark.circle", text: "All caught up") }
-                    ForEach(model.inbox) { episode in
-                        ExpandableEpisodeRow(
-                            episode: episode,
-                            artworkURL: model.artworkURL(for: episode),
-                            isExpanded: expansionBinding(for: episode.id),
-                            actions: inboxActions(for: episode)
-                        )
-                        .swipeActions(edge: .leading) {
-                            Button { Task { await model.queueAtTop(episode) } } label: {
-                                Label("Play Next", systemImage: Self.playNextImage)
-                            }
-                            .tint(.indigo)
-                            Button { Task { await model.queue(episode) } } label: {
-                                Label("Play Last", systemImage: Self.playLastImage)
-                            }
-                            .tint(.teal)
-                        }
-                        .swipeActions(edge: .trailing) {
-                            Button { Task { await model.archive(episode) } } label: {
-                                Label("Archive", systemImage: "archivebox")
-                            }
-                            .tint(.gray)
-                        }
-                    }
-                } header: {
-                    EpisodeSectionHeader(title: "Inbox · \(model.inbox.count)", remainingSeconds: model.inbox.timeLeftSeconds)
-                }
-                Section {
-                    if model.upNext.isEmpty { CompactEmptyRow(systemImage: "text.line.first.and.arrowtriangle.forward", text: "Nothing queued") }
-                    ForEach(model.upNext) { episode in
-                        ExpandableEpisodeRow(
-                            episode: episode,
-                            artworkURL: model.artworkURL(for: episode),
-                            isExpanded: expansionBinding(for: episode.id),
-                            actions: upNextActions(for: episode)
-                        )
-                        .swipeActions(edge: .trailing) {
-                            Button { Task { await model.archive(episode) } } label: {
-                                Label("Remove", systemImage: "text.badge.minus")
-                            }
-                            .tint(.gray)
-                        }
-                    }
-                    .onMove(perform: model.moveQueue)
-                } header: {
-                    EpisodeSectionHeader(title: "Up Next · \(model.upNext.count)", remainingSeconds: model.upNext.timeLeftSeconds)
-                }
+            Group {
+                if model.hasLoadedHome { episodeLists } else { firstLoad }
             }
             .navigationTitle("Listen")
-            .refreshable { await model.refresh() }
             .reorderEditButton(isShown: !model.upNext.isEmpty)
-            .overlay { if model.isLoading && model.inbox.isEmpty && model.upNext.isEmpty { ProgressView() } }
             .navigationDestination(item: $subscriptionRoute) { route in
                 SubscriptionView(route: route)
             }
@@ -97,6 +36,93 @@ public struct HomeView: View {
                 )
             }
         }
+    }
+
+    /// What Listen shows until the first home answer: loading, or why it failed. It is a `List` of
+    /// its own on purpose, so the list of episodes is created with its rows in place. On macOS,
+    /// AppKit's table view re-enters its own row-height cache (and logs that this will become an
+    /// assertion) when one update adds rows to two sections of an existing list, which is what
+    /// filling Inbox and Up Next after launch did. It also keeps "All caught up" from showing
+    /// before the lists are known.
+    private var firstLoad: some View {
+        List {
+            if let error = model.errorMessage {
+                Section {
+                    Text(error).foregroundStyle(.red)
+                    Button("Try again") { Task { await model.refresh() } }
+                        .disabled(model.isLoading)
+                }
+            } else {
+                Section { LoadingRow() }
+            }
+        }
+    }
+
+    private var episodeLists: some View {
+        List {
+            if let error = model.errorMessage {
+                Section { Text(error).foregroundStyle(.red) }
+            }
+            NowPlayingSection(
+                player: model.player,
+                artworkURL: model.player.episode.flatMap { model.artworkURL(for: $0) },
+                showNotes: { notesEpisode = $0 },
+                openSubscription: { openSubscription(for: $0) },
+                markAsPlayed: { await model.markNowPlayingAsPlayed() },
+                loadChapters: { try await model.chapters(for: $0) }
+            )
+            Section {
+                if model.inbox.isEmpty { CompactEmptyRow(systemImage: "checkmark.circle", text: "All caught up") }
+                ForEach(model.inbox) { episode in
+                    ExpandableEpisodeRow(
+                        episode: episode,
+                        artworkURL: model.artworkURL(for: episode),
+                        isExpanded: expansionBinding(for: episode.id),
+                        actions: inboxActions(for: episode)
+                    )
+                    .swipeActions(edge: .leading) {
+                        Button { Task { await model.queueAtTop(episode) } } label: {
+                            Label("Play Next", systemImage: Self.playNextImage)
+                        }
+                        .tint(.indigo)
+                        Button { Task { await model.queue(episode) } } label: {
+                            Label("Play Last", systemImage: Self.playLastImage)
+                        }
+                        .tint(.teal)
+                    }
+                    .swipeActions(edge: .trailing) {
+                        Button { Task { await model.archive(episode) } } label: {
+                            Label("Archive", systemImage: "archivebox")
+                        }
+                        .tint(.gray)
+                    }
+                }
+            } header: {
+                EpisodeSectionHeader(title: "Inbox · \(model.inbox.count)", remainingSeconds: model.inbox.timeLeftSeconds)
+            }
+            Section {
+                if model.upNext.isEmpty { CompactEmptyRow(systemImage: "text.line.first.and.arrowtriangle.forward", text: "Nothing queued") }
+                ForEach(model.upNext) { episode in
+                    ExpandableEpisodeRow(
+                        episode: episode,
+                        artworkURL: model.artworkURL(for: episode),
+                        isExpanded: expansionBinding(for: episode.id),
+                        actions: upNextActions(for: episode)
+                    )
+                    .swipeActions(edge: .trailing) {
+                        Button { Task { await model.archive(episode) } } label: {
+                            Label("Remove", systemImage: "text.badge.minus")
+                        }
+                        .tint(.gray)
+                    }
+                }
+                .onMove(perform: model.moveQueue)
+            } header: {
+                EpisodeSectionHeader(title: "Up Next · \(model.upNext.count)", remainingSeconds: model.upNext.timeLeftSeconds)
+            }
+        }
+        .refreshable { await model.refresh() }
+        .overlay { if model.isLoading && model.inbox.isEmpty && model.upNext.isEmpty { ProgressView() } }
     }
 
     private static let playNextImage = "text.insert"
