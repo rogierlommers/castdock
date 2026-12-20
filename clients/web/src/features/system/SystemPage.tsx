@@ -79,6 +79,8 @@ function GeneralSections({ system }: { system: System }) {
     ["Authentication enabled", yesNo(system.configuration.authenticationEnabled)],
     ["Session lifetime", system.configuration.sessionTTL],
     ["Podcast directory", system.configuration.discoveryProvider],
+    ["Host check enabled", yesNo(system.configuration.hostCheckEnabled)],
+    ["Allowed hosts", system.configuration.allowedHosts.length > 0 ? system.configuration.allowedHosts.join(", ") : "None"],
   ];
   return <><DefinitionSection heading="Runtime" rows={runtimeRows} /><DefinitionSection heading="Server internals" rows={serverInternalsRows(system.server)} /><DefinitionSection heading="Effective configuration" readOnly rows={configurationRows} /></>;
 }

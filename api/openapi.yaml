@@ -1280,7 +1280,7 @@ components:
         averageMillis: {type: integer, format: int64, minimum: 0, description: Mean request duration}
     SystemConfiguration:
       type: object
-      required: [listenAddress, databasePath, refreshInterval, refreshConcurrency, httpTimeout, maxFeedBytes, maxOPMLBytes, maxOPMLFeeds, allowPrivateFeeds, logLevel, accessLogEnabled, authenticationEnabled, sessionTTL, discoveryProvider]
+      required: [listenAddress, databasePath, refreshInterval, refreshConcurrency, httpTimeout, maxFeedBytes, maxOPMLBytes, maxOPMLFeeds, allowPrivateFeeds, logLevel, accessLogEnabled, authenticationEnabled, sessionTTL, discoveryProvider, hostCheckEnabled, allowedHosts]
       additionalProperties: false
       properties:
         listenAddress: {type: string}
@@ -1297,6 +1297,11 @@ components:
         authenticationEnabled: {type: boolean}
         sessionTTL: {type: string, description: Go duration string}
         discoveryProvider: {type: string, description: "Podcast directory name (Podcast Index, Apple) or Off"}
+        hostCheckEnabled: {type: boolean, description: Whether requests are refused when their Host header is not an IP address, a local name, or an allowed host}
+        allowedHosts:
+          type: array
+          description: "Host names from CASTDOCK_ALLOWED_HOSTS; a single * turns the Host check off"
+          items: {type: string}
     DiscoveryInfo:
       type: object
       required: [enabled, capabilities]

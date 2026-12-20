@@ -111,6 +111,8 @@ func run() error {
 			AuthenticationEnabled: cfg.AuthenticationEnabled(),
 			SessionTTL:            cfg.SessionTTL,
 			DiscoveryProvider:     discoveryService.Info().Provider,
+			HostCheckEnabled:      cfg.HostCheckEnabled(),
+			AllowedHosts:          cfg.AllowedHosts,
 		},
 	})
 	if err != nil {

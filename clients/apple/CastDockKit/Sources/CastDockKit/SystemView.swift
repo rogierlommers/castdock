@@ -139,6 +139,12 @@ public struct SystemView: View {
                 LabeledContent("Access log enabled", value: yesNo(configuration.accessLogEnabled))
                 LabeledContent("Authentication enabled", value: yesNo(configuration.authenticationEnabled))
                 LabeledContent("Session lifetime", value: configuration.sessionTTL)
+                if let hostCheckEnabled = configuration.hostCheckEnabled {
+                    LabeledContent("Host check enabled", value: yesNo(hostCheckEnabled))
+                }
+                if let allowedHosts = configuration.allowedHosts {
+                    LabeledContent("Allowed hosts", value: allowedHosts.isEmpty ? "None" : allowedHosts.joined(separator: ", "))
+                }
             }
         } footer: {
             Text("Read only. Change settings through the server’s environment variables.")

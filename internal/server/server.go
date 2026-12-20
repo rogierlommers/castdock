@@ -73,6 +73,10 @@ type SystemConfiguration struct {
 	SessionTTL            time.Duration
 	// DiscoveryProvider is the directory's display name, or empty when off.
 	DiscoveryProvider string
+	// HostCheckEnabled and AllowedHosts describe the Host check for the
+	// System page; Options.CheckHost and Options.AllowedHosts configure it.
+	HostCheckEnabled bool
+	AllowedHosts     []string
 }
 
 type Options struct {

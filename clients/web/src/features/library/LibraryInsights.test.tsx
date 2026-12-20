@@ -22,7 +22,7 @@ const system = (): System => ({
   statistics: { feedCount: 3, episodeCount: 12345, inboxCount: 4, queuedCount: 5, archivedCount: 31, completedCount: 20, inProgressCount: 2, databaseBytes: 1536, latestFeedScan: "2026-11-20T11:30:00Z", ...detailedStatistics() },
   server: serverInternals(),
   networkEvents: [],
-  configuration: { listenAddress: ":8080", databasePath: "/data/castdock.db", refreshInterval: "1h", refreshConcurrency: 3, httpTimeout: "15s", maxFeedBytes: 1048576, maxOPMLBytes: 2048, maxOPMLFeeds: 500, allowPrivateFeeds: false, logLevel: "info", accessLogEnabled: true, authenticationEnabled: true, sessionTTL: "24h", discoveryProvider: "Apple" },
+  configuration: { listenAddress: ":8080", databasePath: "/data/castdock.db", refreshInterval: "1h", refreshConcurrency: 3, httpTimeout: "15s", maxFeedBytes: 1048576, maxOPMLBytes: 2048, maxOPMLFeeds: 500, allowPrivateFeeds: false, logLevel: "info", accessLogEnabled: true, authenticationEnabled: true, sessionTTL: "24h", discoveryProvider: "Apple", hostCheckEnabled: false, allowedHosts: [] },
 });
 
 const feed = (overrides: Partial<Feed>): Feed => ({

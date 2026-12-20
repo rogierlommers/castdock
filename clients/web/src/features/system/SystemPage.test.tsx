@@ -27,7 +27,7 @@ const system = (networkEvents: NetworkEvent[] = []): System => ({
   statistics: { feedCount: 3, episodeCount: 40, inboxCount: 4, queuedCount: 5, archivedCount: 31, completedCount: 20, inProgressCount: 2, databaseBytes: 1536, latestFeedScan: "2026-11-20T11:30:00Z", ...detailedStatistics() },
   server: serverInternals(),
   networkEvents,
-  configuration: { listenAddress: ":8080", databasePath: "/data/castdock.db", refreshInterval: "1h", refreshConcurrency: 3, httpTimeout: "15s", maxFeedBytes: 1048576, maxOPMLBytes: 2048, maxOPMLFeeds: 500, allowPrivateFeeds: false, logLevel: "info", accessLogEnabled: true, authenticationEnabled: true, sessionTTL: "24h", discoveryProvider: "Apple" },
+  configuration: { listenAddress: ":8080", databasePath: "/data/castdock.db", refreshInterval: "1h", refreshConcurrency: 3, httpTimeout: "15s", maxFeedBytes: 1048576, maxOPMLBytes: 2048, maxOPMLFeeds: 500, allowPrivateFeeds: false, logLevel: "info", accessLogEnabled: true, authenticationEnabled: true, sessionTTL: "24h", discoveryProvider: "Apple", hostCheckEnabled: false, allowedHosts: [] },
 });
 
 class FakeEventSource {
@@ -72,11 +72,23 @@ describe("SystemPage", () => {
     expect(screen.getByText("Nov 20, 2026")).toBeInTheDocument();
     expect(screen.getByText("2h0m0s")).toBeInTheDocument();
     const configuration = screen.getByRole("region", { name: "Effective configuration" });
-    for (const label of ["Listen address", "Database path", "Refresh interval", "Refresh concurrency", "Feed HTTP timeout", "Maximum feed size", "Maximum OPML size", "Maximum OPML feeds", "Allow private feeds", "Log level", "Access log enabled", "Authentication enabled", "Session lifetime", "Podcast directory"]) {
+    for (const label of ["Listen address", "Database path", "Refresh interval", "Refresh concurrency", "Feed HTTP timeout", "Maximum feed size", "Maximum OPML size", "Maximum OPML feeds", "Allow private feeds", "Log level", "Access log enabled", "Authentication enabled", "Session lifetime", "Podcast directory", "Host check enabled", "Allowed hosts"]) {
       expect(within(configuration).getByText(label)).toBeInTheDocument();
     }
+    expect(within(configuration).getByText("Allowed hosts").nextElementSibling).toHaveTextContent("None");
     expect(screen.queryByText("futureSecret")).not.toBeInTheDocument();
     expect(screen.queryByText("must-not-render")).not.toBeInTheDocument();
+  });
+
+  it("lists the allowed hosts and whether the Host check is on", async () => {
+    const response = system();
+    response.configuration.hostCheckEnabled = true;
+    response.configuration.allowedHosts = ["podcasts.example.com", "castdock.example.net"];
+    vi.stubGlobal("fetch", vi.fn(withTraffic(vi.fn().mockResolvedValue(json(response)))));
+    renderSystem("/system");
+    const configuration = await screen.findByRole("region", { name: "Effective configuration" });
+    expect(within(configuration).getByText("Host check enabled").nextElementSibling).toHaveTextContent("Yes");
+    expect(within(configuration).getByText("Allowed hosts").nextElementSibling).toHaveTextContent("podcasts.example.com, castdock.example.net");
   });
 
   it("splits the page into General, Network events and Network traffic tabs and streams events only on its own tab", async () => {
