@@ -67,7 +67,23 @@ type ParsedFeed struct {
 	ETag         string
 	LastModified string
 	Episodes     []ParsedEpisode
+	// SkippedEpisodes counts the feed's items beyond MaxFeedEpisodes, which
+	// were left out of Episodes.
+	SkippedEpisodes int
 }
+
+// Limits on what one fetch of a feed may store. A feed is untrusted input of
+// up to the configured size, and every item is written in one transaction.
+const (
+	// MaxFeedEpisodes is the number of items taken from one fetch: the newest
+	// by publication date. Episodes stored by earlier fetches are kept.
+	MaxFeedEpisodes = 10_000
+	// MaxTitleRunes bounds a podcast or episode title.
+	MaxTitleRunes = 1_000
+	// MaxShowNotesBytes bounds the publisher markup read for one episode's
+	// show notes or one podcast's description.
+	MaxShowNotesBytes = 256 << 10
+)
 
 type ParsedEpisode struct {
 	GUID            string

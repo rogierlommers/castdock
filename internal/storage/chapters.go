@@ -11,10 +11,83 @@ import (
 )
 
 // chapterInputsChanged is an upsert condition: true when the inputs of an
-// earlier chapter lookup no longer match the feed.
+// earlier chapter lookup no longer match the feed. Inline chapters are not a
+// lookup; syncInlineChaptersTx handles them after the upsert.
 const chapterInputsChanged = `(episodes.chapters_url <> excluded.chapters_url
-	OR episodes.enclosure_url <> excluded.enclosure_url
-	OR episodes.chapters_source = 'psc')`
+	OR episodes.enclosure_url <> excluded.enclosure_url)`
+
+// syncInlineChaptersTx brings an episode's chapters in line with what the feed
+// carries inline, given the status and source the upsert left behind.
+//
+// Inline chapters that match the stored ones are left alone, so a refresh does
+// not delete and re-insert every chapter of every episode. When a feed stops
+// carrying them, the stored copy is dropped and a lookup is requested once:
+// the source is cleared with it, so later refreshes do not reset the lookup's
+// attempts and retry time again, and repeated failures still end in `failed`.
+func syncInlineChaptersTx(ctx context.Context, tx *sql.Tx, episodeID int64, status podcast.ChapterStatus, source podcast.ChapterSource, inline []podcast.Chapter, now string) error {
+	if inline == nil {
+		if source != podcast.ChapterSourcePSC {
+			return nil
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM episode_chapters WHERE episode_id = ?`, episodeID); err != nil {
+			return fmt.Errorf("clear dropped inline chapters: %w", err)
+		}
+		_, err := tx.ExecContext(ctx, `
+			UPDATE episodes SET chapters_status = 'pending', chapters_source = '', chapters_attempts = 0,
+			chapters_retry_at = NULL, chapters_error = ''
+			WHERE id = ?`, episodeID)
+		if err != nil {
+			return fmt.Errorf("request chapter lookup: %w", err)
+		}
+		return nil
+	}
+	inline = podcast.NormalizeChapters(inline)
+	unchanged, err := inlineChaptersStoredTx(ctx, tx, episodeID, status, source, inline)
+	if err != nil || unchanged {
+		return err
+	}
+	return replaceChaptersTx(ctx, tx, episodeID, podcast.ChapterSourcePSC, inline, now)
+}
+
+// inlineChaptersStoredTx reports whether the episode already holds exactly
+// these inline chapters as a completed result.
+func inlineChaptersStoredTx(ctx context.Context, tx *sql.Tx, episodeID int64, status podcast.ChapterStatus, source podcast.ChapterSource, inline []podcast.Chapter) (bool, error) {
+	if len(inline) == 0 {
+		return status == podcast.ChapterStatusNone && source == podcast.ChapterSourceNone, nil
+	}
+	if status != podcast.ChapterStatusFetched || source != podcast.ChapterSourcePSC {
+		return false, nil
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT start_seconds, end_seconds, title, url, image_url, hidden
+		FROM episode_chapters WHERE episode_id = ? ORDER BY ordinal`, episodeID)
+	if err != nil {
+		return false, fmt.Errorf("load stored chapters: %w", err)
+	}
+	defer rows.Close()
+	index := 0
+	for rows.Next() {
+		var stored podcast.Chapter
+		var end sql.NullFloat64
+		if err := rows.Scan(&stored.StartSeconds, &end, &stored.Title, &stored.URL, &stored.ImageURL, &stored.Hidden); err != nil {
+			return false, fmt.Errorf("scan stored chapter: %w", err)
+		}
+		if index >= len(inline) {
+			return false, nil
+		}
+		want := inline[index]
+		sameEnd := end.Valid == (want.EndSeconds != nil) && (!end.Valid || end.Float64 == *want.EndSeconds)
+		if !sameEnd || stored.StartSeconds != want.StartSeconds || stored.Title != want.Title ||
+			stored.URL != want.URL || stored.ImageURL != want.ImageURL || stored.Hidden != want.Hidden {
+			return false, nil
+		}
+		index++
+	}
+	if err := rows.Err(); err != nil {
+		return false, fmt.Errorf("load stored chapters: %w", err)
+	}
+	return index == len(inline), nil
+}
 
 // EpisodeChapters returns an episode's chapter status and stored chapters.
 func (s *Store) EpisodeChapters(ctx context.Context, episodeID int64) (podcast.EpisodeChapters, error) {

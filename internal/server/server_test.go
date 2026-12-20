@@ -37,6 +37,7 @@ type fakeRepository struct {
 	reorderID     int64
 	reorderTarget int
 	playedID      int64
+	playedAt      time.Time
 	speedFeedID   int64
 	playbackSpeed float64
 	statistics    podcast.LibraryStatistics
@@ -115,8 +116,9 @@ func (f *fakeRepository) ReorderQueuedEpisode(_ context.Context, id int64, targe
 	f.reorderTarget = target
 	return nil
 }
-func (f *fakeRepository) MarkEpisodePlayed(_ context.Context, id int64) error {
+func (f *fakeRepository) MarkEpisodePlayed(_ context.Context, id int64, clientUpdatedAt time.Time) error {
 	f.playedID = id
+	f.playedAt = clientUpdatedAt
 	return nil
 }
 func (f *fakeRepository) SavePlayback(_ context.Context, state playback.State) (bool, error) {

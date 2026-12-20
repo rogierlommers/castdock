@@ -9,9 +9,11 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mmcdole/gofeed"
 	contenthtml "github.com/rlommers/castdock/internal/content"
@@ -174,19 +176,21 @@ func feedTooLargeError(responseSize, limit int64) error {
 
 func mapFeed(feed *gofeed.Feed) podcast.ParsedFeed {
 	result := podcast.ParsedFeed{
-		Title:       strings.TrimSpace(feed.Title),
-		Description: plainText(feed.Description),
+		Title:       truncateRunes(strings.TrimSpace(feed.Title), podcast.MaxTitleRunes),
+		Description: plainText(truncateBytes(feed.Description, podcast.MaxShowNotesBytes)),
 		SiteURL:     strings.TrimSpace(feed.Link),
 	}
 	if feed.Image != nil {
 		result.ImageURL = strings.TrimSpace(feed.Image.URL)
 	}
-	for _, item := range feed.Items {
-		rawDescription := firstNonEmpty(item.Content, item.Description)
+	items := newestItems(feed.Items, podcast.MaxFeedEpisodes)
+	result.SkippedEpisodes = len(feed.Items) - len(items)
+	for _, item := range items {
+		rawDescription := truncateBytes(firstNonEmpty(item.Content, item.Description), podcast.MaxShowNotesBytes)
 		descriptionHTML := contenthtml.SanitizeShowNotes(rawDescription)
 		episode := podcast.ParsedEpisode{
 			GUID:            strings.TrimSpace(item.GUID),
-			Title:           strings.TrimSpace(item.Title),
+			Title:           truncateRunes(strings.TrimSpace(item.Title), podcast.MaxTitleRunes),
 			Description:     plainText(descriptionHTML),
 			DescriptionHTML: descriptionHTML,
 			PublishedAt:     item.PublishedParsed,
@@ -218,6 +222,51 @@ func mapFeed(feed *gofeed.Feed) podcast.ParsedFeed {
 		result.Episodes = append(result.Episodes, episode)
 	}
 	return result
+}
+
+// newestItems returns at most limit items: all of them in feed order when
+// they fit, otherwise the most recently published, with undated items last.
+// Choosing happens before any item is sanitized, so an oversized feed costs
+// no more than a feed at the limit.
+func newestItems(items []*gofeed.Item, limit int) []*gofeed.Item {
+	if len(items) <= limit {
+		return items
+	}
+	newest := append([]*gofeed.Item(nil), items...)
+	sort.SliceStable(newest, func(i, j int) bool {
+		left, right := itemDate(newest[i]), itemDate(newest[j])
+		if left == nil || right == nil {
+			return left != nil && right == nil
+		}
+		return left.After(*right)
+	})
+	return newest[:limit]
+}
+
+func itemDate(item *gofeed.Item) *time.Time {
+	if item.PublishedParsed != nil {
+		return item.PublishedParsed
+	}
+	return item.UpdatedParsed
+}
+
+func truncateRunes(value string, limit int) string {
+	if utf8.RuneCountInString(value) <= limit {
+		return value
+	}
+	return string([]rune(value)[:limit])
+}
+
+// truncateBytes cuts value to at most limit bytes without splitting a
+// character.
+func truncateBytes(value string, limit int) string {
+	if len(value) <= limit {
+		return value
+	}
+	for limit > 0 && !utf8.RuneStart(value[limit]) {
+		limit--
+	}
+	return value[:limit]
 }
 
 func plainText(value string) string { return contenthtml.PlainText(value) }

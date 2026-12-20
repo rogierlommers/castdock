@@ -578,15 +578,17 @@ paths:
     get:
       tags: [Library]
       summary: Search and page archived episodes
+      description: The search text is matched literally and case-insensitively against episode titles, plain-text show notes and podcast titles; `%` and `_` are ordinary characters.
       operationId: listArchivedEpisodes
       parameters:
         - $ref: "#/components/parameters/Page"
         - name: q
           in: query
           required: false
-          description: Optional server-evaluated episode or podcast search
+          description: Optional search text for titles, show notes and podcast titles; surrounding whitespace is ignored
           schema:
             type: string
+            maxLength: 200
       responses:
         "200":
           description: Bounded archived episode page
@@ -716,13 +718,22 @@ paths:
     post:
       tags: [Playback]
       summary: Mark an episode played and archive it
+      description: Writes completed playback state. Later playback saves are compared with this action's timestamp, so a client should send its own clock in the optional body; without one, or with one more than ten minutes from the server's clock, the server's time is used. The action is never refused because of a timestamp.
       operationId: markEpisodePlayedAPI
       parameters:
         - $ref: "#/components/parameters/EpisodeID"
         - $ref: "#/components/parameters/ClientHeader"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlayedUpdate"
       responses:
         "204":
           description: Episode marked played
+        "400":
+          description: The body is not the documented object
         "404":
           description: Episode not found
   /api/episodes/{id}/playback:
@@ -1546,6 +1557,14 @@ components:
         clientUpdatedAt:
           type: string
           format: date-time
+    PlayedUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        clientUpdatedAt:
+          type: string
+          format: date-time
+          description: The client's clock when the user marked the episode played
     PlaybackUpdateResponse:
       type: object
       properties:

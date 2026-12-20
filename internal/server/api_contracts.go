@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"time"
 
-	contenthtml "github.com/rlommers/castdock/internal/content"
 	"github.com/rlommers/castdock/internal/podcast"
 )
 
@@ -52,7 +51,7 @@ func newAPIEpisode(episode podcast.Episode) apiEpisodeResponse {
 	}
 	return apiEpisodeResponse{
 		ID: episode.ID, FeedID: episode.FeedID, PodcastTitle: episode.FeedTitle,
-		Title: episode.Title, Description: episode.Description, DescriptionHTML: contenthtml.SanitizeShowNotes(episode.DescriptionHTML), PublishedAt: episode.PublishedAt,
+		Title: episode.Title, Description: episode.Description, DescriptionHTML: sanitizedShowNotes.get(episode.DescriptionHTML), PublishedAt: episode.PublishedAt,
 		DurationSeconds: episode.DurationSeconds, EnclosureURL: episode.EnclosureURL,
 		EnclosureType: episode.EnclosureType, ImageURL: imageURL, State: episode.State,
 		QueuePosition: episode.QueuePosition, PositionSeconds: episode.PositionSeconds,

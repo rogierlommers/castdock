@@ -51,8 +51,9 @@ services:
     environment:
       CASTDOCK_DATABASE_PATH: "/data/castdock.db"
       CASTDOCK_AUTH_USERNAME: "me"
-      CASTDOCK_AUTH_PASSWORD: "change-me"
-      CASTDOCK_SESSION_SECRET: "output of: openssl rand -base64 48"
+      # CastDock refuses to start until both placeholders are replaced.
+      CASTDOCK_AUTH_PASSWORD: "replace-with-your-password"
+      CASTDOCK_SESSION_SECRET: "replace-with-the-output-of: openssl rand -base64 48"
     restart: unless-stopped
 ```
 
@@ -168,7 +169,9 @@ go test ./internal/syndication -run '^TestParseOPMLNestedAndDeduplicated$'
 | `CASTDOCK_PODCASTINDEX_KEY` | empty | Podcast Index API key; set together with the secret |
 | `CASTDOCK_PODCASTINDEX_SECRET` | empty | Podcast Index API secret; never logged or displayed |
 
-Every runtime setting is read from the environment and validated during startup. There are no application config files or runtime CLI flags.
+Every runtime setting is read from the environment and validated during startup. There are no application config files or runtime CLI flags. Startup also refuses the sample password and session secret shown in this README (anything starting with `replace-with-`, and the samples earlier versions showed), because those values are public.
+
+One refresh stores at most the 10,000 newest episodes of a feed and logs a warning when a feed lists more; episodes stored by earlier refreshes are kept. Titles longer than 1,000 characters and show notes beyond 256 KiB of publisher markup are cut.
 
 When authentication is enabled, the SPA shell remains public so it can render Sign In, while protected APIs and Swagger require an opaque session. `/api/session` and `/healthz` remain public. Session tokens are random, only keyed hashes are stored in SQLite, and unexpired sessions survive backend restarts. Signing out through `DELETE /api/session` revokes the stored session immediately. Changing the username, password, or `CASTDOCK_SESSION_SECRET` invalidates existing sessions; disabling authentication clears them. Keep the secret stable and outside source control, and rotate it when a global logout is required. Generate a suitable value with `openssl rand -base64 48`. The System area reports only whether authentication is enabled and the session lifetime; it never displays credentials or the session secret.
 
@@ -184,7 +187,7 @@ At startup, CastDock logs the database migration check, every migration applied 
 
 ## GitHub CI and Docker Hub publishing
 
-`.github/workflows/ci-docker.yml` installs Node.js 24, verifies generated API types, runs frontend checks and Chromium tests, builds the embedded bundle, and then runs Go formatting, static analysis, and race-enabled tests before building a `linux/amd64` and `linux/arm64` container. Pull requests and runs on other branches build without publishing. Pushes to `main` and manually dispatched runs on `main` publish to [`rogierlommers/castdock`](https://hub.docker.com/r/rogierlommers/castdock).
+`.github/workflows/ci-docker.yml` installs Node.js 24, verifies generated API types, runs frontend checks and Chromium tests, builds the embedded bundle, and then runs Go formatting, static analysis, and race-enabled tests before building a `linux/amd64` and `linux/arm64` container. Pull requests and runs on other branches build without publishing. Pushes to `main` and manually dispatched runs on `main` publish to [`rogierlommers/castdock`](https://hub.docker.com/r/rogierlommers/castdock). The workflow's actions are pinned to commits and the Dockerfile's base images to digests; Dependabot proposes the updates.
 
 Configure these GitHub repository secrets before the first publishing run:
 
