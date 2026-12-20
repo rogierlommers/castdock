@@ -257,6 +257,29 @@ describe("ListenPage", () => {
     expect(homeReads).toBe(3);
   });
 
+  it("reports a failed mark-as-played of the loaded episode in the banner, not as completed", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+      const path = String(input);
+      if (path === "/api/home") return json(home);
+      // The request fails and the episode is confirmed as still unplayed.
+      if (path === "/api/episodes/4/played") return json({ error: { code: "failed", message: "Nope" } }, 500);
+      if (path === "/api/episodes/4" && options?.method !== "POST") return json(home.inbox[1]);
+      return json({});
+    }));
+    renderListen();
+    const user = userEvent.setup();
+    const summary = await screen.findByRole("button", { name: "Episode 4, show actions" });
+    await user.click(summary);
+    const row = summary.closest("article")!;
+    await user.click(within(row).getByRole("button", { name: "Play" }));
+    await waitFor(() => expect(screen.getByTestId("castdock-audio")).toHaveAttribute("src", home.inbox[1].enclosureUrl));
+
+    await user.click(within(row).getByRole("button", { name: "Mark as played" }));
+    await waitFor(() => expect(screen.getByText(/^Mark as played couldn’t be completed/)).toBeInTheDocument());
+    expect(screen.queryByText("Mark as played completed.")).not.toBeInTheDocument();
+    expect(screen.getByTestId("castdock-audio")).toHaveAttribute("src", home.inbox[1].enclosureUrl);
+  });
+
   it("refetches after mutation failure and announces it", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(json(home))

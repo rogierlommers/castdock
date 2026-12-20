@@ -34,6 +34,13 @@ queries, while inactive pages fetch again when opened. These reads do not reload
 the page or restart active audio. They refresh query-backed data, not an already
 loaded player's independent playback position or episode selection.
 
+The player checks a paused episode itself: when the tab gets focus or becomes
+visible, and when Play is pressed, it asks the server for that episode (unless it
+saved or fetched it within the last ten seconds). It moves to a position another
+client saved, stops an episode that was finished or removed elsewhere, and keeps
+its own position only when you sought meanwhile or an earlier save had failed
+and the server's copy is not newer. A playing episode is never moved.
+
 An always-visible bottom bar shows **Last refreshed** in the browser's local
 date/time, including on mobile and while the full player is open. It reports the
 last successful Home response (Inbox and Up Next), not publisher feed-refresh

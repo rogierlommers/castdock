@@ -122,6 +122,10 @@ export function LibraryEpisodeList({
 }) {
   const queryClient = useQueryClient();
   const player = usePlayer();
+  // The player reports its own outcome and shows the reason; a rejection makes the banner honest too.
+  const markLoadedEpisodePlayed = async () => {
+    if (!(await player.markPlayed())) throw new Error("The loaded episode was not marked as played.");
+  };
   const [pendingEpisodeIds, setPendingEpisodeIds] = useState<Set<number>>(() => new Set());
   const pendingEpisodeIdsRef = useRef(new Set<number>());
   const latestMutation = useRef(0);
@@ -171,7 +175,7 @@ export function LibraryEpisodeList({
         disabled: pending,
         onAction: () => {
           if (player.episode?.id === episode.id) {
-            void mutate("Mark as played", episode, player.markPlayed, false);
+            void mutate("Mark as played", episode, markLoadedEpisodePlayed, false);
           } else {
             void mutate("Mark as played", episode, () => apiRequest<void>(episodePath(episode.id, "played"), { method: "POST" }));
           }

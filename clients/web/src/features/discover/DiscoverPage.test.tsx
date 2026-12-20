@@ -248,6 +248,13 @@ describe("DiscoverPage", () => {
     await user.click(within(dialog).getByRole("button", { name: "Subscribe to Deep Dive" }));
     expect(await within(dialog).findByText("Subscribed")).toBeInTheDocument();
     expect(posts).toEqual([{ url: "https://deep-dive.example/feed" }]);
+
+    // The Subscribe button that had focus is gone; focus stays in the dialog, and so does Tab.
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Close details" })).toHaveFocus());
+    await user.tab();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    await user.tab({ shift: true });
+    expect(dialog.contains(document.activeElement)).toBe(true);
   });
 
   it("explains a busy directory and lets you retry", async () => {

@@ -225,6 +225,191 @@ describe("PlayerProvider", () => {
     expect(savedPositions()).toEqual([35, 35, 50]);
   });
 
+  it("saves nothing when the stored position is restored, and saves a seek once", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(json(episode)).mockResolvedValue(json({}));
+    vi.stubGlobal("fetch", fetchMock);
+    renderPlayer();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    const audio = screen.getByTestId("castdock-audio") as HTMLAudioElement;
+
+    // A browser answers the resume seek with `seeked`; nobody moved the position, so nothing is sent.
+    act(() => audio.dispatchEvent(new Event("loadedmetadata")));
+    act(() => audio.dispatchEvent(new Event("seeked")));
+    await act(async () => vi.advanceTimersByTime(100));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // The Seek control saves its position at once; the `seeked` event that follows adds no second save.
+    await user.click(screen.getByRole("button", { name: "Seek" }));
+    act(() => audio.dispatchEvent(new Event("seeked")));
+    await act(async () => vi.advanceTimersByTime(100));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(String((fetchMock.mock.calls[1][1] as RequestInit).body))).toMatchObject({ position: 50, playing: false });
+
+    // A seek from anywhere else is still saved.
+    audio.currentTime = 80;
+    act(() => audio.dispatchEvent(new Event("seeked")));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    expect(JSON.parse(String((fetchMock.mock.calls[2][1] as RequestInit).body))).toMatchObject({ position: 80 });
+  });
+
+  describe("a paused episode that another client changed", () => {
+    function serverWith(read: (options?: RequestInit) => Response | Promise<Response>) {
+      const saves: { position: number; playing: boolean }[] = [];
+      let reads = 0;
+      const fetchMock = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+        const path = String(input);
+        if (path === "/api/episodes/7/playback") {
+          saves.push(JSON.parse(String(options?.body)) as { position: number; playing: boolean });
+          return json({});
+        }
+        if (path === "/api/episodes/7") {
+          reads += 1;
+          return reads === 1 ? json(episode) : read(options);
+        }
+        return json({});
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      return { saves, reads: () => reads };
+    }
+
+    async function loadPausedAndWait() {
+      renderPlayer();
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      await user.click(screen.getByRole("button", { name: "Load" }));
+      const audio = screen.getByTestId("castdock-audio") as HTMLAudioElement;
+      act(() => audio.dispatchEvent(new Event("loadedmetadata")));
+      expect(audio.currentTime).toBe(35);
+      await act(async () => vi.advanceTimersByTime(11_000));
+      return { audio, user };
+    }
+
+    it("adopts the newer position when the tab gets focus, without saving", async () => {
+      const server = serverWith(() => json({ ...episode, positionSeconds: 90, playbackUpdatedAt: new Date().toISOString() }));
+      const { audio } = await loadPausedAndWait();
+
+      act(() => window.dispatchEvent(new Event("focus")));
+      await waitFor(() => expect(audio.currentTime).toBe(90));
+      act(() => audio.dispatchEvent(new Event("seeked")));
+      await act(async () => vi.advanceTimersByTime(100));
+      expect(server.saves).toEqual([]);
+
+      // A second focus right away does not ask again.
+      act(() => window.dispatchEvent(new Event("focus")));
+      await act(async () => vi.advanceTimersByTime(100));
+      expect(server.reads()).toBe(2);
+    });
+
+    it("resumes from the newer position when Play is pressed, and saves only that", async () => {
+      const canonical = deferredResponse();
+      const server = serverWith(() => canonical.promise);
+      const { audio, user } = await loadPausedAndWait();
+
+      await user.click(screen.getByRole("button", { name: "Toggle" }));
+      expect(audio.play).toHaveBeenCalled();
+      await act(async () => vi.advanceTimersByTime(100));
+      expect(server.saves).toEqual([]);
+
+      canonical.resolve(json({ ...episode, positionSeconds: 90, playbackUpdatedAt: new Date().toISOString() }));
+      await waitFor(() => expect(server.saves).toEqual([expect.objectContaining({ position: 90, playing: true })]));
+      expect(audio.currentTime).toBe(90);
+    });
+
+    it("saves the local position when the server cannot be asked in time", async () => {
+      // The request hangs until the player gives up on it.
+      const server = serverWith((options) => new Promise<Response>((_resolve, reject) => {
+        options?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+      }));
+      const { user } = await loadPausedAndWait();
+
+      await user.click(screen.getByRole("button", { name: "Toggle" }));
+      await act(async () => vi.advanceTimersByTime(100));
+      expect(server.saves).toEqual([]);
+      await act(async () => vi.advanceTimersByTime(3_000));
+      await waitFor(() => expect(server.saves).toEqual([expect.objectContaining({ position: 35, playing: true })]));
+    });
+
+    it("keeps a position the listener chose while the server was being asked", async () => {
+      const canonical = deferredResponse();
+      const server = serverWith(() => canonical.promise);
+      const { audio, user } = await loadPausedAndWait();
+
+      act(() => window.dispatchEvent(new Event("focus")));
+      await user.click(screen.getByRole("button", { name: "Seek" }));
+      canonical.resolve(json({ ...episode, positionSeconds: 90, playbackUpdatedAt: new Date().toISOString() }));
+      await waitFor(() => expect(server.saves).toEqual([expect.objectContaining({ position: 50, playing: false })]));
+      expect(audio.currentTime).toBe(50);
+    });
+
+    it.each([
+      ["finished", () => json({ ...episode, state: "archived", completed: true, positionSeconds: 120 })],
+      ["removed", () => json({ error: { code: "not_found", message: "Gone" } }, 404)],
+    ] as const)("stops when the episode was %s elsewhere", async (_name, read) => {
+      const server = serverWith(read);
+      await loadPausedAndWait();
+
+      act(() => window.dispatchEvent(new Event("focus")));
+      await waitFor(() => expect(screen.getByText("none")).toBeInTheDocument());
+      expect(server.saves).toEqual([]);
+    });
+  });
+
+  it("sends unsaved local progress again instead of taking an older server position", async () => {
+    let saveFails = true;
+    const saves: { position: number }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+      const path = String(input);
+      if (path === "/api/episodes/7/playback") {
+        if (saveFails) throw new Error("offline");
+        saves.push(JSON.parse(String(options?.body)) as { position: number });
+        return json({});
+      }
+      // The server still holds the position from before this tab went offline.
+      if (path === "/api/episodes/7") return json({ ...episode, playbackUpdatedAt: "2020-01-01T00:00:00Z" });
+      return json({});
+    }));
+    renderPlayer();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    const audio = screen.getByTestId("castdock-audio") as HTMLAudioElement;
+    act(() => audio.dispatchEvent(new Event("loadedmetadata")));
+    audio.currentTime = 70;
+    act(() => audio.dispatchEvent(new Event("seeked")));
+    expect(await screen.findByLabelText("player error")).toHaveTextContent("could not be saved");
+
+    saveFails = false;
+    await act(async () => vi.advanceTimersByTime(11_000));
+    act(() => window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(saves).toEqual([expect.objectContaining({ position: 70 })]));
+    expect(audio.currentTime).toBe(70);
+  });
+
+  it("does not let a Home answer replace an episode the listener is still loading", async () => {
+    const home = deferredResponse();
+    const chosen = deferredResponse();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path === "/api/home") return home.promise;
+      if (path === "/api/episodes/8") return chosen.promise;
+      if (path === "/api/episodes/7") return json(episode);
+      return json({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderUnseededPlayer();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(screen.getByRole("button", { name: "Play next" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/episodes/8", expect.anything()));
+
+    // Another client is playing episode 7; that must not cancel the selection in flight.
+    await act(async () => { home.resolve(json({ inbox: [], upNext: [], currentPlaying: episode })); await Promise.resolve(); });
+    await act(async () => vi.advanceTimersByTime(100));
+    chosen.resolve(json(nextEpisode));
+
+    expect(await screen.findByText(nextEpisode.title)).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalledWith("/api/episodes/7", expect.anything());
+    expect(HTMLMediaElement.prototype.play).toHaveBeenCalled();
+  });
+
   it("saves an outgoing episode at its stored position when it is replaced before its media loaded", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -770,7 +955,8 @@ describe("PlayerProvider", () => {
     await waitFor(() => expect(notes).toHaveFocus());
 
     // Podcast closes the full player and opens the feed page; playback keeps going in the mini player.
-    const podcast = within(bar).getByRole("button", { name: "All episodes of Syntax" });
+    // Like every tile, its accessible name contains the visible caption.
+    const podcast = within(bar).getByRole("button", { name: "Podcast: all episodes of Syntax" });
     expect(podcast).toHaveTextContent("Podcast");
     await user.click(podcast);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -1104,9 +1290,46 @@ describe("PlayerProvider", () => {
     }
     expect(completionCalls).toBe(6);
     expect(screen.getByLabelText("player error")).toHaveTextContent("Automatic retries stopped");
-    act(() => audio.dispatchEvent(new Event("ended")));
     await act(async () => vi.advanceTimersByTime(32_000));
     expect(completionCalls).toBe(6);
+  });
+
+  it("gives the player back after completion retries stop, and completes when it ends again", async () => {
+    let serverReachable = false;
+    const saves: { completed: boolean; playing: boolean }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+      const path = String(input);
+      if (path === "/api/episodes/7" && options?.method !== "POST") return json(episode);
+      if (path === "/api/episodes/7/playback") {
+        if (!serverReachable) return json({ error: { code: "failed", message: "Nope" } }, 500);
+        saves.push(JSON.parse(String(options?.body)) as { completed: boolean; playing: boolean });
+        return json({});
+      }
+      if (path === "/api/home") return json({ inbox: [], upNext: [] });
+      return json({});
+    }));
+    renderPlayer();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    const audio = screen.getByTestId("castdock-audio") as HTMLAudioElement;
+    act(() => audio.dispatchEvent(new Event("loadedmetadata")));
+    Object.defineProperty(audio, "ended", { configurable: true, value: true });
+    act(() => audio.dispatchEvent(new Event("ended")));
+    expect(await screen.findByLabelText("player error")).toHaveTextContent("Retrying in 1 second");
+    for (const delay of [1_000, 2_000, 4_000, 8_000, 16_000]) {
+      await act(async () => vi.advanceTimersByTime(delay));
+    }
+    expect(screen.getByLabelText("player error")).toHaveTextContent("Automatic retries stopped");
+
+    // The listener plays it again: progress is saved, and the next end completes the episode.
+    serverReachable = true;
+    Object.defineProperty(audio, "ended", { configurable: true, value: false });
+    await user.click(screen.getByRole("button", { name: "Toggle" }));
+    await waitFor(() => expect(saves).toContainEqual(expect.objectContaining({ completed: false, playing: true })));
+    Object.defineProperty(audio, "ended", { configurable: true, value: true });
+    act(() => audio.dispatchEvent(new Event("ended")));
+    await waitFor(() => expect(saves).toContainEqual(expect.objectContaining({ completed: true, playing: false })));
+    await waitFor(() => expect(screen.getByText("none")).toBeInTheDocument());
   });
 
   it.each(["switch", "stop"] as const)("cancels completion retries on %s", async (action) => {
