@@ -453,6 +453,8 @@ func (s *Store) SaveParsedFeed(ctx context.Context, feedID int64, parsed podcast
 		// inline chapters, invalidates earlier lookups. Stored rows stay until a
 		// new lookup replaces them.
 		var episodeID int64
+		var chapterStatus podcast.ChapterStatus
+		var chapterSource podcast.ChapterSource
 		err := tx.QueryRowContext(ctx, `
 			INSERT INTO episodes(
 				feed_id, guid, title, description, description_html, published_at, duration_seconds,
@@ -472,18 +474,16 @@ func (s *Store) SaveParsedFeed(ctx context.Context, feedID int64, parsed podcast
 				chapters_attempts = CASE WHEN `+chapterInputsChanged+` THEN 0 ELSE episodes.chapters_attempts END,
 				chapters_retry_at = CASE WHEN `+chapterInputsChanged+` THEN NULL ELSE episodes.chapters_retry_at END,
 				updated_at = excluded.updated_at
-			RETURNING id`,
+			RETURNING id, chapters_status, chapters_source`,
 			feedID, episode.GUID, episode.Title, episode.Description, episode.DescriptionHTML, published,
 			episode.DurationSeconds, episode.EnclosureURL, episode.EnclosureType,
 			episode.ImageURL, episode.ChaptersURL, now, now, newEpisodeState,
-		).Scan(&episodeID)
+		).Scan(&episodeID, &chapterStatus, &chapterSource)
 		if err != nil {
 			return fmt.Errorf("upsert episode %q: %w", episode.GUID, err)
 		}
-		if episode.Chapters != nil {
-			if err := replaceChaptersTx(ctx, tx, episodeID, podcast.ChapterSourcePSC, episode.Chapters, now); err != nil {
-				return fmt.Errorf("store inline chapters for episode %q: %w", episode.GUID, err)
-			}
+		if err := syncInlineChaptersTx(ctx, tx, episodeID, chapterStatus, chapterSource, episode.Chapters, now); err != nil {
+			return fmt.Errorf("store inline chapters for episode %q: %w", episode.GUID, err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -568,15 +568,20 @@ func (s *Store) InboxEpisodes(ctx context.Context) ([]podcast.Episode, error) {
 	return scanEpisodes(rows)
 }
 
+// EpisodesByState lists the episodes in one lifecycle state, newest first. A
+// search is matched literally (LIKE wildcards in the input are escaped)
+// against the episode title, its plain-text show notes and the podcast title.
 func (s *Store) EpisodesByState(ctx context.Context, state podcast.EpisodeState, search string, limit, offset int) ([]podcast.Episode, error) {
 	search = strings.TrimSpace(search)
+	pattern := escapeLike(search)
 	rows, err := s.db.QueryContext(ctx, episodeSelect+`
 		WHERE e.state = ? AND (
-			? = '' OR e.title LIKE '%' || ? || '%' OR e.description LIKE '%' || ? || '%'
-			OR f.title LIKE '%' || ? || '%'
+			? = '' OR e.title LIKE '%' || ? || '%' ESCAPE '\'
+			OR e.description LIKE '%' || ? || '%' ESCAPE '\'
+			OR f.title LIKE '%' || ? || '%' ESCAPE '\'
 		)
 		ORDER BY e.published_at DESC, e.id DESC
-		LIMIT ? OFFSET ?`, state, search, search, search, search, limit, offset)
+		LIMIT ? OFFSET ?`, state, search, pattern, pattern, pattern, limit, offset)
 	if err != nil {
 		return nil, fmt.Errorf("list %s episodes: %w", state, err)
 	}
@@ -785,7 +790,12 @@ func (s *Store) QueueEpisode(ctx context.Context, episodeID int64, targetPositio
 		if _, err := tx.ExecContext(ctx, "UPDATE episodes SET state = ?, queue_position = ? WHERE id = ?", podcast.EpisodeStateQueued, target, episodeID); err != nil {
 			return fmt.Errorf("queue episode: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE playback SET position_seconds = 0, completed = 0 WHERE episode_id = ? AND completed = 1", episodeID); err != nil {
+		// A finished episode starts over. Its timestamp goes back to the zero
+		// time as well: "Mark as played" stamps the server's clock there, and a
+		// device whose clock runs behind would have its saves ignored until it
+		// caught up, losing the start of the new listen.
+		if _, err := tx.ExecContext(ctx, `UPDATE playback SET position_seconds = 0, completed = 0, client_updated_at = ?
+			WHERE episode_id = ? AND completed = 1`, formatTime(time.Time{}), episodeID); err != nil {
 			return fmt.Errorf("reset completed playback: %w", err)
 		}
 	}
@@ -969,7 +979,11 @@ func (s *Store) SavePlayback(ctx context.Context, state playback.State) (bool, e
 	return advancedQueue, nil
 }
 
-func (s *Store) MarkEpisodePlayed(ctx context.Context, episodeID int64) error {
+// MarkEpisodePlayed writes completed playback state and archives the episode.
+// clientUpdatedAt is the caller's clock at the moment of the action, which is
+// what later playback saves from that device are compared with; the zero time
+// means the caller gave none, and the server's clock stands in.
+func (s *Store) MarkEpisodePlayed(ctx context.Context, episodeID int64, clientUpdatedAt time.Time) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin mark episode played: %w", err)
@@ -984,7 +998,11 @@ func (s *Store) MarkEpisodePlayed(ctx context.Context, episodeID int64) error {
 		}
 		return fmt.Errorf("read episode for played state: %w", err)
 	}
-	now := formatTime(time.Now())
+	serverNow := time.Now()
+	if clientUpdatedAt.IsZero() {
+		clientUpdatedAt = serverNow
+	}
+	now := formatTime(serverNow)
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO playback(
 			episode_id, position_seconds, duration_seconds, completed, playing,
@@ -997,7 +1015,7 @@ func (s *Store) MarkEpisodePlayed(ctx context.Context, episodeID int64) error {
 			playing = 0,
 			client_updated_at = excluded.client_updated_at,
 			updated_at = excluded.updated_at`,
-		episodeID, duration, duration, now, now,
+		episodeID, duration, duration, formatTime(clientUpdatedAt), now,
 	); err != nil {
 		return fmt.Errorf("save played state: %w", err)
 	}

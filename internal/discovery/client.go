@@ -27,6 +27,8 @@ func newHTTPClient() *http.Client {
 	return &http.Client{
 		Timeout: requestTimeout,
 		CheckRedirect: func(request *http.Request, via []*http.Request) error {
+			// via holds the requests made so far: the original and one per
+			// redirect followed. This refuses redirect maxRedirects+1.
 			if len(via) > maxRedirects {
 				return errors.New("too many redirects")
 			}

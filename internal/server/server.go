@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -43,7 +44,7 @@ type Repository interface {
 	SetEpisodeState(context.Context, int64, podcast.EpisodeState) error
 	QueueEpisode(context.Context, int64, *int) error
 	ReorderQueuedEpisode(context.Context, int64, int) error
-	MarkEpisodePlayed(context.Context, int64) error
+	MarkEpisodePlayed(context.Context, int64, time.Time) error
 	SavePlayback(context.Context, playback.State) (bool, error)
 	LibraryStatistics(context.Context) (podcast.LibraryStatistics, error)
 	UpdateFeedPlaybackSpeed(context.Context, int64, float64) error
@@ -163,6 +164,22 @@ func (s *Server) Handler() http.Handler { return s.handler }
 // it with http.Server.RegisterOnShutdown. It is safe to call more than once.
 func (s *Server) CloseStreams() {
 	s.closeStreamsOnce.Do(func() { close(s.streamsClosed) })
+}
+
+// untilShutdown returns a context for work a handler does on behalf of its
+// request that also ends when graceful shutdown starts. A feed fetch may take
+// longer than the shutdown deadline, and http.Server.Shutdown waits for
+// handlers without cancelling their request contexts.
+func (s *Server) untilShutdown(parent context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(parent)
+	go func() {
+		select {
+		case <-s.streamsClosed:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, cancel
 }
 
 func (s *Server) middleware(next http.Handler) http.Handler {
@@ -567,7 +584,12 @@ func (s *Server) apiMarkEpisodePlayed(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := s.repository.MarkEpisodePlayed(r.Context(), id); err != nil {
+	clientUpdatedAt, ok := playedRequestTime(r, time.Now())
+	if !ok {
+		http.Error(w, "invalid played payload", http.StatusBadRequest)
+		return
+	}
+	if err := s.repository.MarkEpisodePlayed(r.Context(), id, clientUpdatedAt); err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
 			http.NotFound(w, r)
 			return
@@ -576,6 +598,44 @@ func (s *Server) apiMarkEpisodePlayed(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// playbackClockSkew is how far a client timestamp may be from the server's
+// clock and still be used.
+const playbackClockSkew = 10 * time.Minute
+
+type playedRequest struct {
+	ClientUpdatedAt time.Time `json:"clientUpdatedAt"`
+}
+
+// playedRequestTime reads the optional body of a "mark as played" request. The
+// body may be absent or empty (clients from before the timestamp existed). The
+// result is the zero time, meaning "use the server's clock", when the client
+// sent no timestamp or one too far from the server's clock to be trusted:
+// unlike a playback save, the action itself is never refused over a clock.
+// It reports false only for a body that is not the documented object.
+func playedRequestTime(r *http.Request, now time.Time) (time.Time, bool) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 4096))
+	if err != nil {
+		return time.Time{}, false
+	}
+	if len(bytes.TrimSpace(body)) == 0 {
+		return time.Time{}, true
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.DisallowUnknownFields()
+	var request playedRequest
+	if err := decoder.Decode(&request); err != nil {
+		return time.Time{}, false
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return time.Time{}, false
+	}
+	at := request.ClientUpdatedAt
+	if at.Before(now.Add(-playbackClockSkew)) || at.After(now.Add(playbackClockSkew)) {
+		return time.Time{}, true
+	}
+	return at, true
 }
 
 type playbackOptionsRequest struct {
@@ -774,7 +834,7 @@ func (s *Server) savePlayback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now()
-	if request.ClientUpdatedAt.IsZero() || request.ClientUpdatedAt.Before(now.Add(-10*time.Minute)) || request.ClientUpdatedAt.After(now.Add(10*time.Minute)) {
+	if request.ClientUpdatedAt.IsZero() || request.ClientUpdatedAt.Before(now.Add(-playbackClockSkew)) || request.ClientUpdatedAt.After(now.Add(playbackClockSkew)) {
 		http.Error(w, "invalid client timestamp", http.StatusBadRequest)
 		return
 	}

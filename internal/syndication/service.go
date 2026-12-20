@@ -96,6 +96,11 @@ func (s *Service) Refresh(ctx context.Context, feedID int64) error {
 		s.logRefreshComplete(feed, result, time.Since(started))
 		return nil
 	}
+	if result.Feed.SkippedEpisodes > 0 {
+		s.logger.Warn("feed lists more episodes than one refresh stores; the oldest were skipped",
+			"feed_id", feedID, "feed_title", result.Feed.Title,
+			"stored", len(result.Feed.Episodes), "skipped", result.Feed.SkippedEpisodes)
+	}
 	if err := s.repository.SaveParsedFeed(ctx, feedID, result.Feed, feed.LastSuccess == nil); err != nil {
 		s.logger.Warn("feed refresh failed", "feed_id", feedID, "feed_title", feed.Title, "duration", time.Since(started), "error", err)
 		return err

@@ -1,4 +1,6 @@
-FROM node:26-alpine AS web-build
+# Base images are pinned by digest (the multi-platform index), so a build uses
+# exactly these images until Dependabot proposes newer ones.
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS web-build
 
 WORKDIR /src
 COPY clients/web/package.json clients/web/package-lock.json clients/web/
@@ -11,7 +13,7 @@ COPY api api
 RUN npm --prefix clients/web run check:api \
     && npm --prefix clients/web run build
 
-FROM golang:1.27-alpine AS build
+FROM golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS build
 
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -24,7 +26,7 @@ RUN CGO_ENABLED=0 go build -trimpath \
     -ldflags="-s -w -X github.com/rlommers/castdock/internal/version.stamped=${CASTDOCK_VERSION}" \
     -o /out/castdock ./cmd/castdock
 
-FROM alpine:3.25
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 
 RUN apk add --no-cache ca-certificates tzdata \
     && addgroup -S castdock \

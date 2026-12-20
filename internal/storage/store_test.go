@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -388,7 +389,7 @@ func TestEpisodeLifecycleAndQueueOrdering(t *testing.T) {
 	if err != nil || len(queued) != 1 || queued[0].GUID != "new" || queued[0].QueuePosition == nil || *queued[0].QueuePosition != 1 {
 		t.Fatalf("QueuedEpisodes() after completion = %+v, %v", queued, err)
 	}
-	if err := store.MarkEpisodePlayed(ctx, byGUID["new"].ID); err != nil {
+	if err := store.MarkEpisodePlayed(ctx, byGUID["new"].ID, time.Time{}); err != nil {
 		t.Fatalf("MarkEpisodePlayed() error = %v", err)
 	}
 	markedPlayed, err := store.Episode(ctx, byGUID["new"].ID)
@@ -597,7 +598,7 @@ func TestMarkEpisodePlayedCompactsQueueWhenIDsDifferFromQueueOrder(t *testing.T)
 		}
 	}
 
-	if err := store.MarkEpisodePlayed(ctx, 3); err != nil {
+	if err := store.MarkEpisodePlayed(ctx, 3, time.Time{}); err != nil {
 		t.Fatalf("MarkEpisodePlayed() error = %v", err)
 	}
 	queued, err := store.QueuedEpisodes(ctx)
@@ -1074,5 +1075,141 @@ func TestSavePlaybackForAMissingEpisodeReportsNotFound(t *testing.T) {
 
 	if !errors.Is(err, ErrNotFound) {
 		t.Fatalf("SavePlayback() error = %v, want ErrNotFound", err)
+	}
+}
+
+func TestArchiveSearchMatchesWildcardCharactersLiterally(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "castdock.db"), discardLogger())
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+	feed, _, err := store.AddFeed(ctx, "https://example.com/feed.xml")
+	if err != nil {
+		t.Fatalf("AddFeed() error = %v", err)
+	}
+	published := time.Date(2026, 11, 1, 8, 0, 0, 0, time.UTC)
+	parsed := podcast.ParsedFeed{Title: "Example", Episodes: []podcast.ParsedEpisode{
+		{GUID: "alpha", Title: "Alpha release", PublishedAt: &published},
+		{GUID: "percent", Title: "Up 100% this year", PublishedAt: &published},
+		{GUID: "underscore", Title: "The snake_case debate", PublishedAt: &published},
+		{GUID: "backslash", Title: `Paths like C:\Users`, PublishedAt: &published},
+	}}
+	// An initial refresh stores the whole history as archived.
+	if err := store.SaveParsedFeed(ctx, feed.ID, parsed, true); err != nil {
+		t.Fatalf("SaveParsedFeed() error = %v", err)
+	}
+	for search, want := range map[string]string{
+		"%":       "percent",
+		"_":       "underscore",
+		"A_pha":   "",
+		"100%":    "percent",
+		`C:\U`:    "backslash",
+		"alpha":   "alpha",
+		"Example": "alpha,backslash,percent,underscore",
+		"":        "alpha,backslash,percent,underscore",
+	} {
+		found, err := store.EpisodesByState(ctx, podcast.EpisodeStateArchived, search, 10, 0)
+		if err != nil {
+			t.Fatalf("EpisodesByState(%q) error = %v", search, err)
+		}
+		guids := []string{}
+		for _, episode := range found {
+			guids = append(guids, episode.GUID)
+		}
+		sort.Strings(guids)
+		if got := strings.Join(guids, ","); got != want {
+			t.Errorf("EpisodesByState(%q) = %q, want %q", search, got, want)
+		}
+	}
+}
+
+// playbackRow reads what a later save is compared with.
+func playbackRow(t *testing.T, store *Store, episodeID int64) (position float64, completed bool, clientUpdatedAt time.Time) {
+	t.Helper()
+	var stamp string
+	if err := store.db.QueryRow(`SELECT position_seconds, completed, client_updated_at FROM playback WHERE episode_id = ?`, episodeID).
+		Scan(&position, &completed, &stamp); err != nil {
+		t.Fatalf("playback row: %v", err)
+	}
+	return position, completed, parseTime(stamp)
+}
+
+func openStoreWithOneEpisode(t *testing.T) (*Store, int64) {
+	t.Helper()
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "castdock.db"), discardLogger())
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+	feed, _, err := store.AddFeed(ctx, "https://example.com/feed.xml")
+	if err != nil {
+		t.Fatalf("AddFeed() error = %v", err)
+	}
+	parsed := podcast.ParsedFeed{Title: "Example", Episodes: []podcast.ParsedEpisode{
+		{GUID: "one", Title: "One", EnclosureURL: "https://cdn.example.com/one.mp3", DurationSeconds: 600},
+	}}
+	if err := store.SaveParsedFeed(ctx, feed.ID, parsed, true); err != nil {
+		t.Fatalf("SaveParsedFeed() error = %v", err)
+	}
+	var id int64
+	if err := store.db.QueryRow(`SELECT id FROM episodes WHERE guid = 'one'`).Scan(&id); err != nil {
+		t.Fatalf("episode id: %v", err)
+	}
+	return store, id
+}
+
+// "Mark as played" without a client timestamp stamps the server's clock. A
+// device whose clock runs behind must still be able to listen again.
+func TestRequeuedPlayedEpisodeAcceptsSavesFromASlowClock(t *testing.T) {
+	ctx := context.Background()
+	store, id := openStoreWithOneEpisode(t)
+	if err := store.MarkEpisodePlayed(ctx, id, time.Time{}); err != nil {
+		t.Fatalf("MarkEpisodePlayed() error = %v", err)
+	}
+	if err := store.QueueEpisode(ctx, id, nil); err != nil {
+		t.Fatalf("QueueEpisode() error = %v", err)
+	}
+	slowClock := time.Now().Add(-30 * time.Second)
+	if _, err := store.SavePlayback(ctx, playback.State{EpisodeID: id, Position: 12, Duration: 600, Playing: true, ClientUpdatedAt: slowClock}); err != nil {
+		t.Fatalf("SavePlayback() error = %v", err)
+	}
+	position, completed, _ := playbackRow(t, store, id)
+	if position != 12 || completed {
+		t.Fatalf("playback after re-queue = position %v, completed %v; the slow device's save was ignored", position, completed)
+	}
+}
+
+func TestMarkEpisodePlayedUsesTheClientTimestamp(t *testing.T) {
+	ctx := context.Background()
+	store, id := openStoreWithOneEpisode(t)
+	// This device's clock runs five minutes ahead of the server.
+	pressedPlayed := time.Now().Add(5 * time.Minute).UTC().Truncate(time.Microsecond)
+	if err := store.MarkEpisodePlayed(ctx, id, pressedPlayed); err != nil {
+		t.Fatalf("MarkEpisodePlayed() error = %v", err)
+	}
+	if _, _, stamp := playbackRow(t, store, id); !stamp.Equal(pressedPlayed) {
+		t.Fatalf("client_updated_at = %s, want the client's %s", stamp, pressedPlayed)
+	}
+
+	// A save the device sent just before "Played" arrives after it: it must
+	// not bring the episode back as unfinished and playing.
+	stray := playback.State{EpisodeID: id, Position: 240, Duration: 600, Playing: true, ClientUpdatedAt: pressedPlayed.Add(-2 * time.Second)}
+	if _, err := store.SavePlayback(ctx, stray); err != nil {
+		t.Fatalf("SavePlayback(stray) error = %v", err)
+	}
+	if position, completed, _ := playbackRow(t, store, id); !completed || position != 600 {
+		t.Fatalf("stray save won: position %v, completed %v", position, completed)
+	}
+
+	// Listening again on that device afterwards is newer and is stored.
+	replay := playback.State{EpisodeID: id, Position: 5, Duration: 600, Playing: true, ClientUpdatedAt: pressedPlayed.Add(10 * time.Second)}
+	if _, err := store.SavePlayback(ctx, replay); err != nil {
+		t.Fatalf("SavePlayback(replay) error = %v", err)
+	}
+	if position, completed, _ := playbackRow(t, store, id); completed || position != 5 {
+		t.Fatalf("replay save lost: position %v, completed %v", position, completed)
 	}
 }

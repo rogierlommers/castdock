@@ -4,6 +4,16 @@ services:
       context: ../..
       dockerfile: deploy/compose/Dockerfile
     restart: unless-stopped
+    # The service needs no privileges and writes only to /data: no Linux
+    # capabilities, no privilege escalation, and a read-only root filesystem
+    # with a small in-memory /tmp for SQLite's temporary files.
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
     environment:
       # Container paths differ from local-development defaults in .env.
       CASTDOCK_LISTEN_ADDR: :8080
@@ -26,7 +36,8 @@ services:
       CASTDOCK_PODCASTINDEX_KEY: ${CASTDOCK_PODCASTINDEX_KEY:-}
       CASTDOCK_PODCASTINDEX_SECRET: ${CASTDOCK_PODCASTINDEX_SECRET:-}
     ports:
-      - "0.0.0.0:${CASTDOCK_PORT:-8080}:8080"
+      # CASTDOCK_BIND_ADDRESS=127.0.0.1 keeps the service off the LAN.
+      - "${CASTDOCK_BIND_ADDRESS:-0.0.0.0}:${CASTDOCK_PORT:-8080}:8080"
     volumes:
       - ${CASTDOCK_DATA_DIR:-../../data}:/data
     healthcheck:

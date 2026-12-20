@@ -3,12 +3,14 @@ package syndication
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mmcdole/gofeed"
 	"github.com/rlommers/castdock/internal/podcast"
@@ -115,6 +117,67 @@ func TestTransportErrorsOmitTheRequestURL(t *testing.T) {
 		}
 		if strings.Contains(err.Error(), "secret-token") {
 			t.Errorf("%s error exposes the private URL: %v", name, err)
+		}
+	}
+}
+
+func TestMapFeedKeepsTheNewestEpisodesOfAnOversizedFeed(t *testing.T) {
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	const extra = 25
+	parsed := &gofeed.Feed{Title: "Huge"}
+	// Oldest first, so keeping the head of the feed would keep the wrong end.
+	for index := 0; index < podcast.MaxFeedEpisodes+extra; index++ {
+		published := base.Add(time.Duration(index) * time.Minute)
+		parsed.Items = append(parsed.Items, &gofeed.Item{GUID: fmt.Sprintf("ep-%d", index), Title: "Episode", PublishedParsed: &published})
+	}
+	parsed.Items = append(parsed.Items, &gofeed.Item{GUID: "undated", Title: "Undated"})
+
+	feed := mapFeed(parsed)
+	if len(feed.Episodes) != podcast.MaxFeedEpisodes || feed.SkippedEpisodes != extra+1 {
+		t.Fatalf("kept %d episodes and skipped %d, want %d and %d", len(feed.Episodes), feed.SkippedEpisodes, podcast.MaxFeedEpisodes, extra+1)
+	}
+	kept := map[string]bool{}
+	for _, episode := range feed.Episodes {
+		kept[episode.GUID] = true
+	}
+	newest := fmt.Sprintf("ep-%d", podcast.MaxFeedEpisodes+extra-1)
+	oldestKept := fmt.Sprintf("ep-%d", extra)
+	newestSkipped := fmt.Sprintf("ep-%d", extra-1)
+	if !kept[newest] || !kept[oldestKept] || kept[newestSkipped] || kept["ep-0"] || kept["undated"] {
+		t.Fatalf("wrong episodes kept: newest=%v oldestKept=%v newestSkipped=%v first=%v undated=%v",
+			kept[newest], kept[oldestKept], kept[newestSkipped], kept["ep-0"], kept["undated"])
+	}
+
+	// A feed at the limit is taken whole, in its own order.
+	parsed.Items = parsed.Items[:podcast.MaxFeedEpisodes]
+	feed = mapFeed(parsed)
+	if len(feed.Episodes) != podcast.MaxFeedEpisodes || feed.SkippedEpisodes != 0 || feed.Episodes[0].GUID != "ep-0" {
+		t.Fatalf("a feed at the limit: %d episodes, %d skipped, first %q", len(feed.Episodes), feed.SkippedEpisodes, feed.Episodes[0].GUID)
+	}
+}
+
+func TestMapFeedBoundsTitlesAndShowNotes(t *testing.T) {
+	longTitle := strings.Repeat("é", podcast.MaxTitleRunes+50)
+	// The cut falls inside the last two-byte character and must not split it.
+	notes := "<p>" + strings.Repeat("é", podcast.MaxShowNotesBytes) + "</p><p>tail</p>"
+	feed := mapFeed(&gofeed.Feed{
+		Title:       longTitle,
+		Description: notes,
+		Items:       []*gofeed.Item{{GUID: "one", Title: longTitle, Description: notes}},
+	})
+	if got := utf8.RuneCountInString(feed.Title); got != podcast.MaxTitleRunes {
+		t.Errorf("feed title has %d characters, want %d", got, podcast.MaxTitleRunes)
+	}
+	episode := feed.Episodes[0]
+	if got := utf8.RuneCountInString(episode.Title); got != podcast.MaxTitleRunes {
+		t.Errorf("episode title has %d characters, want %d", got, podcast.MaxTitleRunes)
+	}
+	for name, value := range map[string]string{"feed description": feed.Description, "show notes": episode.DescriptionHTML, "plain show notes": episode.Description} {
+		if len(value) > podcast.MaxShowNotesBytes+16 || strings.Contains(value, "tail") {
+			t.Errorf("%s is %d bytes, want it cut near %d", name, len(value), podcast.MaxShowNotesBytes)
+		}
+		if !utf8.ValidString(value) || len(value) < podcast.MaxShowNotesBytes/2 {
+			t.Errorf("%s is not valid text of the expected length (%d bytes)", name, len(value))
 		}
 	}
 }

@@ -114,7 +114,9 @@ func (s *Server) apiSubscribeFeed(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	feed, created, err := s.syndication.Subscribe(r.Context(), request.URL)
+	ctx, cancel := s.untilShutdown(r.Context())
+	defer cancel()
+	feed, created, err := s.syndication.Subscribe(ctx, request.URL)
 	if err != nil && !created {
 		if errors.Is(err, syndication.ErrUnsafeURL) {
 			s.writeAPIError(w, http.StatusBadRequest, "invalid_feed_url", "Use a valid HTTP or HTTPS feed URL without credentials.")
@@ -213,7 +215,9 @@ func (s *Server) apiRefreshFeed(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := s.syndication.Refresh(r.Context(), id); err != nil {
+	ctx, cancel := s.untilShutdown(r.Context())
+	defer cancel()
+	if err := s.syndication.Refresh(ctx, id); err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
 			s.writeAPIError(w, http.StatusNotFound, "feed_not_found", "Subscription not found.")
 			return
@@ -249,8 +253,13 @@ func (s *Server) apiArchivedEpisodes(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	search := strings.TrimSpace(r.URL.Query().Get("q"))
+	if utf8.RuneCountInString(search) > apiMaxSearchRunes {
+		s.writeAPIError(w, http.StatusBadRequest, "invalid_search", fmt.Sprintf("Search must contain at most %d characters.", apiMaxSearchRunes))
+		return
+	}
 	episodes, err := s.repository.EpisodesByState(
-		r.Context(), podcast.EpisodeStateArchived, strings.TrimSpace(r.URL.Query().Get("q")),
+		r.Context(), podcast.EpisodeStateArchived, search,
 		apiArchivePageSize+1, (page-1)*apiArchivePageSize,
 	)
 	if err != nil {

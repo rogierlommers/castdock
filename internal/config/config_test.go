@@ -2,6 +2,7 @@ package config
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -192,5 +193,38 @@ func TestHostCheckIsOnWithoutAuthenticationOrWithListedHosts(t *testing.T) {
 				t.Fatalf("HostCheckEnabled() = %t, want %t", got, tc.want)
 			}
 		})
+	}
+}
+
+// The documentation's sample secrets are public, and the older ones were long
+// enough to pass the length check.
+func TestLoadRejectsTheDocumentationSampleSecrets(t *testing.T) {
+	const goodSecret = "0123456789abcdef0123456789abcdef"
+	for name, test := range map[string]struct{ password, secret, want string }{
+		"earlier sample password": {"change-me", goodSecret, "CASTDOCK_AUTH_PASSWORD is still the sample value"},
+		"sample password":         {"replace-with-your-password", goodSecret, "CASTDOCK_AUTH_PASSWORD is still the sample value"},
+		"sample password, cased":  {" Change-Me ", goodSecret, "CASTDOCK_AUTH_PASSWORD is still the sample value"},
+		"earlier sample secret":   {"a real password", "output of: openssl rand -base64 48", "CASTDOCK_SESSION_SECRET is still the sample value"},
+		"sample secret":           {"a real password", "replace-with-the-output-of: openssl rand -base64 48", "CASTDOCK_SESSION_SECRET is still the sample value"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("CASTDOCK_AUTH_USERNAME", "me")
+			t.Setenv("CASTDOCK_AUTH_PASSWORD", test.password)
+			t.Setenv("CASTDOCK_SESSION_SECRET", test.secret)
+			_, err := Load()
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("Load() error = %v, want %q", err, test.want)
+			}
+			if strings.Contains(err.Error(), strings.TrimSpace(test.password)) || strings.Contains(err.Error(), test.secret) {
+				t.Fatalf("Load() error repeats the configured value: %v", err)
+			}
+		})
+	}
+
+	t.Setenv("CASTDOCK_AUTH_USERNAME", "me")
+	t.Setenv("CASTDOCK_AUTH_PASSWORD", "a real password that mentions change-me")
+	t.Setenv("CASTDOCK_SESSION_SECRET", goodSecret)
+	if _, err := Load(); err != nil {
+		t.Fatalf("Load() with real values error = %v", err)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -332,5 +333,65 @@ func TestGetJSONCancellationDoesNotExposeTheQuery(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "secret-term") {
 		t.Fatalf("error leaks query: %v", err)
+	}
+}
+
+func TestDirectoryClientFollowsAtMostMaxRedirects(t *testing.T) {
+	for redirects, wantErr := range map[int]bool{maxRedirects: false, maxRedirects + 1: true} {
+		requests := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requests++
+			if requests <= redirects {
+				http.Redirect(w, r, fmt.Sprintf("/hop/%d", requests), http.StatusFound)
+				return
+			}
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		}))
+		request, _ := http.NewRequest(http.MethodGet, server.URL+"/start", nil)
+		var target map[string]any
+		err := getJSON(context.Background(), newHTTPClient(), request, &target)
+		server.Close()
+		if (err != nil) != wantErr {
+			t.Errorf("%d redirects: error = %v, want an error: %v", redirects, err, wantErr)
+		}
+		if wantErr && requests != maxRedirects+1 {
+			t.Errorf("%d redirects: the directory saw %d requests, want the original and %d redirects", redirects, requests, maxRedirects)
+		}
+	}
+}
+
+// When the request budget is spent, an expired list of categories is served
+// rather than an error, as for search and trending.
+func TestServiceServesStaleCategoriesWhenTheBudgetIsSpent(t *testing.T) {
+	now := &clock{now: time.Unix(1765000000, 0)}
+	provider := &fakeProvider{capabilities: allCapabilities(), categories: []Category{{ID: "1", Name: "Arts"}}}
+	service := NewService(provider, nil, Options{Now: now.Now}) // fake budget: 3 a minute
+	if _, err := service.Categories(context.Background()); err != nil {
+		t.Fatalf("Categories() error = %v", err)
+	}
+	now.now = now.now.Add(categoriesTTL + time.Minute)
+	for _, term := range []string{"one", "two", "three"} {
+		if _, err := service.Search(context.Background(), SearchQuery{Term: term}); err != nil {
+			t.Fatalf("Search(%s) error = %v", term, err)
+		}
+	}
+	calls := provider.calls
+	categories, err := service.Categories(context.Background())
+	if err != nil || len(categories) != 1 || categories[0].Name != "Arts" {
+		t.Fatalf("Categories() with the budget spent = %v, %v; want the stale list", categories, err)
+	}
+	if provider.calls != calls {
+		t.Fatalf("the directory was asked %d more times with the budget spent", provider.calls-calls)
+	}
+
+	// Without an earlier answer there is nothing to fall back to.
+	empty := NewService(&fakeProvider{capabilities: allCapabilities()}, nil, Options{Now: now.Now})
+	for _, term := range []string{"one", "two", "three"} {
+		if _, err := empty.Search(context.Background(), SearchQuery{Term: term}); err != nil {
+			t.Fatalf("Search(%s) error = %v", term, err)
+		}
+	}
+	if _, err := empty.Categories(context.Background()); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("Categories() without a cached answer error = %v, want ErrUnavailable", err)
 	}
 }

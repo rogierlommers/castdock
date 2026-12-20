@@ -118,6 +118,12 @@ func Load() (Config, error) {
 	if (cfg.AuthUsername == "") != (cfg.AuthPassword == "") {
 		errs = append(errs, errors.New("CASTDOCK_AUTH_USERNAME and CASTDOCK_AUTH_PASSWORD must either both be set or both be empty"))
 	}
+	if documentationPlaceholder(cfg.AuthPassword) {
+		errs = append(errs, errors.New("CASTDOCK_AUTH_PASSWORD is still the sample value from the documentation; choose your own password"))
+	}
+	if documentationPlaceholder(cfg.SessionSecret) {
+		errs = append(errs, errors.New("CASTDOCK_SESSION_SECRET is still the sample value from the documentation; generate one, for example with: openssl rand -base64 48"))
+	}
 	if cfg.SessionSecret != "" && len(cfg.SessionSecret) < 32 {
 		errs = append(errs, errors.New("CASTDOCK_SESSION_SECRET must contain at least 32 bytes"))
 	}
@@ -256,4 +262,18 @@ func parsePositiveInt64Env(name string, target *int64, errs *[]error) {
 		return
 	}
 	*target = value
+}
+
+// documentationPlaceholder reports whether a secret is a sample value copied
+// from the documentation: everyone can read those, so running with one is
+// running with a public password or session secret. It covers the current
+// "replace-with-" samples and the ones earlier READMEs showed, which passed
+// the length check.
+func documentationPlaceholder(value string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(value))
+	switch normalized {
+	case "change-me", "changeme", "output of: openssl rand -base64 48":
+		return true
+	}
+	return strings.HasPrefix(normalized, "replace-with-")
 }

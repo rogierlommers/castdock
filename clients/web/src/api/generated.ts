@@ -343,7 +343,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Search and page archived episodes */
+        /**
+         * Search and page archived episodes
+         * @description The search text is matched literally and case-insensitively against episode titles, plain-text show notes and podcast titles; `%` and `_` are ordinary characters.
+         */
         get: operations["listArchivedEpisodes"];
         put?: never;
         post?: never;
@@ -456,7 +459,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Mark an episode played and archive it */
+        /**
+         * Mark an episode played and archive it
+         * @description Writes completed playback state. Later playback saves are compared with this action's timestamp, so a client should send its own clock in the optional body; without one, or with one more than ten minutes from the server's clock, the server's time is used. The action is never refused because of a timestamp.
+         */
         post: operations["markEpisodePlayedAPI"];
         delete?: never;
         options?: never;
@@ -1012,6 +1018,13 @@ export interface components {
             playing: boolean;
             /** Format: date-time */
             clientUpdatedAt: string;
+        };
+        PlayedUpdate: {
+            /**
+             * Format: date-time
+             * @description The client's clock when the user marked the episode played
+             */
+            clientUpdatedAt?: string;
         };
         PlaybackUpdateResponse: {
             /**
@@ -1804,7 +1817,7 @@ export interface operations {
             query?: {
                 /** @description One-based page number; defaults to 1 */
                 page?: components["parameters"]["Page"];
-                /** @description Optional server-evaluated episode or podcast search */
+                /** @description Optional search text for titles, show notes and podcast titles; surrounding whitespace is ignored */
                 q?: string;
             };
             header?: never;
@@ -2006,10 +2019,21 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PlayedUpdate"];
+            };
+        };
         responses: {
             /** @description Episode marked played */
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The body is not the documented object */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

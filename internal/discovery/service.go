@@ -168,6 +168,9 @@ func (s *Service) Categories(ctx context.Context) ([]Category, error) {
 		return cached.([]Category), nil
 	}
 	if !s.limiter.allow() {
+		if stale, ok := s.cache.getStale("categories"); ok {
+			return stale.([]Category), nil
+		}
 		return nil, fmt.Errorf("%w: request budget exhausted", ErrUnavailable)
 	}
 	categories, err := s.provider.Categories(ctx)
