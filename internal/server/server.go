@@ -199,6 +199,9 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 		response.Header().Set("Referrer-Policy", "same-origin")
 		response.Header().Set("X-Content-Type-Options", "nosniff")
 		response.Header().Set("X-Frame-Options", "DENY")
+		// Whether a response is gzipped depends on this request header, which
+		// a cache between the client and CastDock has to know.
+		response.Header().Add("Vary", "Accept-Encoding")
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			response.Header().Set("Cache-Control", "no-store")
 		}
@@ -285,7 +288,16 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 				return
 			}
 		}
-		next.ServeHTTP(response, r)
+		if !compressionWanted(r) {
+			next.ServeHTTP(response, r)
+			return
+		}
+		// Only what the handlers below write is compressed; the refusals
+		// above are a few bytes each. Deferred after the block that records
+		// the request, so it runs first and the recorded bytes are complete.
+		compressed := &compressedResponse{ResponseWriter: response}
+		defer compressed.finish()
+		next.ServeHTTP(compressed, r)
 	})
 }
 
