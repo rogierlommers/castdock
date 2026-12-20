@@ -38,4 +38,9 @@ COPY --from=build /out/castdock /usr/local/bin/castdock
 USER castdock
 EXPOSE 8080
 VOLUME ["/data"]
+# /healthz answers 200 only while the database responds, and needs no sign-in.
+# The probe asks over loopback on the port of CASTDOCK_LISTEN_ADDR (8080 when
+# unset), so it also works when nothing is published and with a custom port.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+    CMD addr="${CASTDOCK_LISTEN_ADDR:-:8080}"; wget -q -O /dev/null "http://127.0.0.1:${addr##*:}/healthz" || exit 1
 ENTRYPOINT ["/usr/local/bin/castdock"]

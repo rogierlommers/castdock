@@ -11,6 +11,8 @@ The service is published on all host interfaces and is available locally at `htt
 
 The container runs as a non-root user without Linux capabilities, cannot gain privileges, and has a read-only root filesystem: it writes only to the data directory and to an in-memory `/tmp`.
 
+The image carries its own health check (`HEALTHCHECK` in the Dockerfile), so it applies under Compose, `docker run` and any other deployment of the image: every 30 seconds it requests `/healthz` over loopback inside the container, on the port of `CASTDOCK_LISTEN_ADDR`. That route answers `200` only while the database responds and needs no sign-in. After three failed checks in a row Docker reports the container as `unhealthy`; Docker does not restart it for that by itself. Override the timing with a `healthcheck:` block in your own Compose file, or turn it off there with `disable: true`.
+
 Runtime data is bind-mounted from `./data` by default. Override the host path with `CASTDOCK_DATA_DIR`; the application database path inside the container remains controlled by `CASTDOCK_DATABASE_PATH`.
 
 The image's application version (shown on the System page and in the directory User-Agent) comes from the `CASTDOCK_VERSION` build argument; published images carry their `1.0.<run number>` tag. A local `--build` without it reports `development`; to stamp one, run `docker build --build-arg CASTDOCK_VERSION=1.0.0-local -f deploy/compose/Dockerfile .` from the repository root.
