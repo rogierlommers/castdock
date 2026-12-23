@@ -123,7 +123,7 @@ describe.each([320, 375, 1280])("authenticated shell at %ipx", (width) => {
     const directoryPodcast = (index: number, title: string) => ({
       title, author: "A host with a fairly long name", feedUrl: `https://show${index}.example/feed`,
       artworkUrl: "data:image/gif;base64,R0lGODlhAQABAAAAACw=", description: "A description long enough to need clamping. ".repeat(12),
-      categories: [], episodeCount: 12, subscribed: index === 2,
+      categories: index === 1 ? ["Society & Culture"] : [], episodeCount: 12, subscribed: index === 2,
     });
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const path = String(input);
@@ -167,7 +167,22 @@ describe.each([320, 375, 1280])("authenticated shell at %ipx", (width) => {
       const centerY = bounds.top + bounds.height / 2;
       for (const y of [centerY - 21, centerY + 21]) expect(button.contains(document.elementFromPoint(centerX, y))).toBe(true);
     }
+    // The Save for later bookmark is a 32px circle whose pseudo-element reaches 44px in both directions.
+    const save = tiles[0].querySelector<HTMLElement>(".discover-save")!;
+    save.scrollIntoView({ block: "center" });
+    const saveBounds = save.getBoundingClientRect();
+    expect(saveBounds.width).toBeLessThan(44);
+    expect(saveBounds.height).toBeLessThan(44);
+    // With a category chip beside them the actions still end inside the tile's padding: the chip gives way.
+    expect(tiles[0].querySelector(".discover-category")).not.toBeNull();
+    expect(tiles[0].querySelector<HTMLElement>(".discover-tile-footer")!.getBoundingClientRect().right).toBeLessThanOrEqual(tiles[0].getBoundingClientRect().right - 8);
+    expect(saveBounds.right).toBeLessThanOrEqual(tiles[0].querySelector<HTMLElement>(".discover-subscribe")!.getBoundingClientRect().left);
+    expect(saveBounds.left).toBeGreaterThanOrEqual(tiles[0].querySelector<HTMLElement>(".discover-details-toggle")!.getBoundingClientRect().right);
+    const saveX = saveBounds.left + saveBounds.width / 2;
+    const saveY = saveBounds.top + saveBounds.height / 2;
+    for (const [x, y] of [[saveX - 21, saveY], [saveX + 21, saveY], [saveX, saveY - 21], [saveX, saveY + 21]]) expect(save.contains(document.elementFromPoint(x, y))).toBe(true);
     expect(tiles[1].querySelector(".discover-subscribe")).toBeNull();
+    expect(tiles[1].querySelector(".discover-save")).toBeNull();
     for (const selector of ["#discover-search", "#discover-country"]) {
       const control = document.querySelector<HTMLElement>(selector)!;
       expectAccessibleTarget(control);
@@ -188,6 +203,11 @@ describe.each([320, 375, 1280])("authenticated shell at %ipx", (width) => {
     if (width < 640) expect(Math.abs(dialogBounds.bottom - window.innerHeight)).toBeLessThanOrEqual(1);
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
     expectAccessibleTarget(dialog.querySelector<HTMLElement>(".discover-dialog-close")!);
+    // Subscribe and the captioned Save for later toggle sit beside each other, or wrap, inside the dialog.
+    for (const control of dialog.querySelectorAll<HTMLElement>(".discover-dialog-actions > *")) {
+      expect(control.getBoundingClientRect().right).toBeLessThanOrEqual(dialogBounds.right);
+    }
+    expect(dialog.querySelector<HTMLElement>(".discover-dialog-actions .discover-save")!.textContent).toBe("Save for later");
     const heading = dialog.querySelector<HTMLElement>("h2")!;
     expect(heading.getBoundingClientRect().right).toBeLessThanOrEqual(dialog.querySelector<HTMLElement>(".discover-dialog-close")!.getBoundingClientRect().left + 1);
     await act(async () => dialog.querySelector<HTMLElement>(".discover-dialog-close")!.click());

@@ -526,6 +526,9 @@ struct DirectoryPodcast: Decodable, Identifiable, Equatable {
     let episodeCount: Int?
     let lastUpdated: String?
     let subscribed: Bool
+    /// The show's entry in the server's saved-for-later list. Absent when it is not saved, and on
+    /// servers from before the list existed.
+    var savedId: Int64? = nil
 
     var id: String { feedUrl }
     var displayTitle: String { title.isEmpty ? (URL(string: feedUrl)?.host() ?? feedUrl) : title }
@@ -552,6 +555,46 @@ struct DirectoryPodcast: Decodable, Identifiable, Equatable {
 
 struct DirectoryPodcastList: Decodable {
     let items: [DirectoryPodcast]
+}
+
+/// A show on the server's saved-for-later list: one the listener may subscribe to later. The text
+/// and artwork are what the saving client sent; the server fetched nothing for it.
+struct SavedPodcast: Decodable, Identifiable, Equatable {
+    let id: Int64
+    let feedUrl: String
+    let title: String
+    let author: String
+    let artworkUrl: String?
+    let description: String
+    let savedAt: String?
+
+    var savedAtDate: Date? { APIDate.parse(savedAt) }
+
+    /// "Saved 3 days ago", or nil without a usable date.
+    var savedText: String? {
+        savedAtDate.map { "Saved \($0.formatted(.relative(presentation: .named)))" }
+    }
+
+    /// The entry in the shape the directory rows and the details sheet show.
+    var directoryPodcast: DirectoryPodcast {
+        DirectoryPodcast(
+            title: title, author: author, feedUrl: feedUrl, artworkUrl: artworkUrl, description: description,
+            language: nil, categories: [], episodeCount: nil, lastUpdated: nil, subscribed: false, savedId: id
+        )
+    }
+}
+
+struct SavedPodcastList: Decodable {
+    let items: [SavedPodcast]
+}
+
+/// The body of `POST /api/saved-podcasts`.
+struct SavePodcastRequest: Encodable {
+    let feedUrl: String
+    let title: String
+    let author: String
+    let artworkUrl: String?
+    let description: String
 }
 
 /// A summary read from a show's own feed for the details sheet. Nothing is stored server-side.

@@ -5,6 +5,10 @@ import SwiftUI
 /// Discovery runs on the server (directory keys never reach the app); results are untrusted
 /// suggestions. Only the filter the directory honors is offered, and the choice is remembered.
 /// Subscribing goes through `POST /api/feeds` like any other subscription.
+///
+/// It also holds the server's saved-for-later list: shows the listener may subscribe to later.
+/// Saving stores a row on the server and fetches nothing; the server takes a show off the list
+/// when it is subscribed to, from any client.
 @MainActor
 final class DiscoverModel: ObservableObject {
     static let minimumSearchLength = 2
@@ -28,6 +32,14 @@ final class DiscoverModel: ObservableObject {
     @Published private(set) var term = ""
     @Published private(set) var subscribedFeeds: Set<String> = []
     @Published private(set) var subscribingFeeds: Set<String> = []
+    /// The saved-for-later list, most recently saved first.
+    @Published private(set) var saved: Phase<[SavedPodcast]> = .idle
+    /// False once the server turned out to be from before the saved list; the app then leaves the feature out.
+    @Published private(set) var savedSupported = true
+    @Published private(set) var savingFeeds: Set<String> = []
+    /// What this device did to a show since its directory result was loaded, by feed URL. A result
+    /// carries the server's `savedId` from when it was fetched; a fresh result replaces the mark.
+    @Published private var savedMarks: [String: SavedMark] = [:]
     @Published var country: String { didSet { filterChanged(Self.countryKey, country) } }
     @Published var language: String { didSet { filterChanged(Self.languageKey, language) } }
 
@@ -35,6 +47,11 @@ final class DiscoverModel: ObservableObject {
     private weak var appModel: AppModel?
     private var trendingRequest = 0
     private var searchRequest = 0
+
+    private enum SavedMark: Equatable {
+        case saved(Int64)
+        case removed
+    }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -48,6 +65,17 @@ final class DiscoverModel: ObservableObject {
 
     func isSubscribed(_ podcast: DirectoryPodcast) -> Bool { podcast.subscribed || subscribedFeeds.contains(podcast.feedUrl) }
     func isSubscribing(_ podcast: DirectoryPodcast) -> Bool { subscribingFeeds.contains(podcast.feedUrl) }
+    func isSaving(_ podcast: DirectoryPodcast) -> Bool { savingFeeds.contains(podcast.feedUrl) }
+    func isSaved(_ podcast: DirectoryPodcast) -> Bool { savedID(for: podcast) != nil }
+
+    /// The show's entry in the saved list, or nil when it is not saved.
+    func savedID(for podcast: DirectoryPodcast) -> Int64? {
+        switch savedMarks[podcast.feedUrl] {
+        case .saved(let id): id
+        case .removed: nil
+        case nil: podcast.savedId
+        }
+    }
 
     /// Loads the directory description once, then the trending chart.
     func loadIfNeeded(using appModel: AppModel) async {
@@ -55,7 +83,9 @@ final class DiscoverModel: ObservableObject {
         switch info {
         case .idle, .failed: await reload()
         case .loading: break
-        case .loaded: if trending == .idle { await loadTrending() }
+        case .loaded:
+            await loadSaved()
+            if trending == .idle { await loadTrending() }
         }
     }
 
@@ -69,10 +99,32 @@ final class DiscoverModel: ObservableObject {
             return
         } catch {
             info = .failed(error.localizedDescription)
+            // The saved list is the server's own and needs no directory.
+            await loadSaved()
             return
         }
+        await loadSaved()
         await loadTrending()
         if isSearching { await runSearch() }
+    }
+
+    /// Loads the saved-for-later list. A list that is already shown stays when a later load fails.
+    func loadSaved() async {
+        guard let appModel else { return }
+        if saved.value == nil { saved = .loading }
+        do {
+            if let items = try await appModel.withClient({ try await $0.savedPodcasts() }) {
+                savedSupported = true
+                saved = .loaded(items)
+            } else {
+                savedSupported = false
+                saved = .loaded([])
+            }
+        } catch is CancellationError {
+            if saved == .loading { saved = .idle }
+        } catch {
+            if saved.value == nil { saved = .failed(error.localizedDescription) }
+        }
     }
 
     func loadTrending() async {
@@ -83,7 +135,10 @@ final class DiscoverModel: ObservableObject {
         trending = .loading
         do {
             let items = try await appModel.withClient { try await $0.trendingPodcasts(country: country, language: language) }
-            if request == trendingRequest { trending = .loaded(items) }
+            if request == trendingRequest {
+                forgetSavedMarks(for: items)
+                trending = .loaded(items)
+            }
         } catch is CancellationError {
             if request == trendingRequest { trending = .idle }
         } catch {
@@ -108,7 +163,10 @@ final class DiscoverModel: ObservableObject {
         results = .loading
         do {
             let items = try await appModel.withClient { try await $0.searchDirectory(term, country: country, language: language) }
-            if request == searchRequest { results = .loaded(items) }
+            if request == searchRequest {
+                forgetSavedMarks(for: items)
+                results = .loaded(items)
+            }
         } catch is CancellationError {
             if request == searchRequest { results = .idle }
         } catch {
@@ -124,6 +182,8 @@ final class DiscoverModel: ObservableObject {
         do {
             let result = try await appModel.withClient { try await $0.subscribe(url: podcast.feedUrl) }
             subscribedFeeds.insert(podcast.feedUrl)
+            // The server takes a subscribed show off the saved list.
+            forgetSaved(podcast)
             let title = result.feed.displayTitle
             return switch result.outcome {
             case .created: Banner(text: "Subscribed to \(title).", style: .success)
@@ -133,6 +193,48 @@ final class DiscoverModel: ObservableObject {
         } catch {
             return Banner(text: error.localizedDescription, style: .warning)
         }
+    }
+
+    /// Saves the show for later, or takes it off the saved list when it is on it, and returns the
+    /// banner to show; nil when a change for this show is already on its way.
+    func toggleSaved(_ podcast: DirectoryPodcast) async -> Banner? {
+        guard let appModel else { return Banner(text: APIError.unauthorized.localizedDescription, style: .warning) }
+        guard savingFeeds.insert(podcast.feedUrl).inserted else { return nil }
+        defer { savingFeeds.remove(podcast.feedUrl) }
+        do {
+            if let id = savedID(for: podcast) {
+                try await appModel.withClient { try await $0.removeSavedPodcast(id: id) }
+                forgetSaved(podcast)
+                return Banner(text: "Removed \(podcast.displayTitle) from Saved for later.", style: .info)
+            }
+            let entry = try await appModel.withClient { try await $0.savePodcast(podcast) }
+            savedMarks[podcast.feedUrl] = .saved(entry.id)
+            if let items = saved.value, !items.contains(where: { $0.id == entry.id }) {
+                saved = .loaded([entry] + items)
+            }
+            return Banner(text: "Saved \(podcast.displayTitle) for later.", style: .success)
+        } catch APIError.alreadySubscribed {
+            // Subscribed to from another device since this result was loaded.
+            subscribedFeeds.insert(podcast.feedUrl)
+            forgetSaved(podcast)
+            return Banner(text: APIError.alreadySubscribed.localizedDescription, style: .info)
+        } catch {
+            return Banner(text: error.localizedDescription, style: .warning)
+        }
+    }
+
+    /// Marks a show as no longer saved here: in its directory rows and in the list.
+    private func forgetSaved(_ podcast: DirectoryPodcast) {
+        let id = savedID(for: podcast)
+        savedMarks[podcast.feedUrl] = .removed
+        if let items = saved.value {
+            saved = .loaded(items.filter { $0.id != id && $0.feedUrl != podcast.feedUrl })
+        }
+    }
+
+    /// A fresh directory answer carries the server's own saved state for its shows.
+    private func forgetSavedMarks(for podcasts: [DirectoryPodcast]) {
+        for podcast in podcasts { savedMarks[podcast.feedUrl] = nil }
     }
 
     func preview(_ podcast: DirectoryPodcast) async throws -> DirectoryPreview {
@@ -172,6 +274,7 @@ struct DiscoverSections: View {
     @ObservedObject var discover: DiscoverModel
     let showDetails: (DirectoryPodcast) -> Void
     let subscribe: (DirectoryPodcast) -> Void
+    let toggleSaved: (DirectoryPodcast) -> Void
 
     var body: some View {
         switch discover.info {
@@ -197,7 +300,7 @@ struct DiscoverSections: View {
                 }
             }
             Section {} footer: {
-                Text("Suggestions from \(info.provider ?? "the podcast directory"). Subscribing adds the show to your library.")
+                Text("Suggestions from \(info.provider ?? "the podcast directory"). Subscribing adds the show to your library\(discover.savedSupported ? "; the bookmark saves it for later" : "").")
             }
         }
     }
@@ -246,8 +349,10 @@ struct DiscoverSections: View {
                         podcast: podcast,
                         subscribed: discover.isSubscribed(podcast),
                         subscribing: discover.isSubscribing(podcast),
+                        saved: discover.savedState(of: podcast),
                         showDetails: { showDetails(podcast) },
-                        subscribe: { subscribe(podcast) }
+                        subscribe: { subscribe(podcast) },
+                        toggleSaved: { toggleSaved(podcast) }
                     )
                 }
             }
@@ -266,8 +371,13 @@ struct DirectoryPodcastRow: View {
     let podcast: DirectoryPodcast
     let subscribed: Bool
     let subscribing: Bool
+    /// Nil leaves the bookmark out: the show is subscribed, or the server has no saved list.
+    let saved: SaveState?
+    /// Replaces the directory's "42 episodes · latest 3 days ago" line, as the saved list does.
+    var facts: String? = nil
     let showDetails: () -> Void
     let subscribe: () -> Void
+    let toggleSaved: () -> Void
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -279,7 +389,7 @@ struct DirectoryPodcastRow: View {
                         if !podcast.author.isEmpty {
                             Text(podcast.author).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
-                        if let facts = podcast.factsText {
+                        if let facts = facts ?? podcast.factsText {
                             Text(facts).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
                         if !podcast.description.isEmpty {
@@ -293,9 +403,59 @@ struct DirectoryPodcastRow: View {
             .buttonStyle(.plain)
             .accessibilityHint("Shows details")
 
-            SubscribeIconButton(title: podcast.displayTitle, subscribed: subscribed, subscribing: subscribing, action: subscribe)
+            // Stacked, so a second control does not take width from the title.
+            VStack(spacing: 0) {
+                SubscribeIconButton(title: podcast.displayTitle, subscribed: subscribed, subscribing: subscribing, action: subscribe)
+                if let saved {
+                    SaveIconButton(title: podcast.displayTitle, state: saved, action: toggleSaved)
+                }
+            }
         }
         .padding(.vertical, 2)
+    }
+}
+
+/// Whether a show is on the saved-for-later list, as its bookmark shows it.
+enum SaveState: Equatable {
+    case unsaved
+    case saved
+    /// A save or removal is on its way to the server.
+    case changing
+}
+
+extension DiscoverModel {
+    /// The bookmark to show for a directory result, or nil when it gets none.
+    func savedState(of podcast: DirectoryPodcast) -> SaveState? {
+        guard savedSupported, !isSubscribed(podcast) else { return nil }
+        if isSaving(podcast) { return .changing }
+        return isSaved(podcast) ? .saved : .unsaved
+    }
+}
+
+/// A compact bookmark toggle with a 44-point touch target: saves a show for later, or takes it
+/// off the saved list again.
+struct SaveIconButton: View {
+    let title: String
+    let state: SaveState
+    let action: () -> Void
+
+    var body: some View {
+        Group {
+            if state == .changing {
+                ProgressView().accessibilityLabel("Updating Saved for later for \(title)")
+            } else {
+                Button(action: action) {
+                    Image(systemName: state == .saved ? "bookmark.fill" : "bookmark")
+                        .font(.title3)
+                        .foregroundStyle(state == .saved ? Color.orange : Color.secondary)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Save \(title) for later")
+                .accessibilityValue(state == .saved ? "Saved" : "Not saved")
+                .accessibilityAddTraits(state == .saved ? .isSelected : [])
+            }
+        }
+        .frame(width: 44, height: 44)
     }
 }
 
@@ -332,6 +492,7 @@ struct DirectoryDetailSheet: View {
     @ObservedObject var discover: DiscoverModel
     let podcast: DirectoryPodcast
     let subscribe: () -> Void
+    let toggleSaved: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var preview: DiscoverModel.Phase<DirectoryPreview> = .idle
     @State private var showsFullDescription = false
@@ -378,7 +539,11 @@ struct DirectoryDetailSheet: View {
                 Text(podcast.displayTitle).font(.title3.bold()).lineLimit(3)
                 if !podcast.author.isEmpty { Text(podcast.author).font(.subheadline).foregroundStyle(.secondary) }
                 if let facts = factsText { Text(facts).font(.caption).foregroundStyle(.secondary) }
-                subscribeButton.padding(.top, 6)
+                HStack(spacing: 8) {
+                    subscribeButton
+                    saveButton
+                }
+                .padding(.top, 6)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -407,6 +572,29 @@ struct DirectoryDetailSheet: View {
             .tint(.orange)
             .disabled(discover.isSubscribing(podcast))
             .accessibilityLabel("Subscribe to \(podcast.displayTitle)")
+        }
+    }
+
+    @ViewBuilder
+    private var saveButton: some View {
+        if let state = discover.savedState(of: podcast) {
+            Button(action: toggleSaved) {
+                if state == .changing {
+                    ProgressView().controlSize(.small)
+                } else {
+                    HStack(spacing: 4) {
+                        Image(systemName: state == .saved ? "bookmark.fill" : "bookmark")
+                        Text(state == .saved ? "Saved" : "Save for later")
+                    }
+                }
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .controlSize(.small)
+            .tint(.orange)
+            .disabled(state == .changing)
+            .accessibilityLabel("Save \(podcast.displayTitle) for later")
+            .accessibilityValue(state == .saved ? "Saved" : "Not saved")
         }
     }
 
@@ -467,6 +655,87 @@ struct DirectoryDetailSheet: View {
             return
         } catch {
             preview = .failed(error.localizedDescription)
+        }
+    }
+}
+
+/// The saved-for-later list: shows found in the directory that are not subscribed to yet. The list
+/// lives on the server, so the iPhone, the Mac and the web show the same one.
+struct SavedPodcastsView: View {
+    @ObservedObject var discover: DiscoverModel
+    @State private var detail: DirectoryPodcast?
+    @State private var banner: Banner?
+
+    var body: some View {
+        Group {
+            // A list of its own until the first answer, so the list of shows is created with its
+            // rows in place (see `HomeView.firstLoad` for why that matters on the Mac).
+            if let items = discover.saved.value { list(items) } else { firstLoad }
+        }
+        .navigationTitle("Saved for later")
+        .inlineNavigationTitle()
+        .refreshable { await discover.loadSaved() }
+        .task { await discover.loadSaved() }
+        .sheet(item: $detail) { podcast in
+            DirectoryDetailSheet(discover: discover, podcast: podcast, subscribe: { subscribe(podcast) }, toggleSaved: { toggleSaved(podcast) })
+        }
+    }
+
+    private var firstLoad: some View {
+        List {
+            if case .failed(let message) = discover.saved {
+                Section {
+                    Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+                    Button("Try again") { Task { await discover.loadSaved() } }
+                }
+            } else {
+                Section { LoadingRow() }
+            }
+        }
+    }
+
+    private func list(_ items: [SavedPodcast]) -> some View {
+        List {
+            if let banner {
+                Section { BannerRow(banner: banner) { self.banner = nil } }
+            }
+            Section {
+                if !discover.savedSupported {
+                    CompactEmptyRow(systemImage: "bookmark.slash", text: "This CastDock server has no saved list yet. Update the server to save shows for later.")
+                } else if items.isEmpty {
+                    CompactEmptyRow(systemImage: "bookmark", text: "Nothing saved yet. Tap the bookmark on a show in Discover to keep it here until you decide to subscribe.")
+                }
+                ForEach(items) { item in
+                    let podcast = item.directoryPodcast
+                    DirectoryPodcastRow(
+                        podcast: podcast,
+                        subscribed: discover.isSubscribed(podcast),
+                        subscribing: discover.isSubscribing(podcast),
+                        saved: discover.savedState(of: podcast),
+                        facts: item.savedText,
+                        showDetails: { detail = podcast },
+                        subscribe: { subscribe(podcast) },
+                        toggleSaved: { toggleSaved(podcast) }
+                    )
+                }
+            } footer: {
+                if discover.savedSupported, !items.isEmpty {
+                    Text("Subscribing adds the show to your library and takes it off this list. The bookmark removes it.")
+                }
+            }
+        }
+    }
+
+    private func subscribe(_ podcast: DirectoryPodcast) {
+        Task {
+            banner = Banner(text: "Subscribing to \(podcast.displayTitle)…", style: .progress)
+            banner = await discover.subscribe(podcast)
+        }
+    }
+
+    private func toggleSaved(_ podcast: DirectoryPodcast) {
+        Task {
+            if let result = await discover.toggleSaved(podcast) { banner = result }
         }
     }
 }

@@ -118,6 +118,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/saved-podcasts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the podcasts saved for later */
+        get: operations["listSavedPodcasts"];
+        put?: never;
+        /**
+         * Save a podcast for later
+         * @description Stores the podcast as sent, usually a directory result. Nothing is fetched and no subscription or episode is created; subscribe later through POST /api/feeds with the saved feedUrl, which also removes the podcast from this list. Saving a podcast that is already on the list returns the stored entry unchanged.
+         */
+        post: operations["savePodcast"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/saved-podcasts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a podcast from the saved list */
+        delete: operations["removeSavedPodcast"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/history": {
         parameters: {
             query?: never;
@@ -877,9 +915,45 @@ export interface components {
             lastUpdated?: string;
             /** @description The library already has this feed */
             subscribed: boolean;
+            /**
+             * Format: int64
+             * @description The show's entry in the saved-for-later list; absent when it is not saved. A subscribed show is never saved.
+             */
+            savedId?: number;
         };
         DirectoryPodcastList: {
             items: components["schemas"]["DirectoryPodcast"][];
+        };
+        /** @description A podcast saved for later. The text and artwork are what the saving client sent, kept as plain text and absolute HTTP(S) URLs; they are not checked against the feed. */
+        SavedPodcast: {
+            /** Format: int64 */
+            id: number;
+            /**
+             * Format: uri
+             * @description Subscribe with this URL through POST /api/feeds
+             */
+            feedUrl: string;
+            /** @description May be empty; show the feed URL's host instead */
+            title: string;
+            author: string;
+            /** Format: uri */
+            artworkUrl?: string;
+            description: string;
+            /** Format: date-time */
+            savedAt: string;
+        };
+        SavedPodcastList: {
+            items: components["schemas"]["SavedPodcast"][];
+        };
+        /** @description The podcast to save. Only feedUrl is required; longer text is cut to the limits of SavedPodcast, and an artworkUrl that is not an HTTP(S) URL is left out. */
+        SavePodcast: {
+            /** Format: uri */
+            feedUrl: string;
+            title?: string;
+            author?: string;
+            artworkUrl?: string;
+            /** @description Plain text */
+            description?: string;
         };
         /** @description Read from the show's own feed. Text is plain (no markup). */
         DirectoryPreview: {
@@ -1119,6 +1193,8 @@ export interface components {
         EpisodeID: number;
         /** @description Numeric feed ID */
         FeedID: number;
+        /** @description Numeric id of a saved podcast */
+        SavedPodcastID: number;
         /** @description One-based page number; defaults to 1 */
         Page: number;
     };
@@ -1317,6 +1393,113 @@ export interface operations {
                 };
             };
             503: components["responses"]["DiscoveryUnavailableAPIError"];
+        };
+    };
+    listSavedPodcasts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The whole list, most recently saved first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedPodcastList"];
+                };
+            };
+            401: components["responses"]["UnauthorizedAPIError"];
+            500: components["responses"]["InternalAPIError"];
+        };
+    };
+    savePodcast: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Native clients set this header on writes that do not carry browser Origin metadata. */
+                "X-CastDock-Client"?: components["parameters"]["ClientHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SavePodcast"];
+            };
+        };
+        responses: {
+            /** @description The podcast was already saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedPodcast"];
+                };
+            };
+            /** @description The podcast was saved */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedPodcast"];
+                };
+            };
+            400: components["responses"]["BadAPIRequest"];
+            401: components["responses"]["UnauthorizedAPIError"];
+            403: components["responses"]["CrossOriginAPIError"];
+            /** @description The library is already subscribed to this podcast (already_subscribed), or the list is full (saved_list_full) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            500: components["responses"]["InternalAPIError"];
+        };
+    };
+    removeSavedPodcast: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Native clients set this header on writes that do not carry browser Origin metadata. */
+                "X-CastDock-Client"?: components["parameters"]["ClientHeader"];
+            };
+            path: {
+                /** @description Numeric id of a saved podcast */
+                id: components["parameters"]["SavedPodcastID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The podcast was removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["UnauthorizedAPIError"];
+            403: components["responses"]["CrossOriginAPIError"];
+            /** @description No saved podcast has this id (saved_podcast_not_found); it may have been removed or subscribed to elsewhere */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            500: components["responses"]["InternalAPIError"];
         };
     };
     getPlayHistory: {

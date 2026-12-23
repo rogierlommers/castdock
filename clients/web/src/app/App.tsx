@@ -26,7 +26,7 @@ export function App() {
           element={<HistoryPage />}
         />
         <Route
-          path="discover"
+          path="discover/*"
           element={<DiscoverPage />}
         />
         <Route

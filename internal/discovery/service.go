@@ -34,10 +34,19 @@ type FeedLister interface {
 	ListFeeds(context.Context) ([]podcast.Feed, error)
 }
 
+// SavedLister reports the saved-for-later list so results can be marked.
+// Discovery only reads it: saving and removing go through the API's own
+// routes, as subscribing does.
+type SavedLister interface {
+	ListSavedPodcasts(context.Context) ([]podcast.SavedPodcast, error)
+}
+
 // Result is a directory podcast plus whether the library already has it.
 type Result struct {
 	Podcast
 	Subscribed bool
+	// SavedID is the podcast's entry in the saved-for-later list, or zero.
+	SavedID int64
 }
 
 // Info describes the configured directory for clients.
@@ -53,6 +62,8 @@ type Options struct {
 	Now    func() time.Time
 	// Previewer loads a show's own feed for Preview; nil disables previews.
 	Previewer FeedPreviewer
+	// Saved lists the saved-for-later podcasts; nil leaves results unmarked.
+	Saved SavedLister
 }
 
 // Service validates queries, caches directory answers, guards the directory's
@@ -60,6 +71,7 @@ type Options struct {
 type Service struct {
 	provider Provider
 	library  FeedLister
+	saved    SavedLister
 	logger   *slog.Logger
 	now      func() time.Time
 	limiter  *rateLimiter
@@ -77,7 +89,7 @@ func NewService(provider Provider, library FeedLister, options Options) *Service
 	if options.Now == nil {
 		options.Now = time.Now
 	}
-	service := &Service{provider: provider, library: library, logger: options.Logger, now: options.Now, previewer: options.Previewer}
+	service := &Service{provider: provider, library: library, logger: options.Logger, now: options.Now, previewer: options.Previewer, saved: options.Saved}
 	if provider != nil {
 		budget := defaultBudget
 		if budgeted, ok := provider.(interface{ requestsPerMinute() int }); ok {
@@ -240,9 +252,23 @@ func (s *Service) mark(ctx context.Context, podcasts []Podcast) ([]Result, error
 			subscribed[FeedKey(feed.URL)] = true
 		}
 	}
+	savedIDs := map[string]int64{}
+	if s.saved != nil {
+		saved, err := s.saved.ListSavedPodcasts(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range saved {
+			savedIDs[FeedKey(item.FeedURL)] = item.ID
+		}
+	}
 	results := make([]Result, len(podcasts))
 	for index, podcast := range podcasts {
-		results[index] = Result{Podcast: podcast, Subscribed: subscribed[FeedKey(podcast.FeedURL)]}
+		key := FeedKey(podcast.FeedURL)
+		results[index] = Result{Podcast: podcast, Subscribed: subscribed[key]}
+		if !subscribed[key] {
+			results[index].SavedID = savedIDs[key]
+		}
 	}
 	return results, nil
 }

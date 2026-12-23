@@ -29,6 +29,8 @@ tags:
   - name: History
   - name: Discovery
     description: Search and browse a public podcast directory (Podcast Index or Apple). Search terms are sent to that directory. Results are suggestions; subscribe through POST /api/feeds.
+  - name: Saved
+    description: The saved-for-later list, shared by every client. It holds podcasts the listener may want to subscribe to. Saving stores what the client sends and fetches nothing; subscribing, by any route, takes the podcast off the list.
 paths:
   /healthz:
     get:
@@ -187,6 +189,85 @@ paths:
                 $ref: "#/components/schemas/APIError"
         "503":
           $ref: "#/components/responses/DiscoveryUnavailableAPIError"
+        "500":
+          $ref: "#/components/responses/InternalAPIError"
+  /api/saved-podcasts:
+    get:
+      tags: [Saved]
+      summary: List the podcasts saved for later
+      operationId: listSavedPodcasts
+      responses:
+        "200":
+          description: The whole list, most recently saved first
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SavedPodcastList"
+        "401":
+          $ref: "#/components/responses/UnauthorizedAPIError"
+        "500":
+          $ref: "#/components/responses/InternalAPIError"
+    post:
+      tags: [Saved]
+      summary: Save a podcast for later
+      description: Stores the podcast as sent, usually a directory result. Nothing is fetched and no subscription or episode is created; subscribe later through POST /api/feeds with the saved feedUrl, which also removes the podcast from this list. Saving a podcast that is already on the list returns the stored entry unchanged.
+      operationId: savePodcast
+      parameters:
+        - $ref: "#/components/parameters/ClientHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SavePodcast"
+      responses:
+        "200":
+          description: The podcast was already saved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SavedPodcast"
+        "201":
+          description: The podcast was saved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SavedPodcast"
+        "400":
+          $ref: "#/components/responses/BadAPIRequest"
+        "401":
+          $ref: "#/components/responses/UnauthorizedAPIError"
+        "403":
+          $ref: "#/components/responses/CrossOriginAPIError"
+        "409":
+          description: The library is already subscribed to this podcast (already_subscribed), or the list is full (saved_list_full)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "500":
+          $ref: "#/components/responses/InternalAPIError"
+  /api/saved-podcasts/{id}:
+    delete:
+      tags: [Saved]
+      summary: Remove a podcast from the saved list
+      operationId: removeSavedPodcast
+      parameters:
+        - $ref: "#/components/parameters/SavedPodcastID"
+        - $ref: "#/components/parameters/ClientHeader"
+      responses:
+        "204":
+          description: The podcast was removed
+        "401":
+          $ref: "#/components/responses/UnauthorizedAPIError"
+        "403":
+          $ref: "#/components/responses/CrossOriginAPIError"
+        "404":
+          description: No saved podcast has this id (saved_podcast_not_found); it may have been removed or subscribed to elsewhere
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
         "500":
           $ref: "#/components/responses/InternalAPIError"
   /api/history:
@@ -972,6 +1053,15 @@ components:
         type: integer
         format: int64
         minimum: 1
+    SavedPodcastID:
+      name: id
+      in: path
+      required: true
+      description: Numeric id of a saved podcast
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
     Page:
       name: page
       in: query
@@ -1354,6 +1444,7 @@ components:
         episodeCount: {type: integer, minimum: 1}
         lastUpdated: {type: string, format: date-time}
         subscribed: {type: boolean, description: The library already has this feed}
+        savedId: {type: integer, format: int64, minimum: 1, description: "The show's entry in the saved-for-later list; absent when it is not saved. A subscribed show is never saved."}
     DirectoryPodcastList:
       type: object
       required: [items]
@@ -1364,6 +1455,40 @@ components:
           maxItems: 50
           items:
             $ref: "#/components/schemas/DirectoryPodcast"
+    SavedPodcast:
+      type: object
+      description: A podcast saved for later. The text and artwork are what the saving client sent, kept as plain text and absolute HTTP(S) URLs; they are not checked against the feed.
+      required: [id, feedUrl, title, author, description, savedAt]
+      additionalProperties: false
+      properties:
+        id: {type: integer, format: int64, minimum: 1}
+        feedUrl: {type: string, format: uri, description: Subscribe with this URL through POST /api/feeds}
+        title: {type: string, maxLength: 300, description: May be empty; show the feed URL's host instead}
+        author: {type: string, maxLength: 300}
+        artworkUrl: {type: string, format: uri}
+        description: {type: string, maxLength: 500}
+        savedAt: {type: string, format: date-time}
+    SavedPodcastList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          maxItems: 500
+          items:
+            $ref: "#/components/schemas/SavedPodcast"
+    SavePodcast:
+      type: object
+      description: The podcast to save. Only feedUrl is required; longer text is cut to the limits of SavedPodcast, and an artworkUrl that is not an HTTP(S) URL is left out.
+      required: [feedUrl]
+      additionalProperties: false
+      properties:
+        feedUrl: {type: string, format: uri, maxLength: 2048}
+        title: {type: string}
+        author: {type: string}
+        artworkUrl: {type: string, maxLength: 2048}
+        description: {type: string, description: Plain text}
     DirectoryPreview:
       type: object
       description: Read from the show's own feed. Text is plain (no markup).

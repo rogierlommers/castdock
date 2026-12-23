@@ -36,6 +36,8 @@ type apiDirectoryPodcast struct {
 	EpisodeCount *int       `json:"episodeCount,omitempty"`
 	LastUpdated  *time.Time `json:"lastUpdated,omitempty"`
 	Subscribed   bool       `json:"subscribed"`
+	// SavedID is the show's entry in the saved-for-later list, if it has one.
+	SavedID int64 `json:"savedId,omitempty"`
 }
 
 type apiDirectoryPodcastList struct {
@@ -201,7 +203,7 @@ func apiDirectoryPodcasts(results []discovery.Result) []apiDirectoryPodcast {
 		item := apiDirectoryPodcast{
 			Title: result.Title, Author: result.Author, FeedURL: result.FeedURL, ArtworkURL: result.ArtworkURL,
 			Description: result.Description, Language: result.Language, Categories: result.Categories,
-			Subscribed: result.Subscribed,
+			Subscribed: result.Subscribed, SavedID: result.SavedID,
 		}
 		if item.Categories == nil {
 			item.Categories = []string{}

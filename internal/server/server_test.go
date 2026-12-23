@@ -19,35 +19,60 @@ import (
 )
 
 type fakeRepository struct {
-	saved         playback.State
-	saveErr       error
-	advanceQueue  bool
-	next          podcast.Episode
-	stateID       int64
-	state         podcast.EpisodeState
-	queued        []podcast.Episode
-	inbox         []podcast.Episode
-	recent        []podcast.Episode
-	history       []podcast.Episode
-	historyLimit  int
-	feeds         []podcast.Feed
-	feed          podcast.Feed
-	episode       podcast.Episode
-	nowPlaying    podcast.Episode
-	reorderID     int64
-	reorderTarget int
-	playedID      int64
-	playedAt      time.Time
-	speedFeedID   int64
-	playbackSpeed float64
-	statistics    podcast.LibraryStatistics
-	queueID       int64
-	queueTarget   *int
-	queueErr      error
-	chapters      podcast.EpisodeChapters
-	chaptersErr   error
-	deletedFeed   int64
-	deleteErr     error
+	saved          playback.State
+	saveErr        error
+	advanceQueue   bool
+	next           podcast.Episode
+	stateID        int64
+	state          podcast.EpisodeState
+	queued         []podcast.Episode
+	inbox          []podcast.Episode
+	recent         []podcast.Episode
+	history        []podcast.Episode
+	historyLimit   int
+	feeds          []podcast.Feed
+	feed           podcast.Feed
+	episode        podcast.Episode
+	nowPlaying     podcast.Episode
+	reorderID      int64
+	reorderTarget  int
+	playedID       int64
+	playedAt       time.Time
+	speedFeedID    int64
+	playbackSpeed  float64
+	statistics     podcast.LibraryStatistics
+	queueID        int64
+	queueTarget    *int
+	queueErr       error
+	chapters       podcast.EpisodeChapters
+	chaptersErr    error
+	deletedFeed    int64
+	deleteErr      error
+	savedPodcasts  []podcast.SavedPodcast
+	savePodcast    podcast.SavedPodcast
+	saveCreated    bool
+	savePodcastErr error
+	removedSaved   int64
+	removeSavedErr error
+}
+
+func (f *fakeRepository) ListSavedPodcasts(context.Context) ([]podcast.SavedPodcast, error) {
+	return f.savedPodcasts, nil
+}
+
+func (f *fakeRepository) SavePodcast(_ context.Context, saved podcast.SavedPodcast) (podcast.SavedPodcast, bool, error) {
+	f.savePodcast = saved
+	if f.savePodcastErr != nil {
+		return podcast.SavedPodcast{}, false, f.savePodcastErr
+	}
+	saved.ID = 7
+	saved.SavedAt = time.Date(2026, 12, 23, 9, 30, 0, 0, time.UTC)
+	return saved, f.saveCreated, nil
+}
+
+func (f *fakeRepository) DeleteSavedPodcast(_ context.Context, id int64) error {
+	f.removedSaved = id
+	return f.removeSavedErr
 }
 
 func (f *fakeRepository) DeleteFeed(_ context.Context, id int64) error {
