@@ -134,6 +134,12 @@ func networkEventDescription(method, path string) string {
 		return "Podcast previewed"
 	case method == http.MethodGet && strings.HasPrefix(path, "/api/discover"):
 		return "Podcast directory browsed"
+	case method == http.MethodGet && path == "/api/saved-podcasts":
+		return "Saved podcasts synchronized"
+	case method == http.MethodPost && path == "/api/saved-podcasts":
+		return "Podcast saved for later"
+	case method == http.MethodDelete && strings.HasPrefix(path, "/api/saved-podcasts/"):
+		return "Saved podcast removed"
 	case method == http.MethodGet && path == "/healthz":
 		return "Health checked"
 	case method == http.MethodDelete && strings.HasPrefix(path, "/api/feeds/"):

@@ -26,6 +26,7 @@ The first launch asks for a server URL and optional CastDock credentials. Connec
 - Subscription pages with paged episode history and per-episode play, Up Next, archive, mark-as-played, and show-note actions (menu, long press, or swipe)
 - Unsubscribe from a subscription page after a confirmation dialog: the server deletes the podcast's episodes, playback progress and chapters, the app stops a loaded episode of it and deletes its cached artwork and audio
 - Play History: the 20 most recently played episodes with when each was last played
+- Discover: the server's podcast directory with search, trending shows, a details sheet and subscribing in place. The bookmark on a result, or **Save for later** in its details, puts the show on the server's saved list without subscribing; **Saved for later**, the first row of Discover, lists those shows with subscribe, details and the bookmark to remove one. The list is the same on the web and the Mac. Against a server from before the saved list, the bookmark is left out.
 - Five-second playback synchronization
 - Immediate Up Next removal after a completed playback update is accepted by the server
 - The loaded Now Playing episode is hidden from Up Next before completion without changing its server-owned queue state

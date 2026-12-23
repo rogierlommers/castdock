@@ -39,6 +39,8 @@ export async function subscribeToFeed(url: string, queryClient: QueryClient): Pr
     : result.outcome === "created_with_refresh_error"
       ? result.refreshError ?? "Subscribed, but the first refresh failed."
       : `Subscribed to ${name}.`;
+  // Subscribing takes the show off the saved-for-later list on the server.
+  void queryClient.invalidateQueries({ queryKey: ["saved-podcasts"] });
   try { await refreshLibraryQueries(queryClient); }
   catch { /* The subscription is stored; queries retry later. */ }
   return { result, message };

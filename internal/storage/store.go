@@ -250,9 +250,18 @@ func (s *Store) migrate(ctx context.Context) error {
 	return nil
 }
 
+// AddFeed stores a subscription and reports whether it is new. A new
+// subscription also leaves the saved-for-later list in the same transaction,
+// whichever way it was added (subscribe or OPML import): a show is either
+// subscribed or saved for later, never both.
 func (s *Store) AddFeed(ctx context.Context, rawURL string) (podcast.Feed, bool, error) {
 	now := formatTime(time.Now())
-	result, err := s.db.ExecContext(ctx, `
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return podcast.Feed{}, false, fmt.Errorf("begin feed insert: %w", err)
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `
 		INSERT INTO feeds(url, created_at, updated_at) VALUES (?, ?, ?)
 		ON CONFLICT(url) DO NOTHING`, rawURL, now, now)
 	if err != nil {
@@ -261,6 +270,14 @@ func (s *Store) AddFeed(ctx context.Context, rawURL string) (podcast.Feed, bool,
 	rows, err := result.RowsAffected()
 	if err != nil {
 		return podcast.Feed{}, false, fmt.Errorf("feed rows affected: %w", err)
+	}
+	if rows == 1 {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM saved_podcasts WHERE feed_key = ?", podcast.FeedKey(rawURL)); err != nil {
+			return podcast.Feed{}, false, fmt.Errorf("remove saved podcast: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return podcast.Feed{}, false, fmt.Errorf("commit feed insert: %w", err)
 	}
 	feed, err := s.FeedByURL(ctx, rawURL)
 	return feed, rows == 1, err

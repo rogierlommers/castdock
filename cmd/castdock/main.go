@@ -84,7 +84,7 @@ func run() error {
 		apple.WrapTransport(traffic.Wrapper(meter, "Directory lookup"))
 		directory = apple
 	}
-	discoveryService := discovery.NewService(directory, store, discovery.Options{Logger: logger, Previewer: fetcher})
+	discoveryService := discovery.NewService(directory, store, discovery.Options{Logger: logger, Previewer: fetcher, Saved: store})
 	webServer, err := server.New(store, feedService, logger, server.Options{
 		MaxOPMLBytes:   cfg.MaxOPMLBytes,
 		MaxOPMLFeeds:   cfg.MaxOPMLFeeds,

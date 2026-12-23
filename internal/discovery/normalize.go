@@ -1,11 +1,11 @@
 package discovery
 
 import (
-	"net/url"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/rlommers/castdock/internal/content"
+	"github.com/rlommers/castdock/internal/podcast"
 	"github.com/rlommers/castdock/internal/syndication"
 )
 
@@ -55,17 +55,7 @@ func normalizePodcasts(podcasts []Podcast, limit int) []Podcast {
 
 // FeedKey reduces a feed URL to a comparison key that ignores scheme, host
 // case, and a trailing slash, so directory and library URLs match.
-func FeedKey(raw string) string {
-	parsed, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || parsed.Host == "" {
-		return strings.TrimSpace(raw)
-	}
-	key := strings.ToLower(parsed.Host) + strings.TrimSuffix(parsed.EscapedPath(), "/")
-	if parsed.RawQuery != "" {
-		key += "?" + parsed.RawQuery
-	}
-	return key
-}
+func FeedKey(raw string) string { return podcast.FeedKey(raw) }
 
 func singleLine(value string, limit int) string {
 	return truncateRunes(strings.Join(strings.Fields(value), " "), limit)

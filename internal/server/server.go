@@ -50,6 +50,9 @@ type Repository interface {
 	UpdateFeedPlaybackSpeed(context.Context, int64, float64) error
 	DeleteFeed(context.Context, int64) error
 	EpisodeChapters(context.Context, int64) (podcast.EpisodeChapters, error)
+	ListSavedPodcasts(context.Context) ([]podcast.SavedPodcast, error)
+	SavePodcast(context.Context, podcast.SavedPodcast) (podcast.SavedPodcast, bool, error)
+	DeleteSavedPodcast(context.Context, int64) error
 }
 
 // ChapterRequester queues an on-demand chapter lookup without blocking.
@@ -769,7 +772,7 @@ func (s *Server) networkEventStreamSessionValid(r *http.Request) bool {
 }
 
 func isStructuredAPIPath(path string) bool {
-	return isLibraryAPIPath(path) || path == "/api/discover" || strings.HasPrefix(path, "/api/discover/") || path == "/api/history" || path == "/api/system" || path == "/api/system/network-events/stream" || path == "/api/system/traffic"
+	return isLibraryAPIPath(path) || path == "/api/discover" || strings.HasPrefix(path, "/api/discover/") || path == "/api/saved-podcasts" || strings.HasPrefix(path, "/api/saved-podcasts/") || path == "/api/history" || path == "/api/system" || path == "/api/system/network-events/stream" || path == "/api/system/traffic"
 }
 
 func formatUptime(value time.Duration) string {

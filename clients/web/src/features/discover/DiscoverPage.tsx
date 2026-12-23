@@ -1,21 +1,19 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Link } from "react-router";
+import { Link, NavLink, Route, Routes } from "react-router";
 
 import { APIClientError, apiRequest } from "../../api/client";
 import type { components } from "../../api/generated";
 import { Button } from "../../components/Control";
-import { trapTabKey } from "../../lib/focusTrap";
-import { formatDate, formatDuration, formatRelativeTime } from "../../lib/formatters";
-import { plural } from "../library/ImportExportPage";
+import { formatDate } from "../../lib/formatters";
 import { errorMessage, MutationStatus, safeHTTPURL, subscribeToFeed } from "../library/library";
+import { SavedPage } from "./SavedPage";
+import { factsLine, hostOf, PodcastDialog, refreshSavedState, removeSavedPodcast, savePodcastForLater, SaveToggle, type DirectoryPodcast } from "./shared";
 
 type DiscoveryInfo = components["schemas"]["DiscoveryInfo"];
-type DirectoryPodcast = components["schemas"]["DirectoryPodcast"];
 type DirectoryPodcastList = components["schemas"]["DirectoryPodcastList"];
 type DirectoryCategoryList = components["schemas"]["DirectoryCategoryList"];
-type DirectoryPreview = components["schemas"]["DirectoryPreview"];
 
 const searchDebounceMilliseconds = 400;
 const minimumSearchLength = 2;
@@ -48,20 +46,41 @@ function storeCode(key: string, value: string) {
   } catch { /* The choice still applies for this visit. */ }
 }
 
+const links = [
+  { to: "/discover", label: "Directory", end: true },
+  { to: "/discover/saved", label: "Saved for later", end: false },
+] as const;
+
 export function DiscoverPage() {
-  const info = useQuery({ queryKey: ["discover-info"], queryFn: ({ signal }) => apiRequest<DiscoveryInfo>("/api/discover", { signal }), staleTime: Infinity });
   return (
     <div className="discover-page">
       <header className="page-heading">
         <h1 id="discover-heading" tabIndex={-1}>Discover</h1>
-        <p>Find new shows in the podcast directory and subscribe in one click.</p>
+        <p>Find new shows in the podcast directory, subscribe in one click, or save a show for later.</p>
       </header>
+      <nav aria-label="Discover" className="library-nav">
+        {links.map((link) => <NavLink className={({ isActive }) => `library-nav-link${isActive ? " active" : ""}`} end={link.end} key={link.to} to={link.to}>{link.label}</NavLink>)}
+      </nav>
+      <Routes>
+        <Route index element={<DirectoryPage />} />
+        {/* The saved list is the server's own, so it works without a podcast directory. */}
+        <Route path="saved" element={<SavedPage />} />
+        <Route path="*" element={<section className="list-section"><h2>Discover page not found</h2><p>The requested Discover page isn’t available.</p></section>} />
+      </Routes>
+    </div>
+  );
+}
+
+function DirectoryPage() {
+  const info = useQuery({ queryKey: ["discover-info"], queryFn: ({ signal }) => apiRequest<DiscoveryInfo>("/api/discover", { signal }), staleTime: Infinity });
+  return (
+    <>
       {info.isPending && <div className="list-section" role="status">Loading the podcast directory…</div>}
       {info.isError && <div className="list-section"><p role="alert">{errorMessage(info.error, "We couldn’t reach the podcast directory.")}</p><Button onClick={() => void info.refetch()} type="button">Try again</Button></div>}
       {info.data && (info.data.enabled
         ? <Discover info={info.data} />
         : <div className="empty-state" role="status"><h2>Discovery is turned off</h2><p>Set <code>CASTDOCK_DISCOVERY_PROVIDER</code> to <code>auto</code>, <code>apple</code> or <code>podcastindex</code> on the server to search for podcasts. You can still add a feed by URL on <Link to="/library">Podcasts</Link>.</p></div>)}
-    </div>
+    </>
   );
 }
 
@@ -176,12 +195,16 @@ function DirectoryTile({ podcast, setStatus }: { podcast: DirectoryPodcast; setS
   const queryClient = useQueryClient();
   const [subscribed, setSubscribed] = useState(podcast.subscribed);
   const [subscribing, setSubscribing] = useState(false);
+  const [savedId, setSavedId] = useState(podcast.savedId);
+  const [saving, setSaving] = useState(false);
   const [open, setOpen] = useState(false);
   const detailsButton = useRef<HTMLButtonElement>(null);
   const artwork = safeHTTPURL(podcast.artworkUrl);
   const title = podcast.title || hostOf(podcast.feedUrl);
 
   useEffect(() => { if (podcast.subscribed) setSubscribed(true); }, [podcast.subscribed]);
+  // The saved list is shared with other clients and the Saved for later page: follow the server's answer.
+  useEffect(() => { setSavedId(podcast.savedId); }, [podcast.savedId]);
 
   async function subscribe() {
     setSubscribing(true);
@@ -189,15 +212,40 @@ function DirectoryTile({ podcast, setStatus }: { podcast: DirectoryPodcast; setS
     try {
       const { message } = await subscribeToFeed(podcast.feedUrl, queryClient);
       setSubscribed(true);
+      // Subscribing takes the show off the saved list on the server.
+      setSavedId(undefined);
       setStatus(message);
       // Directory answers carry each show's subscribed flag; mark cached ones stale.
-      void queryClient.invalidateQueries({ queryKey: ["discover-search"] });
-      void queryClient.invalidateQueries({ queryKey: ["discover-trending"] });
+      refreshSavedState(queryClient);
       void queryClient.invalidateQueries({ queryKey: ["discover-preview", podcast.feedUrl] });
     } catch (error) {
       setStatus(errorMessage(error, `${title} couldn’t be added.`));
     } finally {
       setSubscribing(false);
+    }
+  }
+
+  async function toggleSaved() {
+    setSaving(true);
+    try {
+      if (savedId) {
+        await removeSavedPodcast(savedId);
+        setSavedId(undefined);
+        setStatus(`Removed ${title} from Saved for later.`);
+      } else {
+        const saved = await savePodcastForLater(podcast);
+        setSavedId(saved.id);
+        setStatus(`Saved ${title} for later.`);
+      }
+      refreshSavedState(queryClient);
+    } catch (error) {
+      if (error instanceof APIClientError && error.code === "already_subscribed") {
+        setSubscribed(true);
+        refreshSavedState(queryClient);
+      }
+      setStatus(errorMessage(error, savedId ? `${title} couldn’t be removed from Saved for later.` : `${title} couldn’t be saved.`));
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -214,6 +262,8 @@ function DirectoryTile({ podcast, setStatus }: { podcast: DirectoryPodcast; setS
       <svg aria-hidden="true" fill="none" focusable="false" height="14" stroke="currentColor" strokeLinecap="round" strokeWidth="2.2" viewBox="0 0 24 24" width="14"><path d="M12 5v14M5 12h14" /></svg>
       Subscribe
     </button>;
+  // A subscribed show has nothing to save for later.
+  const saveControl = (labeled: boolean) => !subscribed && <SaveToggle busy={saving} labeled={labeled} onToggle={() => void toggleSaved()} saved={savedId !== undefined} title={title} />;
   return (
     <li className="discover-tile">
       <div className="discover-tile-main">
@@ -231,96 +281,10 @@ function DirectoryTile({ podcast, setStatus }: { podcast: DirectoryPodcast; setS
           <svg aria-hidden="true" fill="none" focusable="false" height="14" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" viewBox="0 0 24 24" width="14"><path d="m9 6 6 6-6 6" /></svg>
         </button>
         {category && <span className="discover-category">{category}</span>}
+        {saveControl(false)}
         {subscribeControl}
       </div>
-      {open && createPortal(<DirectoryDialog onClose={close} podcast={podcast} subscribeControl={subscribeControl} title={title} />, document.body)}
+      {open && createPortal(<PodcastDialog actions={<>{subscribeControl}{saveControl(true)}</>} onClose={close} podcast={podcast} title={title} />, document.body)}
     </li>
   );
-}
-
-function factsLine(episodeCount: number | undefined, lastUpdated: string | undefined) {
-  const facts = [
-    episodeCount ? plural(episodeCount, "episode") : "",
-    lastUpdated ? `latest ${formatRelativeTime(lastUpdated)}` : "",
-  ].filter(Boolean).join(" · ");
-  return facts.charAt(0).toUpperCase() + facts.slice(1);
-}
-
-/** Show details in a modal: the directory's summary at once, then the show's own feed. */
-function DirectoryDialog({ podcast, title, subscribeControl, onClose }: { podcast: DirectoryPodcast; title: string; subscribeControl: ReactNode; onClose: () => void }) {
-  const dialogRef = useRef<HTMLDivElement>(null);
-  const closeRef = useRef<HTMLButtonElement>(null);
-  const headingId = useId();
-  const preview = useQuery({
-    queryKey: ["discover-preview", podcast.feedUrl],
-    queryFn: ({ signal }) => apiRequest<DirectoryPreview>(`/api/discover/preview?${new URLSearchParams({ url: podcast.feedUrl }).toString()}` as "/api/discover/preview", { signal }),
-    staleTime: 60 * 60_000,
-  });
-
-  // Subscribing replaces the focused Subscribe button with a label. Focus would fall to the page
-  // behind the dialog, so it moves to the close button, which is always there.
-  useEffect(() => {
-    if (!dialogRef.current?.contains(document.activeElement)) closeRef.current?.focus();
-  }, [subscribeControl]);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    const keydown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { event.preventDefault(); onClose(); return; }
-      if (event.key === "Tab") trapTabKey(event, dialog);
-    };
-    document.addEventListener("keydown", keydown);
-    const overflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => { document.removeEventListener("keydown", keydown); document.body.style.overflow = overflow; };
-  }, [onClose]);
-
-  const artwork = safeHTTPURL(podcast.artworkUrl);
-  const site = safeHTTPURL(preview.data?.siteUrl);
-  const description = preview.data?.description || podcast.description;
-  const facts = factsLine(preview.data?.episodeCount || podcast.episodeCount, preview.data?.lastPublished ?? podcast.lastUpdated);
-  return (
-    <div className="discover-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div aria-labelledby={headingId} aria-modal="true" className="discover-dialog" ref={dialogRef} role="dialog">
-        <button aria-label="Close details" autoFocus className="discover-dialog-close" onClick={onClose} ref={closeRef} type="button">
-          <svg aria-hidden="true" fill="none" focusable="false" height="18" stroke="currentColor" strokeLinecap="round" strokeWidth="2" viewBox="0 0 24 24" width="18"><path d="M6 6l12 12M18 6 6 18" /></svg>
-        </button>
-        <header className="discover-dialog-header">
-          {artwork ? <img alt="" referrerPolicy="no-referrer" src={artwork} /> : <span aria-hidden="true" className="artwork-placeholder">⌁</span>}
-          <div className="discover-dialog-heading">
-            <h2 id={headingId}>{title}</h2>
-            {podcast.author && <p className="secondary-text">{podcast.author}</p>}
-            {facts && <p className="secondary-text discover-dialog-facts">{facts}</p>}
-            <div className="discover-dialog-actions">{subscribeControl}</div>
-          </div>
-        </header>
-        {podcast.categories.length > 0 && <ul aria-label="Categories" className="discover-dialog-categories">{podcast.categories.slice(0, 4).map((category) => <li className="discover-category" key={category}>{category}</li>)}</ul>}
-        <div aria-busy={preview.isFetching} className="discover-dialog-body">
-          {description
-            ? <p className="discover-dialog-description">{description}</p>
-            : preview.data && <p className="secondary-text">This show has no description.</p>}
-          {preview.isPending && <p className="secondary-text" role="status">Loading show details…</p>}
-          {preview.isError && <p className="discover-details-error" role="alert">{errorMessage(preview.error, "The show’s details couldn’t be loaded.")} <button className="link-like" onClick={() => void preview.refetch()} type="button">Try again</button></p>}
-          {preview.data && <>
-            {site && <p className="discover-dialog-site"><a href={site} rel="noopener noreferrer" target="_blank">Visit website</a></p>}
-            {preview.data.latestEpisodes.length > 0 && <section aria-labelledby={`${headingId}-episodes`} className="discover-dialog-episodes">
-              <h3 id={`${headingId}-episodes`}>Recent episodes</h3>
-              <ul className="discover-episodes">
-                {preview.data.latestEpisodes.map((episode, index) => (
-                  <li key={`${index}-${episode.title}`}>
-                    <span className="discover-episode-title">{episode.title}</span>
-                    <span className="secondary-text">{[episode.publishedAt ? formatDate(episode.publishedAt) : "", episode.durationSeconds ? formatDuration(episode.durationSeconds) : ""].filter(Boolean).join(" · ")}</span>
-                  </li>
-                ))}
-              </ul>
-            </section>}
-          </>}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function hostOf(url: string) {
-  try { return new URL(url).host || url; } catch { return url; }
 }

@@ -27,7 +27,7 @@ swift test --package-path clients/apple/CastDockKit
 
 The first launch asks for a server URL and optional CastDock credentials, exactly like the iOS app. Connection details are stored in the login keychain. HTTP servers are supported for private self-hosting, but HTTPS is strongly recommended.
 
-The sidebar holds **Listen**, **Library**, **Play History**, **Discover**, and **System**. Outside Listen, a mini player stays at the bottom of the window. Closing the window does not stop playback; reopen it from the **Window** menu.
+The sidebar holds **Listen**, **Library**, **Play History**, **Discover**, and **System**. Discover's first row opens **Saved for later**, the server's list of shows bookmarked from the directory; it is the same list as on the iPhone and the web. Outside Listen, a mini player stays at the bottom of the window. Closing the window does not stop playback; reopen it from the **Window** menu.
 
 | Playback menu | Shortcut |
 | --- | --- |

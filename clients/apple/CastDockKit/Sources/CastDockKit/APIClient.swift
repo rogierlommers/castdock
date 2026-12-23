@@ -9,6 +9,8 @@ enum APIError: LocalizedError {
     /// A server-provided, user-facing error message.
     case message(String)
     case keychain
+    /// The server refused to save a show for later because the library already has it.
+    case alreadySubscribed
 
     var errorDescription: String? {
         switch self {
@@ -19,6 +21,7 @@ enum APIError: LocalizedError {
         case .server(let status): "CastDock returned HTTP \(status)."
         case .message(let message): message
         case .keychain: "The connection could not be stored securely."
+        case .alreadySubscribed: "This podcast is already in your library."
         }
     }
 }
@@ -211,6 +214,37 @@ actor APIClient {
         try await decoded(path: "/api/discover/preview", query: ["url": feedURL])
     }
 
+    // MARK: Saved for later
+
+    /// The server's saved-for-later list, most recently saved first. Returns nil when the server is
+    /// from before the list existed (it answers 404), so the app can leave the feature out.
+    func savedPodcasts() async throws -> [SavedPodcast]? {
+        let (data, response) = try await authenticatedRequest(path: "/api/saved-podcasts")
+        if response.statusCode == 404 { return nil }
+        try Self.ensure(response, data: data, accepts: [200])
+        return try decoder.decode(SavedPodcastList.self, from: data).items
+    }
+
+    /// Saves a directory result for later. The server stores the text and artwork sent here and
+    /// fetches nothing; a show that is already saved comes back as it was stored.
+    func savePodcast(_ podcast: DirectoryPodcast) async throws -> SavedPodcast {
+        let body = try encoder.encode(SavePodcastRequest(
+            feedUrl: podcast.feedUrl, title: podcast.title, author: podcast.author,
+            artworkUrl: podcast.artworkURL?.absoluteString, description: podcast.description
+        ))
+        let (data, response) = try await authenticatedRequest(path: "/api/saved-podcasts", method: "POST", body: body)
+        if response.statusCode == 409, Self.errorCode(in: data) == "already_subscribed" { throw APIError.alreadySubscribed }
+        try Self.ensure(response, data: data, accepts: [200, 201])
+        return try decoder.decode(SavedPodcast.self, from: data)
+    }
+
+    /// Takes a show off the saved list. An entry that is already gone (removed or subscribed to
+    /// from another device) counts as removed.
+    func removeSavedPodcast(id: Int64) async throws {
+        let (data, response) = try await authenticatedRequest(path: "/api/saved-podcasts/\(id)", method: "DELETE")
+        try Self.ensure(response, data: data, accepts: [204, 404])
+    }
+
     private static func discoveryQuery(_ values: [String: String]) -> [String: String] {
         values.filter { !$0.value.isEmpty }
     }
@@ -306,8 +340,15 @@ actor APIClient {
     }
 
     private struct ErrorBody: Decodable {
-        struct Detail: Decodable { let message: String }
+        struct Detail: Decodable {
+            let message: String
+            let code: String?
+        }
         let error: Detail
+    }
+
+    private static func errorCode(in data: Data) -> String? {
+        (try? JSONDecoder().decode(ErrorBody.self, from: data))?.error.code
     }
 
     private static func ensure(_ response: HTTPURLResponse, data: Data, accepts statuses: Set<Int>) throws {

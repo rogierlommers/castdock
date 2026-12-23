@@ -167,6 +167,47 @@ func TestServiceMarksSubscribedFeeds(t *testing.T) {
 	}
 }
 
+type fakeSavedList struct {
+	items []podcast.SavedPodcast
+	err   error
+}
+
+func (f *fakeSavedList) ListSavedPodcasts(context.Context) ([]podcast.SavedPodcast, error) {
+	return f.items, f.err
+}
+
+func TestServiceMarksSavedPodcasts(t *testing.T) {
+	provider := &fakeProvider{capabilities: allCapabilities(), podcasts: []Podcast{
+		{Title: "Later", FeedURL: "https://Later.example/feed"},
+		{Title: "Mine", FeedURL: "https://mine.example/feed"},
+		{Title: "New", FeedURL: "https://new.example/feed"},
+	}}
+	library := fakeLibrary{{URL: "https://mine.example/feed"}}
+	// A stale saved entry for a subscribed show never marks it: subscribed wins.
+	saved := &fakeSavedList{items: []podcast.SavedPodcast{{ID: 4, FeedURL: "http://later.example/feed/"}, {ID: 9, FeedURL: "https://mine.example/feed"}}}
+	service := NewService(provider, library, Options{Saved: saved})
+
+	results, err := service.Search(context.Background(), SearchQuery{Term: "later"})
+	if err != nil {
+		t.Fatalf("Search() error = %v", err)
+	}
+	if results[0].SavedID != 4 || results[0].Subscribed || results[1].SavedID != 0 || !results[1].Subscribed || results[2].SavedID != 0 {
+		t.Fatalf("results = %+v", results)
+	}
+
+	// The list is read on every answer, so a cached directory result follows a removal.
+	saved.items = nil
+	results, err = service.Search(context.Background(), SearchQuery{Term: "later"})
+	if err != nil || results[0].SavedID != 0 || provider.calls != 1 {
+		t.Fatalf("after removal: results = %+v, error = %v, directory calls = %d", results, err, provider.calls)
+	}
+
+	saved.err = errors.New("database is closed")
+	if _, err := service.Search(context.Background(), SearchQuery{Term: "later"}); err == nil {
+		t.Fatal("a failing saved list should fail the request, as a failing library does")
+	}
+}
+
 func TestServiceCachesSuccessesOnly(t *testing.T) {
 	now := &clock{now: time.Unix(1765000000, 0)}
 	provider := &fakeProvider{capabilities: allCapabilities(), err: errors.New("boom")}

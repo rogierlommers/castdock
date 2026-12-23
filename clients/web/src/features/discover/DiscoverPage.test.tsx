@@ -15,6 +15,7 @@ vi.mock("../../player/PlayerProvider", async (importOriginal) => {
 
 type DiscoveryInfo = components["schemas"]["DiscoveryInfo"];
 type DirectoryPodcast = components["schemas"]["DirectoryPodcast"];
+type SavedPodcast = components["schemas"]["SavedPodcast"];
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
@@ -34,13 +35,26 @@ const podcast = (title: string, overrides: Partial<DirectoryPodcast> = {}): Dire
   ...overrides,
 });
 
+const savedPodcast = (id: number, title: string, overrides: Partial<SavedPodcast> = {}): SavedPodcast => ({
+  id,
+  title,
+  author: `${title} Host`,
+  feedUrl: `https://${title.toLowerCase().replace(/\s+/g, "-")}.example/feed`,
+  artworkUrl: "https://cdn.example/art.jpg",
+  description: `About ${title}`,
+  savedAt: new Date(Date.now() - 2 * 86_400_000).toISOString(),
+  ...overrides,
+});
+
+const createdFeed = (id: number, url: string, title: string) => ({ outcome: "created", feed: { id, url, title, description: "", episodeCount: 1, playbackSpeed: 1, createdAt: "2026-12-15T00:00:00Z", updatedAt: "2026-12-15T00:00:00Z" } });
+
 function renderDiscover(path = "/discover") {
   cleanup();
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[path]}>
-        <Routes><Route path="/discover" element={<DiscoverPage />} /><Route path="/library/*" element={<LibraryRoutes />} /></Routes>
+        <Routes><Route path="/discover/*" element={<DiscoverPage />} /><Route path="/library/*" element={<LibraryRoutes />} /></Routes>
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -283,5 +297,206 @@ describe("DiscoverPage", () => {
     expect(await screen.findByRole("heading", { name: "Discovery is turned off" })).toBeInTheDocument();
     expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
     expect(requests).toEqual(["/api/discover"]);
+  });
+  it("saves a show for later from its tile and takes it off the list again", async () => {
+    // A small server: the saved list decides each trending answer's savedId, as CastDock does.
+    const saved = new Map<string, number>([["https://kept-earlier.example/feed", 4]]);
+    const bodies: unknown[] = [];
+    const shows = [podcast("Maybe Later"), podcast("Kept Earlier"), podcast("Mine Already", { subscribed: true })];
+    const requests = stubFetch((path, options) => {
+      if (path === "/api/discover") return json(apple);
+      if (path === "/api/discover/trending") return json({ items: shows.map((show) => ({ ...show, ...(saved.has(show.feedUrl) ? { savedId: saved.get(show.feedUrl) } : {}) })) });
+      if (path === "/api/saved-podcasts" && options?.method === "POST") {
+        const body = JSON.parse(String(options.body)) as { feedUrl: string; title: string };
+        bodies.push(body);
+        saved.set(body.feedUrl, 9);
+        return json(savedPodcast(9, body.title, { feedUrl: body.feedUrl }), 201);
+      }
+      if (path === "/api/saved-podcasts/9" && options?.method === "DELETE") {
+        saved.delete("https://maybe-later.example/feed");
+        return new Response(null, { status: 204 });
+      }
+      return undefined;
+    });
+    renderDiscover();
+    const user = userEvent.setup();
+
+    const toggle = await screen.findByRole("button", { name: "Save for later: Maybe Later" });
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("button", { name: "Save for later: Kept Earlier" })).toHaveAttribute("aria-pressed", "true");
+    // A subscribed show has nothing to save for later.
+    expect(screen.queryByRole("button", { name: "Save for later: Mine Already" })).not.toBeInTheDocument();
+
+    await user.click(toggle);
+    expect(await screen.findByText("Saved Maybe Later for later.")).toBeInTheDocument();
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(toggle).toHaveFocus();
+    expect(bodies).toEqual([{ feedUrl: "https://maybe-later.example/feed", title: "Maybe Later", author: "Maybe Later Host", description: "About Maybe Later", artworkUrl: "https://cdn.example/art.jpg" }]);
+    // Saving subscribes to nothing, and the directory answer is read again for its saved marks.
+    expect(requests).not.toContain("POST /api/feeds");
+    await waitFor(() => expect(requests.filter((request) => request === "/api/discover/trending")).toHaveLength(2));
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(toggle);
+    expect(await screen.findByText("Removed Maybe Later from Saved for later.")).toBeInTheDocument();
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(requests).toContain("DELETE /api/saved-podcasts/9");
+  });
+
+  it("saves from the details dialog and follows a show that was subscribed to elsewhere", async () => {
+    let subscribedElsewhere = false;
+    stubFetch((path, options) => {
+      if (path === "/api/discover") return json(apple);
+      if (path === "/api/discover/trending") return json({ items: [podcast("Deep Dive", { subscribed: subscribedElsewhere })] });
+      if (path.startsWith("/api/discover/preview")) return json({ title: "Deep Dive", description: "Oceans.", episodeCount: 3, latestEpisodes: [], subscribed: false });
+      if (path === "/api/saved-podcasts" && options?.method === "POST") {
+        if (subscribedElsewhere) return json({ error: { code: "already_subscribed", message: "This podcast is already in your library." } }, 409);
+        return json(savedPodcast(2, "Deep Dive"), 201);
+      }
+      if (path === "/api/saved-podcasts/2" && options?.method === "DELETE") return json({ error: { code: "saved_podcast_not_found", message: "Saved podcast not found." } }, 404);
+      return undefined;
+    });
+    renderDiscover();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Show details for Deep Dive" }));
+    const dialog = await screen.findByRole("dialog", { name: "Deep Dive" });
+    const toggle = within(dialog).getByRole("button", { name: "Save for later: Deep Dive" });
+    expect(toggle).toHaveTextContent("Save for later");
+
+    await user.click(toggle);
+    await waitFor(() => expect(toggle).toHaveAttribute("aria-pressed", "true"));
+    // The tile behind the dialog shows the same state, and focus stays on the toggle.
+    expect(screen.getAllByRole("button", { name: "Save for later: Deep Dive", pressed: true, hidden: true })).toHaveLength(2);
+    expect(toggle).toHaveFocus();
+
+    // Another client removed the entry meanwhile: taking it off again still succeeds.
+    await user.click(toggle);
+    await waitFor(() => expect(toggle).toHaveAttribute("aria-pressed", "false"));
+    expect(screen.getByText("Removed Deep Dive from Saved for later.")).toBeInTheDocument();
+
+    // Another client subscribed meanwhile: the server refuses, and the show turns into Subscribed.
+    subscribedElsewhere = true;
+    await user.click(toggle);
+    expect(await within(dialog).findByText("Subscribed")).toBeInTheDocument();
+    expect(screen.getByText("This podcast is already in your library.")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: /^Save for later/ })).not.toBeInTheDocument();
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Close details" })).toHaveFocus());
+  });
+
+  it("reports a save that fails and keeps the show unsaved", async () => {
+    stubFetch((path, options) => {
+      if (path === "/api/discover") return json(apple);
+      if (path === "/api/discover/trending") return json({ items: [podcast("One Too Many")] });
+      if (path === "/api/saved-podcasts" && options?.method === "POST") return json({ error: { code: "saved_list_full", message: "The saved list has reached its limit of 500 podcasts. Remove one to save another." } }, 409);
+      return undefined;
+    });
+    renderDiscover();
+    const user = userEvent.setup();
+    const toggle = await screen.findByRole("button", { name: "Save for later: One Too Many" });
+    await user.click(toggle);
+    expect(await screen.findByRole("alert")).toHaveTextContent("The saved list has reached its limit of 500 podcasts.");
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(toggle).not.toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("lists saved podcasts with details, remove and subscribe, without asking the directory", async () => {
+    let items = [savedPodcast(8, "Newest Find"), savedPodcast(3, "Old Idea", { artworkUrl: "javascript:alert(1)", author: "" }), savedPodcast(2, "", { feedUrl: "https://untitled.example/rss", description: "" })];
+    const posts: unknown[] = [];
+    let previews = 0;
+    const requests = stubFetch((path, options) => {
+      if (path === "/api/saved-podcasts" && !options?.method) return json({ items });
+      if (path.startsWith("/api/discover/preview")) {
+        previews += 1;
+        return json({ title: "Newest Find", description: "From the feed itself.", episodeCount: 7, latestEpisodes: [{ title: "Pilot" }], subscribed: false });
+      }
+      if (path === "/api/saved-podcasts/3" && options?.method === "DELETE") {
+        items = items.filter((item) => item.id !== 3);
+        return new Response(null, { status: 204 });
+      }
+      if (path === "/api/feeds" && options?.method === "POST") {
+        const body = JSON.parse(String(options.body)) as { url: string };
+        posts.push(body);
+        // The server takes a subscribed show off the saved list itself.
+        items = items.filter((item) => item.feedUrl !== body.url);
+        return json(createdFeed(5, body.url, "Newest Find"), 201);
+      }
+      return undefined;
+    });
+    renderDiscover("/discover/saved");
+    const user = userEvent.setup();
+
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: /Saved for later/ })).toHaveTextContent("3"));
+    expect(screen.getByRole("link", { name: "Saved for later" })).toHaveAttribute("aria-current", "page");
+    const tiles = within(screen.getByRole("list")).getAllByRole("listitem");
+    expect(tiles.map((tile) => within(tile).getByRole("heading").textContent)).toEqual(["Newest Find", "Old Idea", "untitled.example"]);
+    expect(within(tiles[0]).getByText("Newest Find Host")).toBeInTheDocument();
+    expect(within(tiles[0]).getByText("Saved 2 days ago")).toBeInTheDocument();
+    expect(within(tiles[0]).getByText("About Newest Find")).toBeInTheDocument();
+    expect(tiles[0].querySelector("img")).toHaveAttribute("referrerpolicy", "no-referrer");
+    expect(tiles[1].querySelector("img")).toBeNull();
+    expect(previews).toBe(0);
+
+    // Details reuse the directory's dialog and read the show's own feed only when opened.
+    await user.click(within(tiles[0]).getByRole("button", { name: "Show details for Newest Find" }));
+    const dialog = await screen.findByRole("dialog", { name: "Newest Find" });
+    expect(within(dialog).getByText("Newest Find Host")).toBeInTheDocument();
+    expect(await within(dialog).findByText("From the feed itself.")).toBeInTheDocument();
+    expect(previews).toBe(1);
+    expect(within(dialog).getByRole("button", { name: "Subscribe to Newest Find" })).toBeEnabled();
+    expect(within(dialog).getByRole("button", { name: "Remove Newest Find from Saved for later" })).toBeEnabled();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    await user.click(within(tiles[1]).getByRole("button", { name: "Remove Old Idea from Saved for later" }));
+    expect(await screen.findByText("Removed Old Idea from Saved for later.")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Old Idea" })).not.toBeInTheDocument();
+    // The removed tile took the focused button with it; the list's heading has focus now.
+    expect(screen.getByRole("heading", { level: 2, name: /Saved for later/ })).toHaveFocus();
+    expect(screen.getByRole("heading", { level: 2, name: /Saved for later/ })).toHaveTextContent("2");
+
+    await user.click(screen.getByRole("button", { name: "Subscribe to Newest Find" }));
+    expect(await screen.findByText("Subscribed to Newest Find.")).toBeInTheDocument();
+    expect(posts).toEqual([{ url: "https://newest-find.example/feed" }]);
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "Newest Find" })).not.toBeInTheDocument());
+    await waitFor(() => expect(within(screen.getByRole("list")).getAllByRole("listitem")).toHaveLength(1));
+    // No directory is needed for the saved list, and nothing was deleted for the subscribed show.
+    expect(requests.some((request) => request === "/api/discover" || request.startsWith("/api/discover/search") || request.startsWith("/api/discover/trending"))).toBe(false);
+    expect(requests.filter((request) => request.startsWith("DELETE"))).toEqual(["DELETE /api/saved-podcasts/3"]);
+  });
+
+  it("explains an empty saved list and a list that cannot be loaded", async () => {
+    let fail = true;
+    stubFetch((path) => {
+      if (path === "/api/saved-podcasts") return fail ? json({ error: { code: "internal_error", message: "The request could not be completed." } }, 500) : json({ items: [] });
+      if (path === "/api/discover") return json(apple);
+      if (path === "/api/discover/trending") return json({ items: [] });
+      return undefined;
+    });
+    renderDiscover("/discover/saved");
+    const user = userEvent.setup();
+    expect(await screen.findByRole("alert")).toHaveTextContent("The request could not be completed.");
+    fail = false;
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("heading", { level: 3, name: "Nothing saved yet" })).toBeInTheDocument();
+    expect(screen.queryByRole("list")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("link", { name: "directory" }));
+    expect(await screen.findByText("Nothing trending right now")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Directory" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("keeps a failed subscribe on the saved list", async () => {
+    stubFetch((path, options) => {
+      if (path === "/api/saved-podcasts" && !options?.method) return json({ items: [savedPodcast(1, "Broken Show")] });
+      if (path === "/api/feeds" && options?.method === "POST") return json({ error: { code: "subscription_failed", message: "The subscription could not be added." } }, 502);
+      return undefined;
+    });
+    renderDiscover("/discover/saved");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Subscribe to Broken Show" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("The subscription could not be added.");
+    expect(screen.getByRole("heading", { name: "Broken Show" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Subscribe to Broken Show" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Remove Broken Show from Saved for later" })).toBeEnabled();
   });
 });

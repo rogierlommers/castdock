@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Discover as its own tab, like the web client's Discover area: the server's podcast directory with
-/// search, the one filter the directory honors, and results that subscribe in place.
+/// search, the one filter the directory honors, and results that subscribe in place or are saved
+/// for later. The saved list opens from the first row.
 public struct DiscoverTabView: View {
     @EnvironmentObject private var model: AppModel
     @StateObject private var discover = DiscoverModel()
@@ -19,7 +20,16 @@ public struct DiscoverTabView: View {
                 if let banner {
                     Section { BannerRow(banner: banner) { self.banner = nil } }
                 }
-                DiscoverSections(discover: discover, showDetails: { detail = $0 }, subscribe: subscribe)
+                // Always there, so the list keeps its shape while the directory loads below it.
+                Section {
+                    NavigationLink {
+                        SavedPodcastsView(discover: discover)
+                    } label: {
+                        Label("Saved for later", systemImage: "bookmark")
+                    }
+                    .badge(discover.saved.value?.count ?? 0)
+                }
+                DiscoverSections(discover: discover, showDetails: { detail = $0 }, subscribe: subscribe, toggleSaved: toggleSaved)
             }
             .navigationTitle("Discover")
             .persistentSearch(text: $searchText, prompt: "Search podcasts by name or host")
@@ -34,7 +44,7 @@ public struct DiscoverTabView: View {
             .refreshable { await discover.loadIfNeeded(using: model) }
             .task { await discover.loadIfNeeded(using: model) }
             .sheet(item: $detail) { podcast in
-                DirectoryDetailSheet(discover: discover, podcast: podcast) { subscribe(podcast) }
+                DirectoryDetailSheet(discover: discover, podcast: podcast, subscribe: { subscribe(podcast) }, toggleSaved: { toggleSaved(podcast) })
             }
         }
     }
@@ -50,6 +60,14 @@ public struct DiscoverTabView: View {
         Task {
             banner = Banner(text: "Subscribing to \(podcast.displayTitle)…", style: .progress)
             banner = await discover.subscribe(podcast)
+        }
+    }
+
+    /// Saves a directory result for later, or takes it off the saved list again. The server stores
+    /// a row and fetches nothing; subscribing stays a separate step.
+    private func toggleSaved(_ podcast: DirectoryPodcast) {
+        Task {
+            if let result = await discover.toggleSaved(podcast) { banner = result }
         }
     }
 }
