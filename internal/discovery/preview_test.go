@@ -98,7 +98,36 @@ func TestServicePreviewErrors(t *testing.T) {
 	if _, err := NewService(&fakeProvider{capabilities: allCapabilities()}, nil, Options{}).Preview(context.Background(), "https://a.example/feed"); !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("no previewer error = %v", err)
 	}
-	if _, err := NewService(nil, nil, Options{Previewer: previewer}).Preview(context.Background(), "https://a.example/feed"); !errors.Is(err, ErrDisabled) {
-		t.Fatalf("disabled error = %v", err)
+	var missing *Service
+	if _, err := missing.Preview(context.Background(), "https://a.example/feed"); !errors.Is(err, ErrDisabled) {
+		t.Fatalf("no service error = %v", err)
+	}
+}
+
+// With discovery off there is no directory, but the saved-for-later list still
+// opens a show's details, and a preview reads only the show's own feed.
+func TestServicePreviewWorksWithoutADirectory(t *testing.T) {
+	previewer := &fakePreviewer{feed: podcast.ParsedFeed{Title: "Saved Show", Episodes: []podcast.ParsedEpisode{{Title: "One", PublishedAt: at(3)}}}}
+	library := fakeLibrary{{URL: "https://mine.example/feed"}}
+	service := NewService(nil, library, Options{Previewer: previewer})
+	if service.Info().Enabled {
+		t.Fatal("a service without a directory should report discovery as off")
+	}
+
+	preview, err := service.Preview(context.Background(), "https://saved.example/feed")
+	if err != nil || preview.Title != "Saved Show" || preview.EpisodeCount != 1 || preview.Subscribed {
+		t.Fatalf("preview = %+v, error = %v", preview, err)
+	}
+	// Cached like any other preview, and still marked against the library.
+	if _, err := service.Preview(context.Background(), "https://saved.example/feed"); err != nil || previewer.calls != 1 {
+		t.Fatalf("second preview: error = %v, feed requests = %d", err, previewer.calls)
+	}
+	if mine, err := service.Preview(context.Background(), "https://mine.example/feed"); err != nil || !mine.Subscribed {
+		t.Fatalf("subscribed preview = %+v, error = %v", mine, err)
+	}
+
+	// The directory itself stays off.
+	if _, err := service.Search(context.Background(), SearchQuery{Term: "go"}); !errors.Is(err, ErrDisabled) {
+		t.Fatalf("search error = %v", err)
 	}
 }

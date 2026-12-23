@@ -37,8 +37,10 @@ final class DiscoverModel: ObservableObject {
     /// False once the server turned out to be from before the saved list; the app then leaves the feature out.
     @Published private(set) var savedSupported = true
     @Published private(set) var savingFeeds: Set<String> = []
-    /// What this device did to a show since its directory result was loaded, by feed URL. A result
-    /// carries the server's `savedId` from when it was fetched; a fresh result replaces the mark.
+    /// What is known about a show that is newer than its directory result, by feed URL: what this
+    /// device did to it, or what a saved list loaded since then says. A result carries the server's
+    /// `savedId` from when it was fetched; a fresh result replaces the mark, and a fresh saved list
+    /// corrects it (`reconcileSavedMarks`).
     @Published private var savedMarks: [String: SavedMark] = [:]
     @Published var country: String { didSet { filterChanged(Self.countryKey, country) } }
     @Published var language: String { didSet { filterChanged(Self.languageKey, language) } }
@@ -47,6 +49,10 @@ final class DiscoverModel: ObservableObject {
     private weak var appModel: AppModel?
     private var trendingRequest = 0
     private var searchRequest = 0
+    private var savedRequest = 0
+    /// Counts the saves, removals and subscriptions this device applied to the saved list, so a
+    /// list answer that was requested before one of them is not taken for the newer state.
+    private var savedChanges = 0
 
     private enum SavedMark: Equatable {
         case saved(Int64)
@@ -109,21 +115,59 @@ final class DiscoverModel: ObservableObject {
     }
 
     /// Loads the saved-for-later list. A list that is already shown stays when a later load fails.
+    ///
+    /// Only the latest load is applied, and never an answer that may be older than a change made
+    /// here: when a show was saved, removed or subscribed to while the request ran, the answer can
+    /// predate that change, so the list is asked for again.
     func loadSaved() async {
         guard let appModel else { return }
+        savedRequest += 1
+        let request = savedRequest
         if saved.value == nil { saved = .loading }
-        do {
-            if let items = try await appModel.withClient({ try await $0.savedPodcasts() }) {
-                savedSupported = true
-                saved = .loaded(items)
-            } else {
-                savedSupported = false
-                saved = .loaded([])
+        while true {
+            let changes = savedChanges
+            do {
+                let items = try await appModel.withClient { try await $0.savedPodcasts() }
+                guard request == savedRequest else { return }
+                if changes != savedChanges { continue }
+                if let items {
+                    savedSupported = true
+                    reconcileSavedMarks(with: items)
+                    saved = .loaded(items)
+                } else {
+                    savedSupported = false
+                    saved = .loaded([])
+                }
+            } catch is CancellationError {
+                if request == savedRequest, saved == .loading { saved = .idle }
+            } catch {
+                if request == savedRequest, saved.value == nil { saved = .failed(error.localizedDescription) }
             }
-        } catch is CancellationError {
-            if saved == .loading { saved = .idle }
-        } catch {
-            if saved.value == nil { saved = .failed(error.localizedDescription) }
+            return
+        }
+    }
+
+    /// Brings what is remembered per show in line with a saved list the server just sent. That list
+    /// is newer than every mark and than the `savedId` of the directory results on screen, so it
+    /// wins: a show it names is saved under the list's id, and an id it no longer has is gone
+    /// (removed or subscribed to on another device, or saved again there under a new id).
+    private func reconcileSavedMarks(with items: [SavedPodcast]) {
+        let ids = Set(items.map(\.id))
+        var idByFeed: [String: Int64] = [:]
+        for item in items { idByFeed[item.feedUrl] = item.id }
+        for (feedUrl, mark) in savedMarks {
+            if let id = idByFeed[feedUrl] {
+                savedMarks[feedUrl] = .saved(id)
+            } else if case .saved(let id) = mark, !ids.contains(id) {
+                savedMarks[feedUrl] = .removed
+            }
+        }
+        for podcast in (trending.value ?? []) + (results.value ?? []) where savedMarks[podcast.feedUrl] == nil {
+            if let id = idByFeed[podcast.feedUrl] {
+                if id != podcast.savedId { savedMarks[podcast.feedUrl] = .saved(id) }
+            } else if let id = podcast.savedId, !ids.contains(id) {
+                savedMarks[podcast.feedUrl] = .removed
+            }
         }
     }
 
@@ -208,6 +252,7 @@ final class DiscoverModel: ObservableObject {
                 return Banner(text: "Removed \(podcast.displayTitle) from Saved for later.", style: .info)
             }
             let entry = try await appModel.withClient { try await $0.savePodcast(podcast) }
+            savedChanges += 1
             savedMarks[podcast.feedUrl] = .saved(entry.id)
             if let items = saved.value, !items.contains(where: { $0.id == entry.id }) {
                 saved = .loaded([entry] + items)
@@ -226,6 +271,11 @@ final class DiscoverModel: ObservableObject {
     /// Marks a show as no longer saved here: in its directory rows and in the list.
     private func forgetSaved(_ podcast: DirectoryPodcast) {
         let id = savedID(for: podcast)
+        savedChanges += 1
+        // The entry may also be remembered under another address for the same show.
+        if let id {
+            for (feedUrl, mark) in savedMarks where mark == .saved(id) { savedMarks[feedUrl] = .removed }
+        }
         savedMarks[podcast.feedUrl] = .removed
         if let items = saved.value {
             saved = .loaded(items.filter { $0.id != id && $0.feedUrl != podcast.feedUrl })

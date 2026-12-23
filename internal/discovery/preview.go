@@ -46,9 +46,10 @@ type PreviewEpisode struct {
 }
 
 // Preview loads a show's description and recent episodes from its feed.
-// Results are cached; failures are not.
+// Results are cached; failures are not. It asks no directory, so it works
+// without a provider: a saved-for-later show has details with discovery off.
 func (s *Service) Preview(ctx context.Context, rawURL string) (Preview, error) {
-	if s == nil || s.provider == nil {
+	if s == nil {
 		return Preview{}, ErrDisabled
 	}
 	if s.previewer == nil {

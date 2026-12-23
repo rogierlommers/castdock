@@ -130,17 +130,21 @@ final class SavedPodcastsTests: XCTestCase {
             var subscribed: Set<String> = []
             var requests: [String] = []
             var listStatus = 200
+            /// Answers for the next list requests, in place of the current list: a list as it was
+            /// when a request reached the server, delivered after a later change.
+            var scriptedLists: [String] = []
         }
         let state = OSAllocatedUnfairLock(initialState: State())
-    }
 
-    @MainActor
-    func testDiscoverSavesShowsForLaterAndKeepsRowsAndListInStep() async throws {
-        let server = FakeServer()
-        TestURLProtocol.requestHandler = { request in
+        /// The list as the server would send it now; for use inside `state.withLock`.
+        func listJSONUnlocked(_ state: State) -> String {
+            #"{"items":[\#(state.saved.map { savedJSON($0.id, $0.title) }.joined(separator: ","))]}"#
+        }
+
+        func respond(to request: URLRequest) -> (HTTPURLResponse, Data) {
             let method = request.httpMethod ?? "GET"
             let path = request.url?.path ?? ""
-            return server.state.withLock { state in
+            return state.withLock { state in
                 state.requests.append("\(method) \(path)")
                 func savedID(_ title: String) -> Int64? { state.saved.first { $0.title == title }?.id }
                 switch (method, path) {
@@ -152,6 +156,7 @@ final class SavedPodcastsTests: XCTestCase {
                     return response(request, 200, #"{"items":[\#(items.joined(separator: ","))]}"#)
                 case ("GET", "/api/saved-podcasts"):
                     guard state.listStatus == 200 else { return response(request, state.listStatus, "") }
+                    if !state.scriptedLists.isEmpty { return response(request, 200, state.scriptedLists.removeFirst()) }
                     return response(request, 200, #"{"items":[\#(state.saved.map { savedJSON($0.id, $0.title) }.joined(separator: ","))]}"#)
                 case ("POST", "/api/saved-podcasts"):
                     let body = (try? JSONSerialization.jsonObject(with: requestBody(request)) as? [String: String]) ?? [:]
@@ -179,6 +184,12 @@ final class SavedPodcastsTests: XCTestCase {
                 }
             }
         }
+    }
+
+    @MainActor
+    func testDiscoverSavesShowsForLaterAndKeepsRowsAndListInStep() async throws {
+        let server = FakeServer()
+        TestURLProtocol.requestHandler = { server.respond(to: $0) }
         defer { TestURLProtocol.requestHandler = nil }
 
         let model = AppModel.isolated(configuration: try carPlayConfiguration(), client: try makeClient(), player: PlayerController(player: StubAVPlayer()))
@@ -296,5 +307,124 @@ final class SavedPodcastsTests: XCTestCase {
         XCTAssertEqual(discover.saved, .loaded([]))
         XCTAssertNil(discover.savedState(of: podcast), "No bookmark is offered")
         XCTAssertEqual(requests.withLock { $0 }, ["GET /api/discover", "GET /api/saved-podcasts", "GET /api/discover/trending"])
+    }
+
+    /// The saved list is shared with other clients, so what this device remembers about a show has
+    /// to give way to a list the server sends later.
+    @MainActor
+    func testAFreshSavedListCorrectsWhatThisDeviceRemembered() async throws {
+        let server = FakeServer()
+        TestURLProtocol.requestHandler = { server.respond(to: $0) }
+        defer { TestURLProtocol.requestHandler = nil }
+        let model = AppModel.isolated(configuration: try carPlayConfiguration(), client: try makeClient(), player: PlayerController(player: StubAVPlayer()))
+        let discover = DiscoverModel(defaults: UserDefaults(suiteName: "saved-\(UUID().uuidString)")!)
+        await discover.loadIfNeeded(using: model)
+        let shows = try XCTUnwrap(discover.trending.value)
+        let (maybeLater, keptEarlier) = (shows[0], shows[1])
+
+        // Removed here, then saved again on another device: the list names it, so it is saved.
+        _ = await discover.toggleSaved(maybeLater)
+        _ = await discover.toggleSaved(maybeLater)
+        XCTAssertEqual(discover.savedState(of: maybeLater), .unsaved)
+        server.state.withLock { $0.saved.insert((30, "Maybe Later"), at: 0) }
+        await discover.loadSaved()
+        let listed = try XCTUnwrap(discover.saved.value?.first { $0.id == 30 }).directoryPodcast
+        XCTAssertEqual(discover.savedState(of: listed), .saved, "A show on the list shows a filled bookmark")
+        XCTAssertEqual(discover.savedID(for: maybeLater), 30, "Its directory row follows the list")
+        let removed = await discover.toggleSaved(listed)
+        XCTAssertEqual(removed, Banner(text: "Removed Maybe Later from Saved for later.", style: .info))
+        XCTAssertTrue(server.state.withLock { $0.requests.contains("DELETE /api/saved-podcasts/30") }, "The bookmark on the list removes; it does not save again")
+        XCTAssertFalse(server.state.withLock { $0.saved.contains { $0.title == "Maybe Later" } })
+
+        // Removed and saved again elsewhere under a new id: the id this device knew is replaced,
+        // both the one it noted itself and the one a directory result carried.
+        _ = await discover.toggleSaved(maybeLater)
+        let noted = try XCTUnwrap(discover.savedID(for: maybeLater))
+        XCTAssertEqual(discover.savedID(for: keptEarlier), 4)
+        server.state.withLock { $0.saved = [(41, "Maybe Later"), (42, "Kept Earlier")] }
+        await discover.loadSaved()
+        XCTAssertNotEqual(noted, 41)
+        XCTAssertEqual(discover.savedID(for: maybeLater), 41)
+        XCTAssertEqual(discover.savedID(for: keptEarlier), 42)
+        _ = await discover.toggleSaved(keptEarlier)
+        XCTAssertTrue(server.state.withLock { $0.requests.contains("DELETE /api/saved-podcasts/42") })
+        XCTAssertEqual(server.state.withLock { $0.saved.map(\.id) }, [41], "The removal reached the entry the server has")
+
+        // Removed on another device: the row is unsaved again, and its bookmark saves.
+        server.state.withLock { $0.saved = [] }
+        await discover.loadSaved()
+        XCTAssertEqual(discover.savedState(of: maybeLater), .unsaved)
+        XCTAssertEqual(discover.savedState(of: keptEarlier), .unsaved)
+        let posts = server.state.withLock { $0.requests.filter { $0 == "POST /api/saved-podcasts" }.count }
+        let savedAgain = await discover.toggleSaved(maybeLater)
+        XCTAssertEqual(savedAgain, Banner(text: "Saved Maybe Later for later.", style: .success))
+        XCTAssertEqual(server.state.withLock { $0.requests.filter { $0 == "POST /api/saved-podcasts" }.count }, posts + 1)
+    }
+
+    /// A list answer that was on its way while a show was removed or saved here can describe the
+    /// list from before that change. It must not undo the change on screen.
+    @MainActor
+    func testASavedListAnswerOlderThanALocalChangeIsNotApplied() async throws {
+        let server = FakeServer()
+        let held = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
+        let holdNextList = OSAllocatedUnfairLock(initialState: false)
+        TestURLProtocol.requestHandler = { server.respond(to: $0) }
+        TestURLProtocol.responseDelivery = { request, deliver in
+            let hold = request.httpMethod == "GET" && request.url?.path == "/api/saved-podcasts" && holdNextList.withLock { hold in
+                defer { hold = false }
+                return hold
+            }
+            if hold { held.withLock { $0 = deliver } } else { deliver() }
+        }
+        defer {
+            TestURLProtocol.requestHandler = nil
+            TestURLProtocol.responseDelivery = nil
+        }
+        let model = AppModel.isolated(configuration: try carPlayConfiguration(), client: try makeClient(), player: PlayerController(player: StubAVPlayer()))
+        let discover = DiscoverModel(defaults: UserDefaults(suiteName: "saved-\(UUID().uuidString)")!)
+        await discover.loadIfNeeded(using: model)
+        let shows = try XCTUnwrap(discover.trending.value)
+        let (maybeLater, keptEarlier) = (shows[0], shows[1])
+        func listRequests() -> Int { server.state.withLock { $0.requests.filter { $0 == "GET /api/saved-podcasts" }.count } }
+
+        // A removal while the list is loading: the answer still names the show.
+        var before = listRequests()
+        server.state.withLock { $0.scriptedLists = [server.listJSONUnlocked($0)] }
+        holdNextList.withLock { $0 = true }
+        var loading = Task { await discover.loadSaved() }
+        try await waitUntil { held.withLock { $0 != nil } }
+        _ = await discover.toggleSaved(keptEarlier)
+        XCTAssertEqual(discover.saved.value, [])
+        held.withLock { answer in
+            answer?()
+            answer = nil
+        }
+        await loading.value
+        XCTAssertEqual(discover.saved.value, [], "The removed show does not come back")
+        XCTAssertEqual(discover.savedState(of: keptEarlier), .unsaved)
+        XCTAssertEqual(listRequests(), before + 2, "The list was asked for again after the change")
+
+        // A save while the list is loading: the answer does not have the new entry yet.
+        before = listRequests()
+        server.state.withLock { $0.scriptedLists = [server.listJSONUnlocked($0)] }
+        holdNextList.withLock { $0 = true }
+        loading = Task { await discover.loadSaved() }
+        try await waitUntil { held.withLock { $0 != nil } }
+        _ = await discover.toggleSaved(maybeLater)
+        let id = try XCTUnwrap(discover.savedID(for: maybeLater))
+        held.withLock { answer in
+            answer?()
+            answer = nil
+        }
+        await loading.value
+        XCTAssertEqual(discover.saved.value?.map(\.id), [id], "The new entry stays on the list")
+        XCTAssertEqual(discover.savedState(of: maybeLater), .saved)
+        XCTAssertEqual(listRequests(), before + 2)
+
+        // Without a change in between, one answer is enough.
+        before = listRequests()
+        await discover.loadSaved()
+        XCTAssertEqual(listRequests(), before + 1)
+        XCTAssertEqual(discover.saved.value?.map(\.id), [id])
     }
 }
