@@ -107,7 +107,7 @@ export interface paths {
         };
         /**
          * Preview a show from its own feed
-         * @description Fetches and parses the feed with the same URL, redirect, private-network and size rules as subscribing, stores nothing, and caches the answer for an hour. Use it to show what a directory result is about before subscribing.
+         * @description Fetches and parses the feed with the same URL, redirect, private-network and size rules as subscribing, stores nothing, and caches the answer for an hour. Use it to show what a directory result or a saved podcast is about before subscribing. It asks no directory, so it also works when discovery is turned off.
          */
         get: operations["previewDirectoryPodcast"];
         put?: never;
@@ -1392,7 +1392,15 @@ export interface operations {
                     "application/json": components["schemas"]["APIError"];
                 };
             };
-            503: components["responses"]["DiscoveryUnavailableAPIError"];
+            /** @description Too many previews were requested in a short time (directory_unavailable); try again in a minute */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
         };
     };
     listSavedPodcasts: {

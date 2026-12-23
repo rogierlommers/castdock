@@ -156,7 +156,7 @@ paths:
     get:
       tags: [Discovery]
       summary: Preview a show from its own feed
-      description: Fetches and parses the feed with the same URL, redirect, private-network and size rules as subscribing, stores nothing, and caches the answer for an hour. Use it to show what a directory result is about before subscribing.
+      description: Fetches and parses the feed with the same URL, redirect, private-network and size rules as subscribing, stores nothing, and caches the answer for an hour. Use it to show what a directory result or a saved podcast is about before subscribing. It asks no directory, so it also works when discovery is turned off.
       operationId: previewDirectoryPodcast
       parameters:
         - name: url
@@ -188,7 +188,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/APIError"
         "503":
-          $ref: "#/components/responses/DiscoveryUnavailableAPIError"
+          description: Too many previews were requested in a short time (directory_unavailable); try again in a minute
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
         "500":
           $ref: "#/components/responses/InternalAPIError"
   /api/saved-podcasts:

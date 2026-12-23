@@ -214,6 +214,29 @@ func TestAPIDiscoverPreview(t *testing.T) {
 	}
 }
 
+// With discovery off the saved-for-later list still opens a show's details:
+// the preview reads the show's own feed and asks no directory.
+func TestAPIDiscoverPreviewWorksWithDiscoveryOff(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	previewer := &stubPreviewer{feed: podcast.ParsedFeed{Title: "Saved Show", Episodes: []podcast.ParsedEpisode{{Title: "Episode 1"}}}}
+	service := discovery.NewService(nil, &fakeRepository{}, discovery.Options{Logger: logger, Previewer: previewer})
+	server, err := New(&fakeRepository{}, nil, logger, Options{MaxOPMLBytes: 1024, MaxOPMLFeeds: 10, Discovery: service})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+
+	response := getDiscover(t, server, "/api/discover/preview?url=https%3A%2F%2Fsaved.example%2Ffeed")
+	want := `{"title":"Saved Show","description":"","episodeCount":1,"latestEpisodes":[{"title":"Episode 1"}],"subscribed":false}`
+	if response.Code != http.StatusOK || strings.TrimSpace(response.Body.String()) != want {
+		t.Fatalf("status = %d body = %s", response.Code, response.Body.String())
+	}
+	// The directory itself stays off.
+	if info := getDiscover(t, server, "/api/discover"); !strings.Contains(info.Body.String(), `"enabled":false`) {
+		t.Fatalf("info = %s", info.Body.String())
+	}
+	assertAPIError(t, getDiscover(t, server, "/api/discover/search?q=go"), http.StatusServiceUnavailable, "discovery_disabled")
+}
+
 func TestAPIDiscoverCancelledSearchIsNotReportedAsAFailure(t *testing.T) {
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))

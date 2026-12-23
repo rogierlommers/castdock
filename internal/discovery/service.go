@@ -81,7 +81,8 @@ type Service struct {
 	previewLimiter *rateLimiter
 }
 
-// NewService wraps provider. A nil provider yields a disabled service.
+// NewService wraps provider. A nil provider yields a service without a
+// directory: search, trending and categories are disabled, previews still work.
 func NewService(provider Provider, library FeedLister, options Options) *Service {
 	if options.Logger == nil {
 		options.Logger = slog.New(slog.DiscardHandler)
@@ -90,14 +91,17 @@ func NewService(provider Provider, library FeedLister, options Options) *Service
 		options.Now = time.Now
 	}
 	service := &Service{provider: provider, library: library, logger: options.Logger, now: options.Now, previewer: options.Previewer, saved: options.Saved}
+	// Previews read a show's own feed and need no directory, so their cache
+	// and budget exist without a provider too: the saved-for-later list shows
+	// a show's details with discovery off.
+	service.cache = newResultCache(cacheEntries, options.Now)
+	service.previewLimiter = newRateLimiter(previewBudget, options.Now)
 	if provider != nil {
 		budget := defaultBudget
 		if budgeted, ok := provider.(interface{ requestsPerMinute() int }); ok {
 			budget = budgeted.requestsPerMinute()
 		}
 		service.limiter = newRateLimiter(budget, options.Now)
-		service.cache = newResultCache(cacheEntries, options.Now)
-		service.previewLimiter = newRateLimiter(previewBudget, options.Now)
 	}
 	return service
 }
